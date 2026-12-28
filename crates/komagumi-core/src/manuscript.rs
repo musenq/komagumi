@@ -229,14 +229,24 @@ pub struct Balloon {
     pub at: [f32; 2],
     /// 大きさ [幅, 高さ]（mm）。省略すると文字量から決める
     pub size: Option<[f32; 2]>,
-    /// しっぽの先。コマに対する割合
-    pub tail_to: Option<[f32; 2]>,
+    /// しっぽの先
+    pub tail_to: Option<TailTo>,
     /// 文字の倍率
     #[serde(default = "one")]
     pub font_scale: f32,
     /// 1行の字数の上限。0で自動の改行をやめる。省略すると、改行のない長い文だけを折る
     pub wrap: Option<u32>,
     pub text: String,
+}
+
+/// しっぽの先の書き方
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged, expecting = "tail_to は [横, 縦] か、同じコマの keepout の label で書いてください")]
+pub enum TailTo {
+    /// コマに対する割合
+    At([f32; 2]),
+    /// 同じコマの `keepout` の `label`。その手前まで伸ばす
+    Keepout(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -448,8 +458,23 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         }
     }
     for b in &page.balloons {
-        if !page.panels.iter().any(|p| p.id == b.panel) {
+        let Some(panel) = page.panels.iter().find(|p| p.id == b.panel) else {
             return Err(invalid(path, format!("フキダシ「{}」: コマ「{}」がありません", b.id, b.panel)));
+        };
+        if let Some(TailTo::Keepout(label)) = &b.tail_to {
+            let known: Vec<_> = panel.keepout.iter().map(|k| k.label.as_str()).collect();
+            let problem = match known.iter().filter(|k| *k == label).count() {
+                1 => None,
+                0 if known.is_empty() => Some("ありません（このコマには keepout がありません）".into()),
+                0 => Some(format!("ありません（使えるもの: {}）", known.join(", "))),
+                _ => Some("2つ以上あります。label を別の名前にしてください".into()),
+            };
+            if let Some(problem) = problem {
+                return Err(invalid(
+                    path,
+                    format!("フキダシ「{}」: tail_to の指す keepout「{label}」がコマ「{}」に{problem}", b.id, b.panel),
+                ));
+            }
         }
         if !book.styles.contains_key(&b.style) {
             let known: Vec<_> = book.styles.keys().map(String::as_str).collect();
@@ -505,6 +530,27 @@ mod tests {
         );
         assert!(error(&format!("{ONE}[[panel]]\nid = \"p2\"\n")).contains("p2"));
         assert!(error(&format!("{ONE}[[panel]]\nid = \"p1\"\n")).contains("重複"));
+    }
+
+    #[test]
+    fn tail_to_takes_a_place_or_a_keepout() {
+        let page = |keepout: &str, tail: &str| {
+            format!(
+                "{ONE}{keepout}\n[[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0, 0]\ntail_to = {tail}\ntext = \"a\"\n"
+            )
+        };
+        let face = "{ label = \"顔\", rect = [0.4, 0.4, 0.2, 0.2] }";
+        let one = format!("keepout = [{face}]");
+        let read = |tail| parse_page(&page(&one, tail), "p", &book()).unwrap().balloons[0].tail_to.clone();
+        assert_eq!(read("[1, 0.5]"), Some(TailTo::At([1.0, 0.5])));
+        assert_eq!(read("\"顔\""), Some(TailTo::Keepout("顔".into())));
+
+        let e = error(&page(&one, "\"手\""));
+        assert!(e.contains("b1") && e.contains("「手」") && e.contains("使えるもの: 顔"), "{e}");
+        assert!(error(&page("", "\"顔\"")).contains("このコマには keepout がありません"));
+        assert!(error(&page(&format!("keepout = [{face}, {face}]"), "\"顔\"")).contains("2つ以上"));
+        let e = error(&page(&one, "0.5"));
+        assert!(e.contains("line 11") && e.contains("keepout の label"), "{e}");
     }
 
     #[test]

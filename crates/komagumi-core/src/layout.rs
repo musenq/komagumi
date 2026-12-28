@@ -41,6 +41,23 @@ impl Polygon {
         }
         inside
     }
+
+    /// 2つの形が重なっているか
+    pub fn overlaps(&self, other: &Self) -> bool {
+        let edges = |p: &Self| (0..p.0.len()).map(|i| [p.0[i], p.0[(i + 1) % p.0.len()]]).collect::<Vec<_>>();
+        // 直線から見て、点がどちら側にあるか
+        let side = |[a, b]: Line, p: Point| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0.0;
+        let ([l, t, r, b], [ol, ot, or, ob]) = (self.bounds(), other.bounds());
+        if l > or || ol > r || t > ob || ot > b {
+            return false;
+        }
+        let others = edges(other);
+        self.0.first().is_some_and(|p| other.contains(*p))
+            || other.0.first().is_some_and(|p| self.contains(*p))
+            || edges(self)
+                .iter()
+                .any(|a| others.iter().any(|b| side(*a, b[0]) != side(*a, b[1]) && side(*b, a[0]) != side(*b, a[1])))
+    }
 }
 
 /// コマ1つの形

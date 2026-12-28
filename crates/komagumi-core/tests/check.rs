@@ -171,9 +171,80 @@ fn covers_keepout() {
         let d = work.fixed(Rule::CoversKeepout, &page(panel, &balloon("b1", [0.5, 0.45], &rest)));
         assert!(d.message.contains("顔"), "{d:?}");
     }
-    // しっぽの先が顔に届くのは普通のこと
-    let rest = "tail_to = [0.5, 0.47]\ntext = \"はい\"";
-    assert_eq!(work.check(&page(panel, &balloon("b1", [0.8, 0.2], rest))), []);
+    // しっぽの先が顔の端に届くのは普通のこと
+    let tail = |tip: &str| page(panel, &balloon("b1", [0.8, 0.2], &format!("tail_to = {tip}\ntext = \"はい\"")));
+    assert_eq!(work.check(&tail("[0.58, 0.43]")), []);
+    // 真ん中まで入ると、鼻や目にかかる
+    let d = work.fixed(Rule::CoversKeepout, &tail("[0.5, 0.47]"));
+    assert_eq!(serde_json::to_value(&d.fixes).unwrap()[0]["tail_to"], "顔");
+    // 別の人の顔を横切るときは、フキダシを動かす
+    let d = work.fixed(Rule::CoversKeepout, &tail("[0.2, 0.75]"));
+    assert!(d.fixes.iter().all(|f| serde_json::to_value(f).unwrap().get("at").is_some()), "{d:?}");
+}
+
+#[test]
+fn a_tail_can_name_its_target() {
+    let work = Work::new("named").image(2000, 2936);
+    let panel = |x: f32| format!("image = \"a.png\"\nkeepout = [{{ label = \"顔\", rect = [{x}, 0.4, 0.2, 0.15] }}]");
+    let named = |x: f32, at| page(&panel(x), &balloon("b1", at, "tail_to = \"顔\"\ntext = \"はい\""));
+    let tip = |source: &str| {
+        let project = work.project();
+        arrange(&project, &project.parse_page(1, source).unwrap()).unwrap().balloons[0].tip.unwrap()
+    };
+    for at in [[0.8, 0.2], [0.15, 0.5], [0.5, 0.8], [0.5, 0.15]] {
+        assert_eq!(work.check(&named(0.4, at)), [], "{at:?}");
+    }
+    // 顔が動けば、しっぽも付いていく
+    assert!(tip(&named(0.4, [0.9, 0.2]))[0] > tip(&named(0.2, [0.9, 0.2]))[0] + 10.0);
+    // 近すぎるときは、フキダシを離すか、しっぽを消す
+    let near = work.fixed(Rule::TailTarget, &named(0.4, [0.64, 0.48]));
+    assert_eq!(near.fixes.len(), 2);
+
+    let bare = page(
+        &panel(0.4).replace("image = \"a.png\"", ""),
+        &balloon("b1", [0.8, 0.2], "tail_to = \"顔\"\ntext = \"はい\""),
+    );
+    assert!(work.fixed(Rule::TailTarget, &bare).message.contains("画像がない"));
+}
+
+#[test]
+fn balloons_that_touch() {
+    let two = |a, b, first: &str, second: &str| {
+        page(
+            "",
+            &(balloon("b1", a, &format!("{first}\ntext = \"はい\""))
+                + &balloon("b2", b, &format!("{second}\ntext = \"いいえ\""))),
+        )
+    };
+    let work = Work::new("touch");
+    let sfx = "shape = \"none\"";
+    let d = work.fixed(Rule::BalloonOverlap, &two([0.5, 0.5], [0.42, 0.52], "", ""));
+    assert!(d.target == "p1/b2" && d.message.contains("p1/b1"), "{d:?}");
+    // 楕円の外接する四角が重なるだけなら、離れて見える
+    assert_eq!(work.check(&two([0.5, 0.5], [0.40, 0.60], "", "")), []);
+    // 描き文字は、文字が隠れるときと、文字どうしが重なるときだけ
+    work.fixed(Rule::BalloonOverlap, &two([0.5, 0.5], [0.47, 0.5], sfx, ""));
+    work.fixed(Rule::BalloonOverlap, &two([0.5, 0.5], [0.5, 0.52], "", sfx));
+    assert_eq!(work.check(&two([0.5, 0.5], [0.46, 0.5], "", sfx)), []);
+}
+
+#[test]
+fn balloon_near_the_edge() {
+    let work = Work::new("edge");
+    for at in [[1.02, 0.5], [0.5, -0.01]] {
+        let d = work.fixed(Rule::BalloonNearEdge, &page("", &balloon("b1", at, "shape = \"burst\"\ntext = \"はい\"")));
+        assert_eq!(d.severity, Severity::Warning);
+    }
+}
+
+#[test]
+fn text_across_the_border() {
+    let work = Work::new("across");
+    let sfx = |x: f32| page("", &balloon("s1", [x, 0.5], "shape = \"none\"\ntext = \"ドン\""));
+    work.fixed(Rule::TextAcrossPanel, &sfx(0.0));
+    assert_eq!(work.check(&sfx(0.03)), []);
+    // フキダシが枠からはみ出すのは普通のこと
+    assert_eq!(work.check(&page("", &balloon("b1", [0.02, 0.5], "text = \"ドン\""))), []);
 }
 
 #[test]

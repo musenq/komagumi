@@ -6,7 +6,7 @@ use crate::diagnostic::{Diagnostic, Rule};
 use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point};
-use crate::manuscript::{FacePart, Shape, Style};
+use crate::manuscript::{FacePart, Shape, Style, TailTo};
 use crate::scene::{Glyph, Gray, Item, Scene, Segment};
 use crate::text::{Block, Face, Setting, Wrap, vertical_block};
 use crate::{Page, Project, Result, balloon, check, layout};
@@ -41,6 +41,8 @@ pub struct PlacedBalloon {
     pub outline: f32,
     /// しっぽの先
     pub tip: Option<Point>,
+    /// しっぽの先を名前で書いたときの、相手の範囲 [左, 上, 右, 下]
+    pub toward: Option<[f32; 4]>,
 }
 
 impl PlacedBalloon {
@@ -131,16 +133,31 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
                 r
             }
         };
+        let center = panel.shape.frame.at(b.at);
+        let toward = match (&b.tail_to, &panel.image) {
+            (Some(TailTo::Keepout(label)), Some((_, fit))) => page
+                .panels
+                .iter()
+                .find(|p| p.id == b.panel)
+                .and_then(|p| p.keepout.iter().find(|k| k.label == *label))
+                .map(|k| fit.rect_to_page(k.rect)),
+            _ => None,
+        };
+        let tip = match b.tail_to {
+            Some(TailTo::At(t)) => Some(panel.shape.frame.at(t)),
+            _ => toward.map(|rect| balloon::tip_before(b.shape, center, radius, rect, &panel.shape.clip)),
+        };
         balloons.push(PlacedBalloon {
             id: b.id.clone(),
             panel: b.panel.clone(),
             shape: b.shape,
-            center: panel.shape.frame.at(b.at),
+            center,
             radius,
             font_size: size,
             text,
             outline: style.outline,
-            tip: b.tail_to.map(|t| panel.shape.frame.at(t)),
+            tip,
+            toward,
         });
     }
 

@@ -2,7 +2,7 @@
 
 use std::f32::consts::TAU;
 
-use crate::layout::Point;
+use crate::layout::{Point, Polygon};
 use crate::manuscript::Shape;
 use crate::scene::Segment;
 use crate::text::Block;
@@ -160,6 +160,41 @@ fn cloud([cx, cy]: Point, r: Point) -> Vec<Segment> {
     out
 }
 
+/// `rect` [左, 上, 右, 下] の手前で止まるしっぽの先。顔なら口があるあたりの高さを狙う
+pub fn tip_before(shape: Shape, center: Point, r: Point, rect: [f32; 4], clip: &Polygon) -> Point {
+    let [left, top, right, bottom] = rect;
+    // 大きな顔ほど、近いと目元にかかって見えるので空ける。フキダシが近くて描けないときは詰める
+    let wide = ((right - left).min(bottom - top) * 0.12).clamp(1.0, 4.0);
+    let tip = stop_before(center, rect, wide, clip);
+    if tail(shape, center, r, tip).is_some() { tip } else { stop_before(center, rect, 1.0, clip) }
+}
+
+/// 四角の `gap`（mm）手前の点
+fn stop_before([cx, cy]: Point, [l, t, r, b]: [f32; 4], gap: f32, clip: &Polygon) -> Point {
+    let aim = [(l + r) / 2.0, t + (b - t) * 0.7];
+    let d = [aim[0] - cx, aim[1] - cy];
+    // 中心から狙いまでのうち、四角に入る所の割合。中心が四角の中にあれば、手前がないので狙いをそのまま返す
+    let enter = |from: f32, d: f32, low: f32, high: f32| {
+        if from < low {
+            (low - from) / d
+        } else if from > high {
+            (high - from) / d
+        } else {
+            0.0
+        }
+    };
+    let k = enter(cx, d[0], l - gap, r + gap).max(enter(cy, d[1], t - gap, b + gap));
+    if k <= 0.0 {
+        return aim;
+    }
+    // コマの外からしっぽを伸ばすときは、コマに入った所まで進める
+    let at = |i: u16| {
+        let k = k + (1.0 - k) * f32::from(i) / 20.0;
+        [cx + d[0] * k, cy + d[1] * k]
+    };
+    (0..=20).map(at).find(|p| clip.contains(*p)).unwrap_or(at(0))
+}
+
 /// しっぽ。先がフキダシの中にあるときは描けないので`None`
 pub fn tail(shape: Shape, [cx, cy]: Point, r: Point, tip: Point) -> Option<Vec<Vec<Segment>>> {
     use Segment::*;
@@ -248,6 +283,24 @@ mod tests {
                 assert!(w >= r[0] * 0.85 && h >= r[1] * 0.85, "{shape:?} {r:?} {w} {h}");
             }
         }
+    }
+
+    #[test]
+    fn a_tail_stops_before_the_face() {
+        let square = |s: f32| Polygon(vec![[-s, -s], [s, -s], [s, s], [-s, s]]);
+        let face = [-10.0, -10.0, 10.0, 10.0];
+        let tip = |from, clip| tip_before(Shape::Ellipse, from, [8.0, 8.0], face, &square(clip));
+        for from in [[60.0, 0.0], [-60.0, 20.0], [0.0, 70.0], [50.0, -50.0]] {
+            let [x, y] = tip(from, 100.0);
+            let out = (x.abs() - 10.0).max(y.abs() - 10.0);
+            assert!((2.3..2.5).contains(&out), "{from:?} {x} {y}");
+        }
+        // 真横からは口の高さに寄る
+        assert!(tip([60.0, 4.0], 100.0)[1] > 3.9);
+        // 近いときは、詰めてでも描く
+        assert!((tip([20.0, 0.0], 100.0)[0] - 11.0).abs() < 0.1);
+        // 顔がコマの端に接していても、先はコマの中に入る
+        assert!(square(10.0).contains(tip([60.0, 0.0], 10.0)));
     }
 
     #[test]

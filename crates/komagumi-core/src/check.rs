@@ -6,7 +6,7 @@ use crate::compose::{Arrangement, PlacedBalloon, PlacedPanel, Q};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::{Edit, round};
 use crate::layout::{Point, Polygon};
-use crate::manuscript::{Balloon, Direction, Panel, Shape};
+use crate::manuscript::{Balloon, Direction, Panel, Shape, TailTo};
 use crate::scene::flatten;
 use crate::{Page, Project, balloon, lock};
 
@@ -22,6 +22,8 @@ const FOCUS_SLACK: f32 = 0.1;
 const TOLERANCE: f32 = 0.1;
 /// 見せたい範囲を隠してもよい割合
 const COVER: f32 = 0.1;
+/// 描き文字がコマの外に出てもよい割合
+const ACROSS: f32 = 0.05;
 
 type Rect = [f32; 4];
 
@@ -40,8 +42,12 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
     }
     for (i, (placed, source)) in a.balloons.iter().zip(&page.balloons).enumerate() {
         text(a, placed, source, &mut out);
-        tail(a, placed, &mut out);
-        covers(a, i, &keepouts, &mut out);
+        near_edge(a, placed, &mut out);
+        across_panel(a, i, &keepouts, &mut out);
+        let drawn = page.panels.iter().any(|p| p.id == placed.panel && p.image.is_some());
+        tail(a, i, source, drawn, &keepouts, &mut out);
+        covers(a, i, source, &keepouts, &mut out);
+        overlap(a, i, &keepouts, &mut out);
     }
     order(a, project.book.page.direction, &mut out);
     out.extend(lock::check(&project.root, &a.fonts));
@@ -169,31 +175,21 @@ fn text(a: &Arrangement, b: &PlacedBalloon, source: &Balloon, out: &mut Vec<Diag
         }
     }
 
-    let [l, t, r, bottom] = b.text_rect();
-    let [w, h] = a.size;
-    let over = [l - SAFE, t - SAFE, w - SAFE - r, h - SAFE - bottom].into_iter().fold(f32::MAX, f32::min);
-    if over < 0.0 {
-        let fits = r - l <= w - SAFE * 2.0 && bottom - t <= h - SAFE * 2.0;
-        let moved = [
-            b.center[0].clamp(SAFE + (r - l) / 2.0, (w - SAFE - (r - l) / 2.0).max(SAFE + (r - l) / 2.0)),
-            b.center[1]
-                .clamp(SAFE + (bottom - t) / 2.0, (h - SAFE - (bottom - t) / 2.0).max(SAFE + (bottom - t) / 2.0)),
-        ];
-        // 丸めても内側に残るよう、少し余分に寄せる
-        let inward = [0, 1]
-            .map(|i| moved[i] + (moved[i] - b.center[i]).signum() * if moved[i] == b.center[i] { 0.0 } else { 1.0 });
+    let over = shortage(a, b.text_rect());
+    if over > 0.0 {
+        let at = inward(a, b);
         out.push(
             Diagnostic::new(
                 Rule::OutOfPage,
                 &target,
-                format!("文字がページの端から{SAFE}mm以内にあり、裁断で切れるおそれがあります（{:.1}mm不足）", -over),
-                if fits {
+                format!("文字がページの端から{SAFE}mm以内にあり、裁断で切れるおそれがあります（{over:.1}mm不足）"),
+                if at.is_some() {
                     "at を内側に動かしてください"
                 } else {
                     "文字がページに収まりません。改行するか font_scale を下げてください"
                 },
             )
-            .fix(a.panel(&b.panel).filter(|_| fits).map(|p| set(&b.id, "at", pair(ratio(p, inward))))),
+            .fix(at),
         );
     }
 
@@ -212,10 +208,94 @@ fn text(a: &Arrangement, b: &PlacedBalloon, source: &Balloon, out: &mut Vec<Diag
     }
 }
 
-fn tail(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
-    let Some(tip) = b.tip else { return };
+/// 紙の端から離す幅に、どれだけ足りないか。足りていれば0以下
+fn shortage(a: &Arrangement, [l, t, r, b]: Rect) -> f32 {
+    let [w, h] = a.size;
+    [SAFE - l, SAFE - t, r - (w - SAFE), b - (h - SAFE)].into_iter().fold(f32::MIN, f32::max)
+}
+
+/// 文字と、入るならフキダシの形も、紙の端から離れる所へ動かす編集命令
+fn inward(a: &Arrangement, b: &PlacedBalloon) -> Option<Edit> {
+    let fits = |half: Point| [0, 1].iter().all(|&i| half[i] * 2.0 <= a.size[i] - SAFE * 2.0);
+    let half = [b.radius, [b.text.width / 2.0, b.text.height / 2.0]].into_iter().find(|half| fits(*half))?;
+    let place = [0, 1].map(|i| {
+        let moved = b.center[i].clamp(SAFE + half[i], a.size[i] - SAFE - half[i]);
+        // 丸めても内側に残るよう、少し余分に寄せる
+        if moved == b.center[i] { moved } else { moved + (moved - b.center[i]).signum() }
+    });
+    a.panel(&b.panel).map(|p| set(&b.id, "at", pair(ratio(p, place))))
+}
+
+/// 裁断で形が欠けるフキダシ
+fn near_edge(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
+    let ([x, y], [rx, ry]) = (b.center, b.radius);
+    // 文字まで端に近いときは、そちらのエラーで知らせている
+    if b.shape == Shape::None
+        || shortage(a, b.text_rect()) > 0.0
+        || shortage(a, [x - rx, y - ry, x + rx, y + ry]) <= 0.0
+    {
+        return;
+    }
+    out.push(
+        Diagnostic::new(
+            Rule::BalloonNearEdge,
+            b.target(),
+            format!("フキダシの形がページの端から{SAFE}mm以内にあり、裁断で欠けるおそれがあります"),
+            "at を内側に動かすか、font_scale や size で小さくしてください。わざと紙の外へ出すなら、このままで構いません",
+        )
+        .fix(inward(a, b)),
+    );
+}
+
+/// `center` に置いた文字のうち、コマの外に出る割合
+fn outside(b: &PlacedBalloon, center: Point, clip: &Polygon) -> f32 {
+    let lines = b.text.lines.iter().map(|&[l, t, r, bottom]| {
+        1.0 - covered(
+            std::slice::from_ref(clip),
+            [0.0, 0.0],
+            [center[0] + l, center[1] + t, center[0] + r, center[1] + bottom],
+        )
+    });
+    lines.fold(0.0, f32::max)
+}
+
+/// コマの境をまたぐ描き文字
+fn across_panel(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
+    let b = &a.balloons[index];
+    let Some(panel) = a.panel(&b.panel).filter(|_| b.shape == Shape::None) else { return };
+    if outside(b, b.center, &panel.shape.clip) <= ACROSS {
+        return;
+    }
+    out.push(
+        Diagnostic::new(
+            Rule::TextAcrossPanel,
+            b.target(),
+            format!("文字がコマ「{}」の外にはみ出しています", b.panel),
+            "at を内側に動かすか、font_scale で小さくしてください。わざとまたがせるなら、このままで構いません",
+        )
+        .fix(move_away(a, index, keepouts)),
+    );
+}
+
+fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
+    let b = &a.balloons[index];
     let remove = set(&b.id, "tail_to", Value::Null);
     let target = b.target();
+    let Some(tip) = b.tip else {
+        // 画像を読めないときは、そちらのエラーで知らせている
+        if let (Some(TailTo::Keepout(label)), false) = (&source.tail_to, drawn) {
+            out.push(
+                Diagnostic::new(
+                    Rule::TailTarget,
+                    target,
+                    format!("コマに画像がないため、keepout「{label}」の位置が決まらず、しっぽを描けません"),
+                    "コマに image を書くか、tail_to を [横, 縦] で書いてください",
+                )
+                .fix(remove),
+            );
+        }
+        return;
+    };
     if b.shape == Shape::None {
         out.push(
             Diagnostic::new(
@@ -234,8 +314,13 @@ fn tail(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
                 Rule::TailTarget,
                 target,
                 "しっぽの先がフキダシの中にあるため、しっぽを描けません",
-                "tail_to を話す人の口の近くに動かすか、消してください",
+                if b.toward.is_some() {
+                    "at を動かしてフキダシを相手から離すか、tail_to を消してください"
+                } else {
+                    "tail_to を話す人の口の近くに動かすか、消してください"
+                },
             )
+            .fix(b.toward.and_then(|_| move_away(a, index, keepouts)))
             .fix(remove),
         );
         return;
@@ -287,18 +372,48 @@ fn covered(shape: &[Polygon], center: Point, [l, t, r, b]: Rect) -> f32 {
     hits as f32 / (N * N) as f32
 }
 
-fn covers(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
+/// フキダシを `center` に置いたときのしっぽの先
+fn tip_from(a: &Arrangement, b: &PlacedBalloon, center: Point) -> Option<Point> {
+    match (b.toward, a.panel(&b.panel)) {
+        (Some(rect), Some(panel)) => Some(balloon::tip_before(b.shape, center, b.radius, rect, &panel.shape.clip)),
+        _ => b.tip,
+    }
+}
+
+/// しっぽが中央にかかる `keepout`。端に少しかかるのは、相手を指すために普通のこと
+fn tail_hits<'a>(
+    b: &PlacedBalloon,
+    center: Point,
+    tip: Option<Point>,
+    keepouts: &'a [Keepout],
+) -> Vec<&'a Keepout<'a>> {
+    let tail = tip.and_then(|tip| balloon::tail(b.shape, center, b.radius, tip)).unwrap_or_default();
+    let parts: Vec<_> = tail.iter().map(|p| flatten(p)).collect();
+    keepouts
+        .iter()
+        .filter(|k| {
+            let [l, t, r, b] = k.rect;
+            let (dx, dy) = ((r - l) / 4.0, (b - t) / 4.0);
+            let middle = Polygon(vec![[l + dx, t + dy], [r - dx, t + dy], [r - dx, b - dy], [l + dx, b - dy]]);
+            parts.iter().any(|p| p.overlaps(&middle))
+        })
+        .collect()
+}
+
+fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
     let b = &a.balloons[index];
     let shape = cover_shape(b);
-    let hidden: Vec<_> =
-        keepouts.iter().map(|k| (k, covered(&shape, b.center, k.rect))).filter(|(_, c)| *c > COVER).collect();
-    if hidden.is_empty() {
-        return;
-    }
-    let panel = a.panel(&b.panel);
-    let free = panel.and_then(|p| free_place(a, index, p, &shape, keepouts)).zip(panel);
-    let mut fix = free.map(|(place, panel)| set(&b.id, "at", pair(ratio(panel, place))));
-    for (k, c) in hidden {
+    let mut fix = None;
+    let mut hidden = Vec::new();
+    for k in keepouts {
+        let c = covered(&shape, b.center, k.rect);
+        if c <= COVER {
+            continue;
+        }
+        if hidden.is_empty() {
+            fix = move_away(a, index, keepouts);
+        }
+        hidden.push((k.panel, k.label));
         out.push(
             Diagnostic::new(
                 Rule::CoversKeepout,
@@ -309,40 +424,134 @@ fn covers(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Dia
             .fix(fix.take()),
         );
     }
+
+    let Some(tip) = b.tip else { return };
+    for k in tail_hits(b, b.center, b.tip, keepouts) {
+        if hidden.contains(&(k.panel, k.label)) {
+            continue;
+        }
+        let [l, t, r, bottom] = k.rect;
+        let own = k.panel == b.panel && (l..=r).contains(&tip[0]) && (t..=bottom).contains(&tip[1]);
+        // 先が中に入り込んでいるなら、手前で止める。通り抜けているなら、フキダシのほうを動かす
+        let stop = a.panel(&b.panel).filter(|_| own).and_then(|panel| {
+            let before = balloon::tip_before(b.shape, b.center, b.radius, k.rect, &panel.shape.clip);
+            let clear = balloon::tail(b.shape, b.center, b.radius, before).is_some()
+                && tail_hits(b, b.center, Some(before), keepouts).is_empty();
+            let named = keepouts.iter().filter(|o| (o.panel, o.label) == (k.panel, k.label)).count() == 1;
+            let value = if named { json!(k.label) } else { pair(ratio(panel, before)) };
+            clear.then(|| set(&b.id, "tail_to", value))
+        });
+        let already = matches!(&source.tail_to, Some(TailTo::Keepout(label)) if own && label == k.label);
+        out.push(
+            Diagnostic::new(
+                Rule::CoversKeepout,
+                b.target(),
+                format!("しっぽがコマ「{}」の keepout「{}」の中央にかかっています", k.panel, k.label),
+                if own {
+                    "tail_to を手前で止めてください。tail_to に keepout の label を書くと、手前で止まる位置が自動で決まります"
+                } else {
+                    "at か tail_to を動かして、しっぽが横切らないようにしてください"
+                },
+            )
+            .fix(if own && !already { stop } else { move_clear(a, index, keepouts, 0) }),
+        );
+    }
 }
 
-/// 見せたい範囲にも他のフキダシにも重ならない、一番近い置き場所
-fn free_place(
-    a: &Arrangement,
-    index: usize,
-    panel: &PlacedPanel,
-    shape: &[Polygon],
-    keepouts: &[Keepout],
-) -> Option<Point> {
-    let b = &a.balloons[index];
-    let frame = panel.shape.frame.bounds();
-    let [rx, ry] = b.radius;
-    let (tw, th) = (b.text.width / 2.0 + SAFE, b.text.height / 2.0 + SAFE);
-    let clear = |p: Point| {
-        let on_page = p[0] >= tw && p[1] >= th && p[0] <= a.size[0] - tw && p[1] <= a.size[1] - th;
-        let in_panel = p[0] >= frame[0] && p[0] <= frame[2] && p[1] >= frame[1] && p[1] <= frame[3];
-        let apart = |o: &PlacedBalloon| {
-            // 丸い形どうしは四隅が空くので、少し重なるのを許す
-            (o.center[0] - p[0]).abs() > (o.radius[0] + rx) * 0.9
-                || (o.center[1] - p[1]).abs() > (o.radius[1] + ry) * 0.9
+/// 重なりを調べるための、フキダシの形と文字の範囲
+struct Solid {
+    body: Option<Polygon>,
+    lines: Vec<Polygon>,
+}
+
+impl Solid {
+    fn new(b: &PlacedBalloon, center: Point) -> Self {
+        /// 線の太さのぶん、触れて見える幅（mm）
+        const TOUCH: f32 = 0.25;
+        /// 文字の枠と字面の差（mm）
+        const INSET: f32 = 0.5;
+        let [x, y] = center;
+        let line = |&[l, t, r, b]: &Rect| {
+            let (l, t, r, b) = (x + l + INSET, y + t + INSET, x + r - INSET, y + b - INSET);
+            Polygon(vec![[l, t], [r, t], [r, b], [l, b]])
         };
-        on_page
-            && in_panel
-            && a.balloons.iter().enumerate().all(|(i, o)| i == index || apart(o))
-            && keepouts.iter().all(|k| covered(shape, p, k.rect) < COVER / 2.0)
-            && b.tip.is_none_or(|tip| balloon::tail(b.shape, p, b.radius, tip).is_some())
+        Self {
+            body: balloon::body(b.shape, center, b.radius.map(|r| r + TOUCH)).map(|p| flatten(&p)),
+            lines: b.text.lines.iter().map(line).collect(),
+        }
+    }
+
+    /// 上に描く `later` と重なって、読みにくくなるか
+    fn clashes(&self, later: &Self) -> bool {
+        match (&self.body, &later.body) {
+            (Some(a), Some(b)) => a.overlaps(b),
+            (None, Some(b)) => self.lines.iter().any(|l| l.overlaps(b)),
+            // 描き文字がフキダシの余白にかかるだけなら読める
+            (_, None) => self.lines.iter().any(|a| later.lines.iter().any(|b| a.overlaps(b))),
+        }
+    }
+}
+
+fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
+    let b = &a.balloons[index];
+    let solid = Solid::new(b, b.center);
+    let Some(under) = a.balloons[..index].iter().find(|o| Solid::new(o, o.center).clashes(&solid)) else { return };
+    out.push(
+        Diagnostic::new(
+            Rule::BalloonOverlap,
+            b.target(),
+            format!("「{}」と重なっています", under.target()),
+            "どちらかの at を動かすか、font_scale や size で小さくしてください。わざと重ねるなら、このままで構いません",
+        )
+        .fix(move_away(a, index, keepouts)),
+    );
+}
+
+/// フキダシを、近くの空いた所へ動かす編集命令
+fn move_away(a: &Arrangement, index: usize, keepouts: &[Keepout]) -> Option<Edit> {
+    let b = &a.balloons[index];
+    // しっぽの先が原因の重なりは、動かしても残る。別の注意で直せるので、増えなければよい
+    move_clear(a, index, keepouts, tail_hits(b, b.center, b.tip, keepouts).len())
+}
+
+/// しっぽが中央にかかる `keepout` を `hits` 個以下にする置き場所を探す
+fn move_clear(a: &Arrangement, index: usize, keepouts: &[Keepout], hits: usize) -> Option<Edit> {
+    let b = &a.balloons[index];
+    let panel = a.panel(&b.panel)?;
+    free_place(a, index, panel, keepouts, hits).map(|place| set(&b.id, "at", place))
+}
+
+/// 見せたい範囲にも他のフキダシにも重ならない、一番近い置き場所。`at` の値で返す
+fn free_place(a: &Arrangement, index: usize, panel: &PlacedPanel, keepouts: &[Keepout], hits: usize) -> Option<Value> {
+    let b = &a.balloons[index];
+    let shape = cover_shape(b);
+    let [l, t, r, bottom] = panel.shape.frame.bounds();
+    let [rx, ry] = b.radius;
+    let others: Vec<_> = a.balloons.iter().map(|o| Solid::new(o, o.center)).collect();
+    let clear = |p: Point| {
+        let tip = tip_from(a, b, p);
+        let solid = Solid::new(b, p);
+        shortage(a, [p[0] - rx, p[1] - ry, p[0] + rx, p[1] + ry]) <= 0.0
+            && (l..=r).contains(&p[0])
+            && (t..=bottom).contains(&p[1])
+            && (b.shape != Shape::None || outside(b, p, &panel.shape.clip) == 0.0)
+            && keepouts.iter().all(|k| covered(&shape, p, k.rect) < COVER / 2.0)
+            && tip.is_none_or(|tip| balloon::tail(b.shape, p, b.radius, tip).is_some())
+            && tail_hits(b, p, tip, keepouts).len() <= hits
+            && others.iter().enumerate().all(|(i, o)| match i.cmp(&index) {
+                std::cmp::Ordering::Less => !o.clashes(&solid),
+                std::cmp::Ordering::Equal => true,
+                std::cmp::Ordering::Greater => !solid.clashes(o),
+            })
     };
     (1..=60).find_map(|ring| {
         (0..24).find_map(|i| {
             let angle = i as f32 / 24.0 * std::f32::consts::TAU;
             let d = ring as f32 * 2.0;
-            let p = [b.center[0] + d * angle.cos(), b.center[1] + d * angle.sin()];
-            clear(p).then_some(p)
+            // 原稿に書く桁数に丸めた位置で確かめる
+            let at = ratio(panel, [b.center[0] + d * angle.cos(), b.center[1] + d * angle.sin()]);
+            let at = at.map(|v| round(v, 2) as f32);
+            clear(panel.shape.frame.at(at)).then(|| pair(at))
         })
     })
 }
