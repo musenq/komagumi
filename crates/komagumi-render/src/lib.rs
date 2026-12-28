@@ -24,6 +24,8 @@ pub enum Error {
     TooLarge { width: f32, height: f32 },
     #[error("{path}: 保存できません: {message}")]
     Save { path: String, message: String },
+    #[error("画像を作れません: {0}")]
+    Encode(String),
     #[error("PDFを作れません: {0}")]
     Pdf(String),
 }
@@ -31,8 +33,29 @@ pub enum Error {
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
     pub dpi: f32,
-    /// 塗り足しまで含めて描くか
-    pub bleed: bool,
+    pub area: Area,
+}
+
+/// 描く範囲
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Area {
+    /// 仕上がり
+    Trim,
+    /// 塗り足しまで（印刷用）
+    Bleed,
+    /// ページ上のmmで [左, 上, 右, 下]
+    Rect([f32; 4]),
+}
+
+impl Area {
+    fn rect(self, scene: &Scene) -> [f32; 4] {
+        let [w, h] = scene.size;
+        match self {
+            Self::Trim => [0.0, 0.0, w, h],
+            Self::Bleed => [-scene.bleed, -scene.bleed, w + scene.bleed, h + scene.bleed],
+            Self::Rect(r) => r,
+        }
+    }
 }
 
 /// 描いた結果
@@ -48,14 +71,14 @@ const MAX_PIXELS: f32 = 200_000_000.0;
 
 pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
     let scale = options.dpi / 25.4;
-    let bleed = if options.bleed { scene.bleed } else { 0.0 };
-    let [width, height] = scene.size.map(|v| ((v + bleed * 2.0) * scale).round());
+    let [left, top, right, bottom] = options.area.rect(scene);
+    let [width, height] = [right - left, bottom - top].map(|v| (v * scale).round());
     let mut pixmap = (width * height <= MAX_PIXELS)
         .then(|| Pixmap::new(width as u32, height as u32))
         .flatten()
         .ok_or(Error::TooLarge { width, height })?;
     pixmap.fill(Color::WHITE);
-    let to_px = Transform::from_row(scale, 0.0, 0.0, scale, bleed * scale, bleed * scale);
+    let to_px = Transform::from_row(scale, 0.0, 0.0, scale, -left * scale, -top * scale);
 
     for item in &scene.items {
         match item {
@@ -104,6 +127,15 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
 }
 
 impl Rendered {
+    /// AIや画面に渡すための、小さいJPEG
+    pub fn jpeg(&self, quality: u8) -> Result<Vec<u8>, Error> {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+            .encode(&self.rgb, self.width, self.height, image::ExtendedColorType::Rgb8)
+            .map_err(|e| Error::Encode(e.to_string()))?;
+        Ok(out)
+    }
+
     /// 印刷ソフトで実寸になるよう、解像度の情報を付けて保存する
     pub fn save_png(&self, path: &Path) -> Result<(), Error> {
         let fail = |message: String| Error::Save { path: path.display().to_string(), message };

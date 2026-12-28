@@ -1,0 +1,266 @@
+//! `komagumi mcp` を実際に動かし、AIと同じように標準入出力でやり取りする。
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+
+struct Client {
+    root: PathBuf,
+    server: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+    id: u64,
+}
+
+impl Client {
+    /// 空の作品フォルダでサーバーを始める
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("komagumi-mcp-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_komagumi"))
+            .arg("-p")
+            .arg(&root)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (input, output) = (server.stdin.take(), BufReader::new(server.stdout.take().unwrap()));
+        let mut client = Self { root, server, input, output, id: 0 };
+        let hello = client.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" }
+            }),
+        );
+        assert_eq!(hello["result"]["serverInfo"]["name"], "komagumi", "{hello}");
+        assert!(hello["result"]["instructions"].as_str().unwrap().contains("get_format"));
+        client.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        client
+    }
+
+    /// ひな形の1ページがある状態で始める
+    fn with_project(name: &str) -> Self {
+        let mut client = Self::new(name);
+        client.ok("create_project", json!({}));
+        client
+    }
+
+    fn send(&mut self, message: &Value) {
+        writeln!(self.input.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        self.send(&json!({ "jsonrpc": "2.0", "id": self.id, "method": method, "params": params }));
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        // 標準出力に、通信以外のものが混ざっていないことも確かめる
+        let answer: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+        assert_eq!(answer["id"], self.id, "{answer}");
+        answer
+    }
+
+    fn call(&mut self, tool: &str, arguments: Value) -> Value {
+        self.request("tools/call", json!({ "name": tool, "arguments": arguments }))["result"].take()
+    }
+
+    /// 成功するはずの呼び出しをして、返ったJSONを読む
+    fn ok(&mut self, tool: &str, arguments: Value) -> Value {
+        let result = self.call(tool, arguments);
+        assert_ne!(result["isError"], true, "{result}");
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    /// 失敗するはずの呼び出しをして、AIが読む説明を返す
+    fn fails(&mut self, tool: &str, arguments: Value) -> String {
+        let result = self.call(tool, arguments);
+        assert_eq!(result["isError"], true, "{result}");
+        result["content"][0]["text"].as_str().unwrap().into()
+    }
+
+    fn page(&self) -> PathBuf {
+        self.root.join("pages/001.toml")
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // 入力を閉じたら、自分で終わる
+        self.input = None;
+        let status = self.server.wait();
+        let _ = std::fs::remove_dir_all(&self.root);
+        if !std::thread::panicking() {
+            assert!(status.unwrap().success());
+        }
+    }
+}
+
+/// JPEGの寸法。SOFの印を探して読む
+fn jpeg_size(result: &Value) -> (u32, u32) {
+    use base64::Engine;
+    let image = &result["content"][1];
+    assert_eq!(
+        (&image["type"], &image["mimeType"]),
+        (&json!("image"), &json!("image/jpeg")),
+        "{}",
+        result["content"][0]
+    );
+    let data = base64::engine::general_purpose::STANDARD.decode(image["data"].as_str().unwrap()).unwrap();
+    assert_eq!(data[..2], [0xFF, 0xD8]);
+    let mut i = 2;
+    loop {
+        let length = usize::from(u16::from_be_bytes([data[i + 2], data[i + 3]]));
+        if matches!(data[i + 1], 0xC0..=0xC2) {
+            let at = |j: usize| u32::from(u16::from_be_bytes([data[i + j], data[i + j + 1]]));
+            return (at(7), at(5));
+        }
+        i += 2 + length;
+    }
+}
+
+#[test]
+fn tools_are_described() {
+    let mut c = Client::new("list");
+    let list = c.request("tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let mut names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["apply_edits", "check", "create_project", "export", "get_format", "get_page", "render_page"]);
+    for t in tools {
+        assert!(!t["description"].as_str().unwrap().is_empty());
+        assert_eq!(t["inputSchema"]["type"], "object", "{t}");
+        let writes = ["apply_edits", "create_project", "export"].contains(&t["name"].as_str().unwrap());
+        assert_eq!(t["annotations"]["readOnlyHint"], !writes, "{t}");
+    }
+    // 編集命令の4つの形が、引数の説明に入っている
+    let apply = tools.iter().find(|t| t["name"] == "apply_edits").unwrap().to_string();
+    for op in ["set", "add", "move", "remove"] {
+        assert!(apply.contains(&format!("\"const\":\"{op}\"")), "{apply}");
+    }
+}
+
+#[test]
+fn the_format_can_be_read_as_a_tool_and_as_a_resource() {
+    let mut c = Client::new("format");
+    let tool = c.call("get_format", json!({}))["content"][0]["text"].clone();
+    assert!(tool.as_str().unwrap().contains("tail_to"));
+    let uri = c.request("resources/list", json!({}))["result"]["resources"][0]["uri"].clone();
+    assert_eq!(c.request("resources/read", json!({ "uri": uri }))["result"]["contents"][0]["text"], tool);
+    assert!(c.request("resources/read", json!({ "uri": "file:///etc/hostname" }))["error"].is_object());
+}
+
+/// 段階3の合格条件：AIが道具だけを使って、検査エラーを0件にできる
+#[test]
+fn errors_can_be_fixed_without_touching_files() {
+    let mut c = Client::with_project("fix");
+    let version = c.ok("get_page", json!({ "page": 1 }))["version"].clone();
+    let long = "とても長いセリフを\n小さなフキダシに\n入れてしまった";
+    let edits = json!([
+        { "op": "set", "target": "b1", "at": [1.06, 0.40] },
+        { "op": "add", "balloon": { "id": "b2", "panel": "p3", "at": [0.5, 0.5], "size": [20, 20], "text": long } }
+    ]);
+    c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits }));
+
+    let mut report = c.ok("check", json!({}));
+    assert_eq!(report["errors"], 2, "{report:#}");
+    for _ in 0..10 {
+        let page = &report["pages"][0];
+        let Some(d) = page["diagnostics"].as_array().unwrap().first() else { break };
+        let request = json!({ "page": 1, "version": page["version"], "edits": [d["fixes"][0]] });
+        c.ok("apply_edits", request);
+        report = c.ok("check", json!({ "pages": [1] }));
+    }
+    assert_eq!((&report["errors"], &report["warnings"]), (&json!(0), &json!(0)), "{report:#}");
+
+    let page = c.ok("get_page", json!({ "page": 1 }));
+    // コメントは残っている
+    assert!(page["source"].as_str().unwrap().contains("# image = \"assets/cut01.png\""));
+    assert_eq!(page["all_pages"], json!([1]));
+}
+
+#[test]
+fn a_page_comes_back_as_an_image() {
+    let mut c = Client::with_project("render");
+    let page = c.call("render_page", json!({ "page": 1 }));
+    assert_eq!(jpeg_size(&page), (1062, 1500));
+    let marked = c.call("render_page", json!({ "page": 1, "ids": true }));
+    assert_eq!(jpeg_size(&marked), (1062, 1500));
+    assert_ne!(page["content"][1], marked["content"][1]);
+    // コマ1つなら大きく写る
+    let (w, h) = jpeg_size(&c.call("render_page", json!({ "page": 1, "panel": "p2" })));
+    assert!(w.max(h) > 900 && w < h, "{w}×{h}");
+    assert!(c.fails("render_page", json!({ "page": 1, "panel": "p9" })).contains("p1, p2, p3"));
+    assert!(!c.root.join("out").exists() && !c.root.join("fonts.lock").exists(), "見るだけで書き込んだ");
+}
+
+#[test]
+fn a_stale_version_is_refused_with_the_current_page() {
+    let mut c = Client::with_project("stale");
+    let old = c.ok("get_page", json!({ "page": 1 }))["version"].clone();
+    // 人が保存した
+    let edited = std::fs::read_to_string(c.page()).unwrap().replace("書きます。", "直しました。");
+    std::fs::write(c.page(), &edited).unwrap();
+
+    let edits = json!([{ "op": "set", "target": "b1", "at": [0.5, 0.5] }]);
+    let refused = c.fails("apply_edits", json!({ "page": 1, "version": old, "edits": edits }));
+    let refused: Value = serde_json::from_str(&refused).unwrap();
+    assert_eq!(refused["error"]["kind"], "stale-version");
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), edited);
+
+    let version = &refused["current"]["version"];
+    c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits, "dry_run": true }));
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), edited);
+    c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits }));
+    assert!(std::fs::read_to_string(c.page()).unwrap().contains("直しました。"));
+}
+
+#[test]
+fn mistakes_come_back_as_text_the_ai_can_read() {
+    let mut c = Client::new("mistakes");
+    assert!(c.fails("get_page", json!({ "page": 1 })).contains("komagumi.toml"));
+    c.ok("create_project", json!({}));
+    assert!(c.fails("create_project", json!({})).contains("すでに"));
+    assert!(c.fails("get_page", json!({ "page": 9 })).contains("009.toml"));
+    assert!(c.fails("get_page", json!({ "pages": 1 })).contains("pages"));
+    let apply = json!({ "page": 1, "version": "x", "edits": [{ "op": "delete", "target": "b1" }] });
+    assert!(c.fails("apply_edits", apply).contains("remove"));
+
+    // 組めない原稿でも、直せるように中身を返す
+    std::fs::write(c.page(), "schema = 1\nなに\n").unwrap();
+    let page = c.ok("get_page", json!({ "page": 1 }));
+    assert_eq!(page["source"], "schema = 1\nなに\n");
+    assert!(page["error"].is_string() && page["version"].is_string(), "{page}");
+    assert_eq!(c.ok("check", json!({}))["errors"], 1);
+}
+
+#[test]
+fn images_outside_the_project_are_not_read() {
+    let mut c = Client::with_project("outside");
+    // 本当に読める画像を、フォルダの外に置く
+    let name = format!("komagumi-mcp-secret-{}.png", std::process::id());
+    let secret = std::env::temp_dir().join(&name);
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample/preview.png"), &secret).unwrap();
+    for path in [format!("../{name}"), format!("assets/../../{name}"), secret.display().to_string()] {
+        let version = c.ok("get_page", json!({ "page": 1 }))["version"].clone();
+        let edits = json!([{ "op": "set", "target": "p1", "image": path }]);
+        let page = c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits }));
+        assert_eq!(page["panels"][0]["image"], Value::Null, "{path}");
+        let d = &page["diagnostics"][0];
+        assert_eq!(d["rule"], "image-unreadable");
+        assert!(d["message"].as_str().unwrap().contains("外"), "{d}");
+    }
+    std::fs::remove_file(secret).unwrap();
+}
+
+#[test]
+fn a_book_is_exported_inside_the_project() {
+    let mut c = Client::with_project("export");
+    let done = c.ok("export", json!({}));
+    assert_eq!(done["complete"], true, "{done}");
+    assert!(std::fs::read(c.root.join("out/book.pdf")).unwrap().starts_with(b"%PDF-"));
+}

@@ -9,7 +9,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use komagumi_core::scene::Item;
 use komagumi_core::{Project, Scene, compose};
 use komagumi_render::pdf::{Options as PdfOptions, Pdf};
-use komagumi_render::{Options, render};
+use komagumi_render::{Area, Options, render};
 
 fn sample() -> Project {
     Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample")).unwrap()
@@ -44,7 +44,7 @@ fn difference(pdf: &[u8], pngs: &[Scene]) -> f32 {
     let cache = RenderCache::new();
     let mut worst = 0.0f32;
     for (page, scene) in reader.pages().iter().zip(pngs) {
-        let png = render(scene, Options { dpi: 144.0, bleed: true }).unwrap();
+        let png = render(scene, Options { dpi: 144.0, area: Area::Bleed }).unwrap();
         let scale = PixmapSettings { x_scale: 2.0, y_scale: 2.0, bg_color: WHITE };
         let drawn = hayro::render(page, &cache, &InterpreterSettings::default(), &RenderSettings::default(), &scale);
         let (w, h) = (usize::from(drawn.width()), usize::from(drawn.height()));

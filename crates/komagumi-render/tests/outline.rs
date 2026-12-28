@@ -4,7 +4,7 @@ use komagumi_core::Scene;
 use komagumi_core::font::Fonts;
 use komagumi_core::scene::{Glyph, Gray, Item, Segment};
 use komagumi_core::text::{Face, Setting, Wrap, vertical_block};
-use komagumi_render::{Options, render};
+use komagumi_render::{Area, Options, render};
 
 fn white_pixels(outline: f32) -> usize {
     let mut fonts = Fonts::default();
@@ -34,7 +34,7 @@ fn white_pixels(outline: f32) -> usize {
         Item::Glyphs { glyphs, text: block.text, outline },
     ];
     let scene = Scene { size: [40.0, 40.0], bleed: 0.0, items, fonts, diagnostics: vec![] };
-    let page = render(&scene, Options { dpi: 72.0, bleed: false }).unwrap();
+    let page = render(&scene, Options { dpi: 72.0, area: Area::Trim }).unwrap();
     page.rgb.iter().step_by(3).filter(|v| **v > 200).count()
 }
 

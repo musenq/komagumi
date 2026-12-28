@@ -140,3 +140,14 @@ fn writing_out_records_the_fonts() {
         assert!(!work.run(&[command]).status.success(), "{command}");
     }
 }
+
+#[test]
+fn a_panel_can_be_drawn_alone_with_ids() {
+    let work = Work::new("panel");
+    assert!(work.run(&["render", "1", "--panel", "p2", "--ids"]).status.success());
+    // 仕上がりの画像とは別の名前になり、IDの書体は記録されない
+    assert!(work.0.join("out/001-p2-ids.png").exists() && !work.0.join("out/001.png").exists());
+    assert!(!read(&work.0.join("fonts.lock")).contains("gothic"));
+    let out = work.run(&["render", "1", "--panel", "p9"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("p1, p2, p3"));
+}

@@ -146,23 +146,24 @@ text = """
 
 ## AIとの接続
 
-CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足す。Claude Codeはファイルを直接編集してCLIを呼べるので、MCPがなくても最初の段階から使える。
+CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足した。Claude Codeはファイルを直接編集してCLIを呼べるので、MCPがなくても最初の段階から使える。
 
 | CLI | MCPツール | 働き |
 | --- | --- | --- |
 | `komagumi new` | `create_project` | ひな形を作る |
-| `komagumi show 1 --json` | `get_page` | ページの構造と、計算後の位置を返す |
+| `komagumi show 1 --json` | `get_page` | ページの構造と、計算後の位置を返す。MCPでは原稿そのものも返す |
 | `komagumi apply 1 edits.json` | `apply_edits` | 複数の編集をまとめて適用する |
 | `komagumi check` | `check` | 自動検査 |
-| `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大も可 |
+| `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大（`--panel`）と、IDの表示（`--ids`）も可 |
 | `komagumi export` | `export` | 全ページを1冊のPDFに書き出す |
 | `komagumi lock` | | 使っているフォントを記録し直す |
-| `komagumi schema` | リソースとして公開 | 原稿形式のJSON Schemaと書き方の例 |
+| `komagumi format` | `get_format`（リソースとしても公開） | 原稿の書き方と例 |
+| `komagumi schema`（まだない） | リソースとして公開 | 原稿形式のJSON Schema |
 
 - **まとめて成功か、全部取り消しか**：`apply`は途中で失敗したら何も変えない。
 - **上書き事故を防ぐ**：編集には読んだ時点の版番号を付ける。人が先に直していたら拒否し、今の内容を返す。
-- **見て直せる**：`render_page`は画像をそのまま返す。IDを重ねた表示も選べ、AIが「b3を左へ」と判断しやすい。
-- **安全**：読み書きは開いている作品フォルダの中だけに限る。MCPは標準入出力で動かし、ネットワークには公開しない。
+- **見て直せる**：`render_page`は画像をそのまま返す。長い辺を1500pxにそろえたJPEGで、1枚500KBほどに収まる。IDを重ねた表示も選べ、AIが「b3を左へ」と判断しやすい。
+- **安全**：読み書きは開いている作品フォルダの中だけに限る。どのツールもファイルのパスを受け取らず、原稿の`image`がフォルダの外を指していたら読まない。例外は書体で、人が`komagumi.toml`に書いたものは外にあっても読む。MCPから`komagumi.toml`は書き換えられない。MCPは標準入出力で動かし、ネットワークには公開しない。
 
 ## 編集画面
 

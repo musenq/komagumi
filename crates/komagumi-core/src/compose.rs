@@ -1,6 +1,6 @@
 //! 原稿1ページの配置を決め、シーンを作る。検査と `show` も、ここで決めた配置を使う。
 
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::fit::{Fit, image_size};
@@ -9,7 +9,7 @@ use crate::layout::{PanelShape, Point};
 use crate::manuscript::{FacePart, Shape, Style, TailTo};
 use crate::scene::{Glyph, Gray, Item, Scene, Segment};
 use crate::text::{Block, Face, Setting, Wrap, vertical_block};
-use crate::{Page, Project, Result, balloon, check, layout};
+use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
 
 /// 1級の長さ（mm）
 pub const Q: f32 = 0.25;
@@ -24,6 +24,8 @@ pub struct PlacedPanel {
     pub shape: PanelShape,
     pub border: bool,
     pub image: Option<(PathBuf, Fit)>,
+    /// 見せたい範囲の名前と、ページ上の位置 [左, 上, 右, 下]
+    pub keepout: Vec<(String, [f32; 4])>,
 }
 
 /// 置き終わったフキダシ。位置と長さはページ上のmm
@@ -74,6 +76,26 @@ impl Arrangement {
     pub fn panel(&self, id: &str) -> Option<&PlacedPanel> {
         self.panels.iter().find(|p| p.id == id)
     }
+
+    /// コマ1つを拡大して見るときの範囲 [左, 上, 右, 下]。はみ出したフキダシも入れ、ページの外は除く
+    pub fn area_of(&self, id: &str) -> Result<[f32; 4]> {
+        const MARGIN: f32 = 3.0;
+        let panel = self.panel(id).ok_or_else(|| {
+            let known: Vec<_> = self.panels.iter().map(|p| p.id.as_str()).collect();
+            Error::NoPanel { id: id.into(), known: known.join(", ") }
+        })?;
+        let mut area = panel.shape.clip.bounds();
+        for b in self.balloons.iter().filter(|b| b.panel == id) {
+            let text = b.text_rect();
+            for i in 0..2 {
+                area[i] = area[i].min(b.center[i] - b.radius[i]).min(text[i]);
+                area[i + 2] = area[i + 2].max(b.center[i] + b.radius[i]).max(text[i + 2]);
+            }
+        }
+        let [l, t, r, b] = area;
+        let [w, h] = self.size;
+        Ok([(l - MARGIN).max(0.0), (t - MARGIN).max(0.0), (r + MARGIN).min(w), (b + MARGIN).min(h)])
+    }
 }
 
 /// 配置を決めて検査する
@@ -89,7 +111,15 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         let mut image = None;
         if let Some(relative) = &p.image {
             let path = project.root.join(relative);
+            // 原稿を書き換えるだけで、関係のない場所のファイルが読まれないようにする
+            let inside = relative.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
             match image_size(&path) {
+                _ if !inside => diagnostics.push(Diagnostic::new(
+                    Rule::ImageUnreadable,
+                    &p.id,
+                    format!("画像 {} は作品フォルダの外にあります", relative.display()),
+                    "画像を作品フォルダの中にコピーして、そこからの相対パスを書いてください",
+                )),
                 Ok(size) => image = Some((path, Fit::new(size, &shape.clip, p.focus, p.zoom))),
                 Err(e) => diagnostics.push(Diagnostic::new(
                     Rule::ImageUnreadable,
@@ -99,7 +129,11 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
                 )),
             }
         }
-        panels.push(PlacedPanel { id: p.id.clone(), shape, border: p.border, image });
+        let keepout = match &image {
+            Some((_, fit)) => p.keepout.iter().map(|k| (k.label.clone(), fit.rect_to_page(k.rect))).collect(),
+            None => vec![],
+        };
+        panels.push(PlacedPanel { id: p.id.clone(), shape, border: p.border, image, keepout });
     }
 
     let mut balloons = Vec::new();
@@ -134,13 +168,8 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             }
         };
         let center = panel.shape.frame.at(b.at);
-        let toward = match (&b.tail_to, &panel.image) {
-            (Some(TailTo::Keepout(label)), Some((_, fit))) => page
-                .panels
-                .iter()
-                .find(|p| p.id == b.panel)
-                .and_then(|p| p.keepout.iter().find(|k| k.label == *label))
-                .map(|k| fit.rect_to_page(k.rect)),
+        let toward = match &b.tail_to {
+            Some(TailTo::Keepout(label)) => panel.keepout.iter().find(|(l, _)| l == label).map(|(_, rect)| *rect),
             _ => None,
         };
         let tip = match b.tail_to {
@@ -192,7 +221,12 @@ fn faces(style: &Style, project: &Project, fonts: &mut Fonts) -> Result<[Face; 3
 }
 
 pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
-    let a = arrange(project, page)?;
+    scene(arrange(project, page)?, false)
+}
+
+/// 配置からシーンを作る。`ids` が真なら、IDと `keepout` を重ねる（確認用）
+pub fn scene(mut a: Arrangement, ids: bool) -> Result<Scene> {
+    let marks = if ids { overlay::items(&mut a)? } else { vec![] };
     let mut items = Vec::new();
     for p in &a.panels {
         if let Some((path, fit)) = &p.image {
@@ -213,6 +247,7 @@ pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
         let glyphs = b.text.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + x, g.origin[1] + y], ..*g }).collect();
         items.push(Item::Glyphs { glyphs, text: b.text.text, outline: b.outline });
     }
+    items.extend(marks);
     Ok(Scene { size: a.size, bleed: a.bleed, items, fonts: a.fonts, diagnostics: a.diagnostics })
 }
 

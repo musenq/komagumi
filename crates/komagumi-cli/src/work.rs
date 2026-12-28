@@ -1,0 +1,204 @@
+//! コマンドとMCPで共通の仕事。結果は値で返し、表示は呼ぶ側に任せる。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, bail};
+use komagumi_core::diagnostic::{Rule, Severity};
+use komagumi_core::edit::{ApplyError, version};
+use komagumi_core::font::Fonts;
+use komagumi_core::manuscript::Direction;
+use komagumi_core::show::show;
+use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
+use komagumi_render::pdf::{self, Pdf};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+/// 作品を開き、対象のページ番号を決める
+pub fn open(root: &Path, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
+    let project = Project::open(root)?;
+    let pages = if pages.is_empty() { project.page_numbers()? } else { pages };
+    if pages.is_empty() {
+        bail!("pages フォルダにページがありません");
+    }
+    Ok((project, pages))
+}
+
+pub fn create_parent(path: &Path) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("{} を作れません", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// 書き出しに使ったフォント（名前とハッシュ値）
+#[derive(Default)]
+pub struct UsedFonts(BTreeMap<String, String>);
+
+impl UsedFonts {
+    pub fn add(&mut self, fonts: &Fonts) {
+        for f in &fonts.list {
+            self.0.entry(f.name.clone()).or_insert_with(|| f.hash().into());
+        }
+    }
+
+    pub fn record(&self, root: &Path, replace: bool) -> anyhow::Result<bool> {
+        Ok(lock::update(root, self.0.iter().map(|(n, h)| (n.as_str(), h.as_str())), replace)?)
+    }
+}
+
+/// 画像が欠けたまま書き出していないか
+pub fn complete(diagnostics: &[Diagnostic]) -> bool {
+    !diagnostics.iter().any(|d| d.rule == Rule::ImageUnreadable)
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub errors: usize,
+    pub warnings: usize,
+    pub pages: Vec<PageReport>,
+}
+
+#[derive(Serialize)]
+pub struct PageReport {
+    pub page: u32,
+    /// 原稿の版。ファイルを読めないときはない
+    pub version: Option<String>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn check(root: &Path, pages: Vec<u32>) -> anyhow::Result<Report> {
+    let (project, pages) = open(root, pages)?;
+    // 読めないページがあっても、残りのページを調べる
+    let check_page = |page| {
+        let source = project.page_source(page);
+        let version = source.as_ref().ok().map(|s| version(s));
+        let result = source.and_then(|s| project.parse_page(page, &s)).and_then(|p| arrange(&project, &p));
+        let diagnostics = result.map(|a| a.diagnostics).unwrap_or_else(|e| {
+            vec![Diagnostic::new(
+                Rule::InvalidManuscript,
+                "page",
+                e.to_string(),
+                "komagumi format で書き方を確かめてください",
+            )]
+        });
+        PageReport { page, version, diagnostics }
+    };
+    let pages: Vec<_> = pages.into_iter().map(check_page).collect();
+    let count = |s| pages.iter().flat_map(|p| &p.diagnostics).filter(|d| d.severity == s).count();
+    Ok(Report { errors: count(Severity::Error), warnings: count(Severity::Warning), pages })
+}
+
+pub struct Exported {
+    pub path: PathBuf,
+    pub pages: Vec<PageReport>,
+    /// 画像が全部そろっているか
+    pub complete: bool,
+}
+
+/// 1冊のPDFに書き出す
+pub fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool) -> anyhow::Result<Exported> {
+    let (project, numbers) = open(root, pages)?;
+    let rtl = project.book.page.direction == Direction::Rtl;
+    let mut pdf = Pdf::new(pdf::Options { title: project.book.title.clone(), rtl, bleed });
+    let mut fonts = UsedFonts::default();
+    let mut pages = Vec::new();
+    for page in numbers {
+        let source = project.page_source(page)?;
+        let scene = compose(&project, &project.parse_page(page, &source)?)?;
+        pdf.add_page(&scene)?;
+        fonts.add(&scene.fonts);
+        pages.push(PageReport { page, version: Some(version(&source)), diagnostics: scene.diagnostics });
+    }
+    let path = output.unwrap_or_else(|| root.join("out").join("book.pdf"));
+    create_parent(&path)?;
+    std::fs::write(&path, pdf.finish()?).with_context(|| format!("{} に書けません", path.display()))?;
+    fonts.record(root, false)?;
+    let complete = pages.iter().all(|p| complete(&p.diagnostics));
+    Ok(Exported { path, pages, complete })
+}
+
+/// 編集できなかった理由。版が違ったときは、すぐ編集し直せるように今の内容も入れる
+pub fn refusal(project: &Project, page: u32, e: &ApplyError) -> Value {
+    let (kind, current) = match e {
+        ApplyError::Stale { current, .. } => ("stale-version", show(project, page, current).ok()),
+        ApplyError::Failed(_) => ("invalid-edit", None),
+    };
+    json!({ "error": { "kind": kind, "message": e.to_string() }, "current": current })
+}
+
+const BOOK: &str = r#"schema = 1
+title = "新しい作品"
+
+[page]
+size = [182, 257]        # B5
+bleed = 3
+direction = "rtl"
+
+[styles.normal]
+font = "antique"
+size = 20
+
+[styles.shout]
+font = "gothic"
+size = 28
+line_height = 1.25
+"#;
+
+const PAGE: &str = r#"schema = 1
+
+[layout]
+rows = [
+  { height = 3, panels = ["p1"], slant = 8 },
+  { height = 2, panels = ["p2", "p3"] },
+]
+
+[[panel]]
+id = "p1"
+# image = "assets/cut01.png"
+
+[[panel]]
+id = "p2"
+
+[[panel]]
+id = "p3"
+
+[[balloon]]
+id = "b1"
+panel = "p1"
+at = [0.75, 0.40]
+tail_to = [0.45, 0.70]
+text = """
+ここに
+セリフを
+書きます。"""
+"#;
+
+const GUIDE: &str = "# マンガの原稿\n\n\
+komagumi の作品フォルダ。`komagumi format` で原稿の書き方を確認してから `pages/` を編集する。\n\
+編集したら `komagumi check` で検査し、`komagumi render <ページ番号>` で描いて `out/` の画像を目で確かめる。\n";
+
+/// ひな形を作る
+pub fn create(dir: &Path) -> anyhow::Result<()> {
+    if dir.join(komagumi_core::manuscript::BOOK_FILE).exists() {
+        bail!("{} には、すでに作品があります", dir.display());
+    }
+    for d in ["pages", "assets"] {
+        let d = dir.join(d);
+        std::fs::create_dir_all(&d).with_context(|| format!("{} を作れません", d.display()))?;
+    }
+    for (name, body) in [
+        ("komagumi.toml", BOOK),
+        ("pages/001.toml", PAGE),
+        ("AGENTS.md", GUIDE),
+        ("CLAUDE.md", "@AGENTS.md\n"),
+        (".gitignore", "out/\n"),
+    ] {
+        let path = dir.join(name);
+        // 既にあるファイルは書き換えない
+        if !path.exists() {
+            std::fs::write(&path, body).with_context(|| format!("{} に書けません", path.display()))?;
+        }
+    }
+    Ok(())
+}

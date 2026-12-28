@@ -27,9 +27,34 @@ komagumi -p my-manga apply 1 edits.json   # 編集命令をまとめて適用す
 komagumi format                   # 原稿の書き方
 ```
 
+確認用に、`render 1 --panel p2` でコマ1つを拡大し、`render 1 --ids` でコマとフキダシのIDを重ねられます。
+
 見本を描くには `komagumi -p examples/sample render`。
 
 原稿の書き方は[format.md](crates/komagumi-core/src/format.md)にあります。
+
+## AIのアプリから使う（MCP）
+
+`komagumi -p <作品フォルダ> mcp` が、標準入出力で動くMCPサーバーになります。Claude Codeなら、次のように登録します。
+
+```sh
+claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
+```
+
+設定ファイルに書くアプリでは、次のようにします。Windowsのパスは `C:\\Users\\…` のように `\` を2つ重ねます。
+
+```json
+{
+  "mcpServers": {
+    "komagumi": {
+      "command": "komagumi",
+      "args": ["-p", "/path/to/my-manga", "mcp"]
+    }
+  }
+}
+```
+
+登録したら「1ページ目の3コマ目をもっと大きくして」のように頼めます。komagumiが読み書きするのは、指定した作品フォルダの中だけです（書体だけは、`komagumi.toml` に書けば外のものも使えます）。
 
 ## 今できること
 
@@ -42,8 +67,9 @@ komagumi format                   # 原稿の書き方
 - コメントを残したままの編集。人が先に直していたら上書きしない
 - フォントの記録。中身が変わったら知らせる
 - 文字のはみ出し、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す
+- MCP：AIのアプリから、読む、直す、検査する、描いて見る、書き出すまでができる
 
-まだないもの：MCP、編集画面。
+まだないもの：編集画面。
 
 ## 構成
 

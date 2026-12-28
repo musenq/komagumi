@@ -12,6 +12,7 @@ pub mod font;
 pub mod layout;
 pub mod lock;
 pub mod manuscript;
+pub mod overlay;
 pub mod scene;
 pub mod show;
 pub mod text;
@@ -34,6 +35,8 @@ pub enum Error {
     Invalid { path: String, message: String },
     #[error("{0}")]
     Edit(String),
+    #[error("コマ「{id}」がありません（あるもの: {known}）")]
+    NoPanel { id: String, known: String },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

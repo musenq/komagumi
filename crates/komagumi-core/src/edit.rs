@@ -1,5 +1,6 @@
 //! 原稿の編集命令。コメントと並びを残したまま書き換える。
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use sha2::{Digest, Sha256};
@@ -8,7 +9,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Tab
 use crate::{Error, Project, Result};
 
 /// 編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Edit {
     /// 項目を書き換える。`null` にすると消す
@@ -17,7 +18,7 @@ pub enum Edit {
         #[serde(flatten)]
         values: Map<String, Json>,
     },
-    /// コマかフキダシを足す。場所を省くと最後に入る
+    /// コマ（`panel`）かフキダシ（`balloon`）を1つ足す。場所を省くと最後に入る
     Add {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         panel: Option<Map<String, Json>>,
@@ -36,9 +37,8 @@ pub enum Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
     },
-    Remove {
-        target: String,
-    },
+    /// コマかフキダシを消す
+    Remove { target: String },
 }
 
 /// `komagumi apply` に渡すファイルの中身

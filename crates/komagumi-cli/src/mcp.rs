@@ -1,0 +1,326 @@
+//! MCPサーバー。標準入出力で動き、作品フォルダの中だけを読み書きする。
+//!
+//! 標準出力は通信に使うので、ここから何も表示しない。
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use base64::Engine;
+use komagumi_core::compose::scene;
+use komagumi_core::edit::{Edit, Request, apply_request, version};
+use komagumi_core::show::show;
+use komagumi_core::{FORMAT_GUIDE, Project, arrange};
+use komagumi_render::{Area, Options, render};
+use rmcp::handler::server::tool::ToolCallContext;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode, Implementation,
+    ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    Resource, ResourceContents, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::work;
+
+const INSTRUCTIONS: &str = "\
+マンガの原稿（TOML）を組版するツール。開いている作品フォルダ1つだけを扱う。
+進め方:
+1. get_format で原稿の書き方を読む（最初に1回）
+2. get_page で原稿と計算後の位置を読み、render_page で絵を見る。ids を true にするとIDが重なる
+3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す
+4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
+5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる
+書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
+
+const FORMAT_URI: &str = "komagumi://format";
+
+/// 返す画像の長い辺（px）。これより大きくしても、AIが読むときに縮められる
+const LONG_SIDE: f32 = 1500.0;
+/// コマを拡大するときの解像度の上限
+const MAX_DPI: f32 = 300.0;
+const JPEG_QUALITY: u8 = 85;
+
+pub fn serve(root: &Path) -> anyhow::Result<()> {
+    let server = Server { root: root.into(), busy: Arc::default() };
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+        server.serve(rmcp::transport::stdio()).await?.waiting().await?;
+        Ok(())
+    })
+}
+
+struct Server {
+    root: PathBuf,
+    /// 仕事は1つずつ行う。同時に頼まれた編集が混ざらず、メモリも使いすぎない
+    busy: Arc<Mutex<()>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PageArgs {
+    /// ページ番号
+    page: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PagesArgs {
+    /// ページ番号。省略すると全ページ
+    #[serde(default)]
+    pages: Vec<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ApplyArgs {
+    /// ページ番号
+    page: u32,
+    /// 読んだ時点の版。get_page、check、apply_edits が返す
+    version: String,
+    /// 上から順に適用する。1つでも失敗すると何も変わらない
+    edits: Vec<Edit>,
+    /// 真なら、確かめるだけで原稿を書き換えない
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RenderArgs {
+    /// ページ番号
+    page: u32,
+    /// このIDのコマだけを拡大して描く
+    #[serde(default)]
+    panel: Option<String>,
+    /// 真なら、コマとフキダシのID、keepout の範囲と名前を重ねる
+    #[serde(default)]
+    ids: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExportArgs {
+    /// ページ番号。省略すると全ページ
+    #[serde(default)]
+    pages: Vec<u32>,
+    /// 塗り足しまで含める（印刷用）
+    #[serde(default)]
+    bleed: bool,
+}
+
+type Answer = anyhow::Result<CallToolResult>;
+
+fn text(value: &Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+}
+
+fn failure(message: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
+}
+
+#[tool_router]
+impl Server {
+    /// 描画の間も通信が止まらないよう、別のスレッドで行う
+    async fn run(&self, job: impl FnOnce(&Path) -> Answer + Send + 'static) -> CallToolResult {
+        let (root, busy) = (self.root.clone(), self.busy.clone());
+        let work = move || {
+            // 前の仕事が途中で落ちていても、守るデータはないので続けてよい
+            let _busy = busy.lock().unwrap_or_else(PoisonError::into_inner);
+            job(&root)
+        };
+        match tokio::task::spawn_blocking(work).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(e)) => failure(format!("{e:#}")),
+            Err(e) => failure(format!("処理が途中で止まりました: {e}")),
+        }
+    }
+
+    #[tool(
+        description = "原稿（TOML）の書き方、検査のルール、編集命令の説明を返す。原稿を編集する前に1回読む",
+        annotations(title = "書き方を読む", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_format(&self) -> String {
+        FORMAT_GUIDE.into()
+    }
+
+    #[tool(
+        description = "開いている作品フォルダに、1ページのひな形を作る。すでに作品があるときは何も変えずに失敗する",
+        annotations(
+            title = "作品を作る",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_project(&self) -> CallToolResult {
+        self.run(|root| {
+            work::create(root)?;
+            Ok(text(&json!({ "created": root.display().to_string(), "pages": Project::open(root)?.page_numbers()? })))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "ページの原稿（source）と版（version）、コマとフキダシの計算後の位置（mm）、検査結果を返す",
+        annotations(title = "ページを読む", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_page(&self, Parameters(PageArgs { page }): Parameters<PageArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let project = Project::open(root)?;
+            let source = project.page_source(page)?;
+            // 書き間違いで組めないときも、直せるように原稿は返す
+            let mut result = match show(&project, page, &source) {
+                Ok(view) => serde_json::to_value(view)?,
+                Err(e) => json!({ "page": page, "version": version(&source), "error": e.to_string() }),
+            };
+            result["source"] = source.into();
+            result["all_pages"] = json!(project.page_numbers()?);
+            Ok(text(&result))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "ページに編集命令をまとめて適用し、新しい版と計算後の位置、検査結果を返す。\
+            1つでも失敗すると何も変わらない。版が違うときは拒否し、今の内容を返す",
+        annotations(
+            title = "ページを編集する",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_edits(&self, Parameters(args): Parameters<ApplyArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let ApplyArgs { page, version, edits, dry_run } = args;
+            let project = Project::open(root)?;
+            Ok(match apply_request(&project, page, &Request { version, edits }, dry_run) {
+                Ok(source) => text(&serde_json::to_value(show(&project, page, &source)?)?),
+                Err(e) => failure(work::refusal(&project, page, &e).to_string()),
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "原稿を検査し、エラーと注意を、対象のIDと直し方の候補（fixes）を付けて返す",
+        annotations(title = "検査する", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn check(&self, Parameters(PagesArgs { pages }): Parameters<PagesArgs>) -> CallToolResult {
+        self.run(move |root| Ok(text(&serde_json::to_value(work::check(root, pages)?)?))).await
+    }
+
+    #[tool(
+        description = "ページを描いて画像で返す。ファイルには保存しない。panel でコマ1つを拡大し、ids でIDを重ねる",
+        annotations(title = "ページを描く", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn render_page(&self, Parameters(args): Parameters<RenderArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let RenderArgs { page, panel, ids } = args;
+            let project = Project::open(root)?;
+            let source = project.page_source(page)?;
+            let a = arrange(&project, &project.parse_page(page, &source)?)?;
+            let shown = match &panel {
+                Some(id) => a.area_of(id)?,
+                None => [0.0, 0.0, a.size[0], a.size[1]],
+            };
+            let long = (shown[2] - shown[0]).max(shown[3] - shown[1]);
+            let dpi = (LONG_SIDE / long * 25.4).min(MAX_DPI);
+            let scene = scene(a, ids)?;
+            let image = render(&scene, Options { dpi, area: Area::Rect(shown) })?.jpeg(JPEG_QUALITY)?;
+            let problems: Vec<_> = scene.diagnostics.iter().map(ToString::to_string).collect();
+            let about = json!({
+                "page": page,
+                "version": version(&source),
+                "shown_mm": shown.map(|v| komagumi_core::edit::round(v, 1)),
+                "diagnostics": problems,
+            });
+            let data = base64::engine::general_purpose::STANDARD.encode(image);
+            Ok(CallToolResult::success(vec![
+                ContentBlock::text(about.to_string()),
+                ContentBlock::image(data, "image/jpeg"),
+            ]))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "作品を1冊のPDFにして out/book.pdf に書き出す。前に書き出したものは置き換える",
+        annotations(
+            title = "PDFに書き出す",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn export(&self, Parameters(ExportArgs { pages, bleed }): Parameters<ExportArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let done = work::export(root, pages, None, bleed)?;
+            let mut result = json!({
+                "path": done.path.display().to_string(),
+                "complete": done.complete,
+                "pages": done.pages,
+            });
+            if !done.complete {
+                result["note"] = "読めない画像があり、欠けたまま書き出しました。diagnostics を見てください".into();
+            }
+            Ok(text(&result))
+        })
+        .await
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
+            .with_server_info(Implementation::new("komagumi", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    /// 引数の書き間違いは、通信のエラーではなくツールの結果として返す。AIが読んで直せるようにするため
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let router = Self::tool_router();
+        let known = router.get(&request.name).is_some();
+        match router.call(ToolCallContext::new(self, request, context)).await {
+            Err(e) if known && e.code == ErrorCode::INVALID_PARAMS => {
+                Ok(failure(format!("引数が正しくありません: {}。何も変えていません", e.message)).into())
+            }
+            result => result,
+        }
+    }
+
+    async fn list_resources(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let format = Resource::new(FORMAT_URI, "format")
+            .with_title("原稿の書き方")
+            .with_description("原稿（TOML）の書き方、検査のルール、編集命令")
+            .with_mime_type("text/markdown");
+        Ok(ListResourcesResult::with_all_items(vec![format]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        if request.uri != FORMAT_URI {
+            return Err(ErrorData::resource_not_found(format!("{} はありません", request.uri), None));
+        }
+        let guide = ResourceContents::text(FORMAT_GUIDE, FORMAT_URI).with_mime_type("text/markdown");
+        Ok(ReadResourceResult::new(vec![guide]).into())
+    }
+}

@@ -2,10 +2,12 @@
 
 use std::path::PathBuf;
 
+use komagumi_core::compose::scene;
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{Edit, apply_to_page};
 use komagumi_core::manuscript::parse_book;
-use komagumi_core::{Diagnostic, Project, arrange};
+use komagumi_core::scene::Item;
+use komagumi_core::{Diagnostic, Project, Scene, arrange, compose};
 
 /// テストごとの作品フォルダ。終わったら消す
 struct Work {
@@ -145,6 +147,44 @@ fn low_resolution() {
 fn image_unreadable() {
     let d = Work::new("image").only(Rule::ImageUnreadable, &page("image = \"none.png\"", ""));
     assert!(d.severity == Severity::Error && d.message.contains("none.png"));
+}
+
+#[test]
+fn images_must_be_inside_the_project() {
+    let work = Work::new("outside").image(3000, 3000);
+    assert_eq!(work.check(&page("image = \"./a.png\"", "")), []);
+    // 読める画像でも、外を通る書き方は受け付けない
+    let folder = work.root.file_name().unwrap().to_str().unwrap();
+    let absolute = work.root.join("a.png").display().to_string();
+    for path in [format!("../{folder}/a.png"), absolute] {
+        let d = work.only(Rule::ImageUnreadable, &page(&format!("image = '{path}'"), ""));
+        assert!(d.message.contains("外"), "{d:?}");
+    }
+}
+
+#[test]
+fn a_panel_area_includes_its_balloons() {
+    let work = Work::new("area");
+    let project = work.project();
+    let source = page("", "[[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0.5, 0.0]\ntext = \"はい\"\n");
+    let a = arrange(&project, &project.parse_page(1, &source).unwrap()).unwrap();
+    let (area, frame) = (a.area_of("p1").unwrap(), a.panels[0].shape.clip.bounds());
+    let b = &a.balloons[0];
+    assert!(area[1] < b.center[1] - b.radius[1] && area[3] > frame[3], "{area:?}");
+    assert!(area[0] >= 0.0 && area[2] <= a.size[0]);
+    assert!(a.area_of("p9").unwrap_err().to_string().contains("p1"));
+
+    // 重ねたIDは、配置そのものを変えない
+    let plain = compose(&project, &project.parse_page(1, &source).unwrap()).unwrap();
+    let marked = scene(a, true).unwrap();
+    let names = |s: &Scene| -> Vec<String> {
+        s.items
+            .iter()
+            .filter_map(|i| if let Item::Glyphs { text, .. } = i { Some(text.clone()) } else { None })
+            .collect()
+    };
+    assert_eq!(names(&marked)[..1], names(&plain)[..]);
+    assert_eq!(names(&marked)[1..], ["p1", "b1"]);
 }
 
 #[test]

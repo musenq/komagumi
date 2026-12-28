@@ -4,14 +4,14 @@
 use std::path::Path;
 
 use komagumi_core::{Project, compose};
-use komagumi_render::{Options, render};
+use komagumi_render::{Area, Options, render};
 
 fn compare(number: u32, golden: &str) {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let project = Project::open(here.join("../../examples/sample")).unwrap();
     let scene = compose(&project, &project.page(number).unwrap()).unwrap();
     assert!(scene.diagnostics.is_empty(), "{:?}", scene.diagnostics);
-    let page = render(&scene, Options { dpi: 72.0, bleed: true }).unwrap();
+    let page = render(&scene, Options { dpi: 72.0, area: Area::Bleed }).unwrap();
 
     let golden = here.join("tests/golden").join(golden);
     if std::env::var_os("UPDATE_GOLDEN").is_some() {

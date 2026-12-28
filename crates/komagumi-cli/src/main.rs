@@ -1,18 +1,20 @@
-use std::collections::BTreeMap;
+mod mcp;
+mod work;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
-use komagumi_core::diagnostic::{Rule, Severity};
-use komagumi_core::edit::{ApplyError, Request, apply_request, version};
-use komagumi_core::manuscript::Direction;
+use clap::{Args, Parser, Subcommand};
+use komagumi_core::compose::scene;
+use komagumi_core::diagnostic::Severity;
+use komagumi_core::edit::{ApplyError, Request, apply_request};
 use komagumi_core::show::{PageView, show};
-use komagumi_core::{Diagnostic, Project, Scene, arrange, compose, lock};
-use komagumi_render::pdf::{self, Pdf};
-use komagumi_render::{Options, render};
-use serde_json::json;
+use komagumi_core::{Diagnostic, Project, arrange, lock};
+use komagumi_render::{Area, Options, render};
+
+use work::UsedFonts;
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
 #[derive(Parser)]
@@ -30,19 +32,7 @@ enum Command {
     /// 新しい作品フォルダを作る
     New { dir: PathBuf },
     /// ページをPNGに書き出す
-    Render {
-        /// ページ番号。省略すると全ページ
-        pages: Vec<u32>,
-        /// 書き出し先のファイル（1ページのときだけ）。省略すると out/001.png など
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// 解像度。確認用は150、印刷用は350〜600が目安
-        #[arg(long, default_value_t = 150.0, value_parser = dpi)]
-        dpi: f32,
-        /// 塗り足しまで含めて書き出す（印刷用）
-        #[arg(long)]
-        bleed: bool,
-    },
+    Render(RenderArgs),
     /// 1冊のPDFに書き出す
     Export {
         /// ページ番号。省略すると全ページ
@@ -85,6 +75,29 @@ enum Command {
     Lock,
     /// 原稿の書き方を表示する
     Format,
+    /// AIから使うMCPサーバーを、標準入出力で動かす。触るのは作品フォルダ（-p）の中だけ
+    Mcp,
+}
+
+#[derive(Args)]
+struct RenderArgs {
+    /// ページ番号。省略すると全ページ
+    pages: Vec<u32>,
+    /// 書き出し先のファイル（1ページのときだけ）。省略すると out/001.png など
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// 解像度。確認用は150、印刷用は350〜600が目安
+    #[arg(long, default_value_t = 150.0, value_parser = dpi)]
+    dpi: f32,
+    /// 塗り足しまで含めて書き出す（印刷用）
+    #[arg(long, conflicts_with = "panel")]
+    bleed: bool,
+    /// このIDのコマだけを描く（1ページのときだけ）
+    #[arg(long, value_name = "ID")]
+    panel: Option<String>,
+    /// コマとフキダシのID、keepout の範囲を重ねる（確認用）
+    #[arg(long)]
+    ids: bool,
 }
 
 fn dpi(s: &str) -> Result<f32, String> {
@@ -99,7 +112,7 @@ fn main() -> anyhow::Result<ExitCode> {
     let root = &cli.project;
     let ok = match cli.command {
         Command::New { dir } => new(&dir).map(|()| true),
-        Command::Render { pages, output, dpi, bleed } => render_pages(root, pages, output, Options { dpi, bleed }),
+        Command::Render(args) => render_pages(root, args),
         Command::Export { pages, output, bleed } => export(root, pages, output, bleed),
         Command::Check { pages, json } => check(root, pages, json),
         Command::Show { page, json } => show_page(root, page, json),
@@ -109,18 +122,9 @@ fn main() -> anyhow::Result<ExitCode> {
             print!("{}", komagumi_core::FORMAT_GUIDE);
             Ok(true)
         }
+        Command::Mcp => mcp::serve(root).map(|()| true),
     }?;
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
-}
-
-/// 作品を開き、対象のページ番号を決める
-fn open(root: &Path, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
-    let project = Project::open(root)?;
-    let pages = if pages.is_empty() { project.page_numbers()? } else { pages };
-    if pages.is_empty() {
-        bail!("pages フォルダにページがありません");
-    }
-    Ok((project, pages))
 }
 
 fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
@@ -133,110 +137,60 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
     }
 }
 
-fn create_parent(path: &Path) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("{} を作れません", dir.display()))?;
-    }
-    Ok(())
-}
-
-/// 書き出しに使ったフォント（名前とハッシュ値）
-#[derive(Default)]
-struct UsedFonts(BTreeMap<String, String>);
-
-impl UsedFonts {
-    fn add(&mut self, scene: &Scene) {
-        for f in &scene.fonts.list {
-            self.0.entry(f.name.clone()).or_insert_with(|| f.hash().into());
-        }
-    }
-
-    fn record(&self, root: &Path, replace: bool) -> anyhow::Result<bool> {
-        Ok(lock::update(root, self.0.iter().map(|(n, h)| (n.as_str(), h.as_str())), replace)?)
-    }
-}
-
-/// 画像が欠けたまま書き出していないか
-fn complete(scene: &Scene) -> bool {
-    !scene.diagnostics.iter().any(|d| d.rule == Rule::ImageUnreadable)
-}
-
-fn render_pages(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, options: Options) -> anyhow::Result<bool> {
-    let (project, pages) = open(root, pages)?;
-    if output.is_some() && pages.len() > 1 {
-        bail!("--output は1ページだけ書き出すときに使えます");
+fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
+    let RenderArgs { pages, output, dpi, bleed, panel, ids } = args;
+    let (project, pages) = work::open(root, pages)?;
+    if pages.len() > 1 && (output.is_some() || panel.is_some()) {
+        bail!("--output と --panel は1ページだけ書き出すときに使えます");
     }
     let mut ok = true;
     let mut fonts = UsedFonts::default();
     for n in pages {
-        let scene = compose(&project, &project.page(n)?)?;
-        let result = render(&scene, options)?;
-        let path = output.clone().unwrap_or_else(|| root.join("out").join(format!("{n:03}.png")));
-        create_parent(&path)?;
+        let a = arrange(&project, &project.page(n)?)?;
+        // IDの表示に使う書体は記録しない
+        fonts.add(&a.fonts);
+        let area = match &panel {
+            Some(id) => Area::Rect(a.area_of(id)?),
+            None if bleed => Area::Bleed,
+            None => Area::Trim,
+        };
+        let scene = scene(a, ids)?;
+        let result = render(&scene, Options { dpi, area })?;
+        let path = output.clone().unwrap_or_else(|| {
+            // 確認用の表示で、仕上がりの画像を上書きしない
+            let panel = panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
+            root.join("out").join(format!("{n:03}{panel}{}.png", if ids { "-ids" } else { "" }))
+        });
+        work::create_parent(&path)?;
         result.save_png(&path)?;
         println!("{}（{}×{}px）", path.display(), result.width, result.height);
         print_diagnostics(n, &scene.diagnostics);
-        ok &= complete(&scene);
-        fonts.add(&scene);
+        ok &= work::complete(&scene.diagnostics);
     }
     fonts.record(root, false)?;
     Ok(ok)
 }
 
 fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool) -> anyhow::Result<bool> {
-    let (project, pages) = open(root, pages)?;
-    let rtl = project.book.page.direction == Direction::Rtl;
-    let mut pdf = Pdf::new(pdf::Options { title: project.book.title.clone(), rtl, bleed });
-    let mut ok = true;
-    let mut fonts = UsedFonts::default();
-    for &n in &pages {
-        let scene = compose(&project, &project.page(n)?)?;
-        pdf.add_page(&scene)?;
-        print_diagnostics(n, &scene.diagnostics);
-        ok &= complete(&scene);
-        fonts.add(&scene);
+    let result = work::export(root, pages, output, bleed)?;
+    for p in &result.pages {
+        print_diagnostics(p.page, &p.diagnostics);
     }
-    let path = output.unwrap_or_else(|| root.join("out").join("book.pdf"));
-    create_parent(&path)?;
-    std::fs::write(&path, pdf.finish()?).with_context(|| format!("{} に書けません", path.display()))?;
-    println!("{}（{}ページ）", path.display(), pages.len());
-    fonts.record(root, false)?;
-    Ok(ok)
+    println!("{}（{}ページ）", result.path.display(), result.pages.len());
+    Ok(result.complete)
 }
 
 fn check(root: &Path, pages: Vec<u32>, as_json: bool) -> anyhow::Result<bool> {
-    let (project, pages) = open(root, pages)?;
-    let mut views = Vec::new();
-    let (mut errors, mut warnings) = (0, 0);
-    for n in pages {
-        // 読めないページがあっても、残りのページを調べる
-        let source = project.page_source(n);
-        let version = source.as_ref().ok().map(|s| version(s));
-        let result = source.and_then(|s| project.parse_page(n, &s)).and_then(|p| arrange(&project, &p));
-        let diagnostics = match result {
-            Ok(a) => a.diagnostics,
-            Err(e) => vec![Diagnostic::new(
-                Rule::InvalidManuscript,
-                "page",
-                e.to_string(),
-                "komagumi format で書き方を確かめてください",
-            )],
-        };
-        let failed = diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
-        errors += failed;
-        warnings += diagnostics.len() - failed;
-        if !as_json {
-            print_diagnostics(n, &diagnostics);
-        }
-        views.push(json!({ "page": n, "version": version, "diagnostics": diagnostics }));
-    }
+    let report = work::check(root, pages)?;
     if as_json {
-        let result = json!({ "errors": errors, "warnings": warnings, "pages": views });
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        println!("{}ページを検査しました（エラー{errors}件、注意{warnings}件）", views.len());
+        for p in &report.pages {
+            print_diagnostics(p.page, &p.diagnostics);
+        }
+        println!("{}ページを検査しました（エラー{}件、注意{}件）", report.pages.len(), report.errors, report.warnings);
     }
-    Ok(errors == 0)
+    Ok(report.errors == 0)
 }
 
 fn show_page(root: &Path, page: u32, as_json: bool) -> anyhow::Result<bool> {
@@ -309,13 +263,7 @@ fn apply(root: &Path, page: u32, edits: &Path, as_json: bool, dry_run: bool) -> 
             Ok(true)
         }
         Err(e) if as_json => {
-            // 版が違ったときは、すぐ編集し直せるように今の内容も返す
-            let (kind, current) = match &e {
-                ApplyError::Stale { current, .. } => ("stale-version", show(&project, page, current).ok()),
-                ApplyError::Failed(_) => ("invalid-edit", None),
-            };
-            let result = json!({ "error": { "kind": kind, "message": e.to_string() }, "current": current });
-            println!("{}", serde_json::to_string_pretty(&result)?);
+            println!("{}", serde_json::to_string_pretty(&work::refusal(&project, page, &e))?);
             Ok(false)
         }
         Err(e) => Err(e.into()),
@@ -323,10 +271,10 @@ fn apply(root: &Path, page: u32, edits: &Path, as_json: bool, dry_run: bool) -> 
 }
 
 fn record_fonts(root: &Path) -> anyhow::Result<bool> {
-    let (project, pages) = open(root, vec![])?;
+    let (project, pages) = work::open(root, vec![])?;
     let mut fonts = UsedFonts::default();
     for n in pages {
-        fonts.add(&compose(&project, &project.page(n)?)?);
+        fonts.add(&arrange(&project, &project.page(n)?)?.fonts);
     }
     let changed = fonts.record(root, true)?;
     let path = root.join(lock::LOCK_FILE);
@@ -334,78 +282,8 @@ fn record_fonts(root: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-const BOOK: &str = r#"schema = 1
-title = "新しい作品"
-
-[page]
-size = [182, 257]        # B5
-bleed = 3
-direction = "rtl"
-
-[styles.normal]
-font = "antique"
-size = 20
-
-[styles.shout]
-font = "gothic"
-size = 28
-line_height = 1.25
-"#;
-
-const PAGE: &str = r#"schema = 1
-
-[layout]
-rows = [
-  { height = 3, panels = ["p1"], slant = 8 },
-  { height = 2, panels = ["p2", "p3"] },
-]
-
-[[panel]]
-id = "p1"
-# image = "assets/cut01.png"
-
-[[panel]]
-id = "p2"
-
-[[panel]]
-id = "p3"
-
-[[balloon]]
-id = "b1"
-panel = "p1"
-at = [0.75, 0.40]
-tail_to = [0.45, 0.70]
-text = """
-ここに
-セリフを
-書きます。"""
-"#;
-
-const GUIDE: &str = "# マンガの原稿\n\n\
-komagumi の作品フォルダ。`komagumi format` で原稿の書き方を確認してから `pages/` を編集する。\n\
-編集したら `komagumi check` で検査し、`komagumi render <ページ番号>` で描いて `out/` の画像を目で確かめる。\n";
-
 fn new(dir: &Path) -> anyhow::Result<()> {
-    if dir.join(komagumi_core::manuscript::BOOK_FILE).exists() {
-        bail!("{} には、すでに作品があります", dir.display());
-    }
-    for d in ["pages", "assets"] {
-        let d = dir.join(d);
-        std::fs::create_dir_all(&d).with_context(|| format!("{} を作れません", d.display()))?;
-    }
-    for (name, body) in [
-        ("komagumi.toml", BOOK),
-        ("pages/001.toml", PAGE),
-        ("AGENTS.md", GUIDE),
-        ("CLAUDE.md", "@AGENTS.md\n"),
-        (".gitignore", "out/\n"),
-    ] {
-        let path = dir.join(name);
-        // 既にあるファイルは書き換えない
-        if !path.exists() {
-            std::fs::write(&path, body).with_context(|| format!("{} に書けません", path.display()))?;
-        }
-    }
+    work::create(dir)?;
     println!("{} に作品を作りました", dir.display());
     println!("次は: komagumi -p {} render 1", dir.display());
     Ok(())
