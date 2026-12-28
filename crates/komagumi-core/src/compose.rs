@@ -25,13 +25,14 @@ pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
             items.push(Item::Image {
                 panel: p.id.clone(),
                 path: project.root.join(image),
-                clip: panels[&p.id].clone(),
+                clip: panels[&p.id].clip.clone(),
                 focus: p.focus,
                 zoom: p.zoom,
+                keepout: p.keepout.clone(),
             });
         }
     }
-    let borders: Vec<_> = page.panels.iter().filter(|p| p.border).map(|p| outline(&panels[&p.id].0)).collect();
+    let borders: Vec<_> = page.panels.iter().filter(|p| p.border).map(|p| outline(&panels[&p.id].clip.0)).collect();
     if setup.border > 0.0 && !borders.is_empty() {
         items.push(Item::Shapes { paths: borders, stroke: Some(setup.border), fill: None });
     }
@@ -50,7 +51,7 @@ pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
             warnings.push(format!("{}: 書体「{}」にない文字があります: {chars}", b.id, style.font));
         }
 
-        let panel = &panels[&b.panel];
+        let panel = &panels[&b.panel].frame;
         let center = panel.at(b.at);
         let radius = match b.size {
             Some([w, h]) => [w / 2.0, h / 2.0],
@@ -84,7 +85,7 @@ pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
             warnings
                 .push(format!("{}: 文字がページの端から{SAFE}mm以内にあります。裁断で切れるおそれがあります", b.id));
         }
-        items.push(Item::Glyphs { font, glyphs });
+        items.push(Item::Glyphs { font, glyphs, outline: style.outline });
     }
     Ok(Scene { size: setup.size, bleed: setup.bleed, items, fonts, warnings })
 }

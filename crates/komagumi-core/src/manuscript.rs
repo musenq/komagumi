@@ -99,6 +99,9 @@ pub struct Style {
     /// 行送り（文字の大きさに対する倍率）
     #[serde(default = "default_line_height")]
     pub line_height: f32,
+    /// 文字のまわりの白フチの太さ（mm）
+    #[serde(default)]
+    pub outline: f32,
 }
 
 fn default_line_height() -> f32 {
@@ -153,7 +156,7 @@ pub struct Panel {
     /// 1でコマをちょうど覆う大きさ
     #[serde(default = "one")]
     pub zoom: f32,
-    /// 隠したくない範囲。自動検査で使う
+    /// 隠したくない範囲。切れたときに注意を出す
     #[serde(default)]
     pub keepout: Vec<Keepout>,
     /// 断ち切りにする辺
@@ -305,11 +308,15 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         if !(s.size.is_finite() && s.size > 0.0 && s.line_height.is_finite() && s.line_height > 0.0) {
             return Err(invalid(path, format!("styles.{name}: size と line_height は正の数にしてください")));
         }
+        if !(s.outline.is_finite() && s.outline >= 0.0) {
+            return Err(invalid(path, format!("styles.{name}: outline は0以上の数（mm）にしてください")));
+        }
     }
     book.styles.entry("normal".into()).or_insert_with(|| Style {
         font: "antique".into(),
         size: 20.0,
         line_height: default_line_height(),
+        outline: 0.0,
     });
     Ok(book)
 }
@@ -433,6 +440,13 @@ mod tests {
         );
         assert!(error(&format!("{ONE}[[panel]]\nid = \"p2\"\n")).contains("p2"));
         assert!(error(&format!("{ONE}[[panel]]\nid = \"p1\"\n")).contains("重複"));
+    }
+
+    #[test]
+    fn outline_must_not_be_negative() {
+        let style = |v| format!("schema = 1\n[styles.sfx]\nfont = \"gothic\"\nsize = 40\noutline = {v}\n");
+        assert_eq!(parse_book(&style("0.8"), "b").unwrap().styles["sfx"].outline, 0.8);
+        assert!(parse_book(&style("-1"), "b").unwrap_err().to_string().contains("styles.sfx: outline"));
     }
 
     #[test]

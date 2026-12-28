@@ -4,6 +4,7 @@
 
 pub mod balloon;
 pub mod compose;
+pub mod fit;
 pub mod font;
 pub mod layout;
 pub mod manuscript;

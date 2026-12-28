@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::font::Fonts;
 use crate::layout::{Point, Polygon};
+use crate::manuscript::Keepout;
 
 pub struct Scene {
     /// 仕上がり寸法（mm）
@@ -22,6 +23,7 @@ pub enum Item {
         clip: Polygon,
         focus: Point,
         zoom: f32,
+        keepout: Vec<Keepout>,
     },
     /// 同じ色の図形をまとめて描く。線を全部引いてから塗るので、重なった図形は1つにつながる
     Shapes {
@@ -32,6 +34,8 @@ pub enum Item {
     Glyphs {
         font: usize,
         glyphs: Vec<Glyph>,
+        /// 白フチの太さ（mm）。全部の字形のフチを引いてから、文字を塗る
+        outline: f32,
     },
 }
 

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use image::{DynamicImage, RgbaImage, imageops};
 use komagumi_core::Scene;
+use komagumi_core::fit::Fit;
 use komagumi_core::layout::{Point, Polygon};
 use komagumi_core::scene::{Gray, Item, Segment};
 use skrifa::instance::{LocationRef, Size};
@@ -57,17 +58,13 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
 
     for item in &scene.items {
         match item {
-            Item::Image { panel, path, clip, focus, zoom } => {
+            Item::Image { panel, path, clip, focus, zoom, keepout } => {
                 let fail =
                     |message: String| Error::Image { panel: panel.clone(), path: path.display().to_string(), message };
                 let image = load(path).map_err(fail)?;
-                place(&mut pixmap, &image, clip, *focus, *zoom, to_px);
-                // 印刷で粗く見える目安
-                let shown = scale_to_cover(&image, clip, *zoom);
-                let dpi = 25.4 / shown;
-                if dpi < 200.0 {
-                    warnings.push(format!("{panel}: 画像の解像度が低めです（仕上がりで約{dpi:.0}dpi）"));
-                }
+                let fit = Fit::new([image.width() as f32, image.height() as f32], clip, *focus, *zoom);
+                place(&mut pixmap, &image, clip, &fit, to_px);
+                warnings.extend(fit.warnings(panel, clip, *focus, *zoom, keepout, scene.size));
             }
             Item::Shapes { paths, stroke, fill } => {
                 let paths: Vec<SkPath> = paths.iter().filter_map(|p| path_of(p)).collect();
@@ -86,11 +83,12 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
                     }
                 }
             }
-            Item::Glyphs { font, glyphs } => {
+            Item::Glyphs { font, glyphs, outline } => {
                 let font = &scene.fonts.list[*font];
                 // 読み込み時に確かめてあるので、ここで失敗することはない
                 let Ok(face) = FontRef::from_index(&font.data, 0) else { continue };
                 let outlines = face.outline_glyphs();
+                let mut paths = Vec::new();
                 for g in glyphs {
                     let Some(outline) = outlines.get(GlyphId::new(g.id)) else { continue };
                     let mut pen = Pen { path: PathBuilder::new(), origin: g.origin, matrix: g.matrix };
@@ -98,8 +96,18 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
                     if outline.draw(settings, &mut pen).is_ok()
                         && let Some(p) = pen.path.finish()
                     {
-                        pixmap.fill_path(&p, &ink(Gray(0)), FillRule::Winding, to_px, None);
+                        paths.push(p);
                     }
+                }
+                if *outline > 0.0 {
+                    // 線の内側の半分は文字で隠れるので、倍の太さで引く
+                    let stroke = Stroke { width: outline * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
+                    for p in &paths {
+                        pixmap.stroke_path(p, &ink(Gray(255)), &stroke, to_px, None);
+                    }
+                }
+                for p in &paths {
+                    pixmap.fill_path(p, &ink(Gray(0)), FillRule::Winding, to_px, None);
                 }
             }
         }
@@ -137,20 +145,8 @@ fn load(path: &Path) -> Result<RgbaImage, String> {
     Ok(image.into_rgba8())
 }
 
-/// 画像1pxを何mmにすると、コマをちょうど覆うか
-fn scale_to_cover(image: &RgbaImage, clip: &Polygon, zoom: f32) -> f32 {
-    let [l, t, r, b] = clip.bounds();
-    ((r - l) / image.width() as f32).max((b - t) / image.height() as f32) * zoom
-}
-
-fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, focus: Point, zoom: f32, to_px: Transform) {
-    let [l, t, r, b] = clip.bounds();
-    let mm = scale_to_cover(image, clip, zoom);
-    let (iw, ih) = (image.width() as f32, image.height() as f32);
-    // 注目点をコマの中心に寄せる。ただし画像の端より外は見せない
-    let start = |focus: f32, len: f32, view: f32| (focus * len - view / 2.0).clamp(0.0, (len - view).max(0.0));
-    let (vw, vh) = ((r - l) / mm, (b - t) / mm);
-    let (sx, sy) = (start(focus[0], iw, vw), start(focus[1], ih, vh));
+fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, fit: &Fit, to_px: Transform) {
+    let Fit { image: [iw, ih], scale: mm, corner: [l, t], start: [sx, sy], view: [vw, vh] } = *fit;
 
     // 必要な範囲だけを切り出し、仕上がりのピクセル数へ直接縮める
     let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);

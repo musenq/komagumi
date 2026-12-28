@@ -32,14 +32,14 @@ id = "n1"
 panel = "p1"
 shape = "box"
 style = "narration"
-at = [0.91, 0.30]
+at = [1.00, 0.14]
 text = "12月28日、深夜。"
 
 [[balloon]]
 id = "b1"
 panel = "p1"
-at = [0.72, 0.44]
-tail_to = [0.53, 0.60]
+at = [0.77, 0.32]
+tail_to = [0.54, 0.51]
 text = """
 コマ割りも、
 セリフ入れも、
