@@ -47,6 +47,11 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// 内蔵の書体の名前か
+pub fn is_builtin(spec: &str) -> bool {
+    ["antique", "gothic"].contains(&spec)
+}
+
 /// 使うフォントの一覧。同じ指定は1度だけ読む
 #[derive(Default)]
 pub struct Fonts {

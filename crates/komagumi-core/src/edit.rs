@@ -1,11 +1,14 @@
 //! 原稿の編集命令。コメントと並びを残したまま書き換える。
 
+use std::path::Path;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use sha2::{Digest, Sha256};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
+use crate::manuscript::read;
 use crate::{Error, Project, Result};
 
 /// 編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`
@@ -41,13 +44,13 @@ pub enum Edit {
     Remove { target: String },
 }
 
-/// `komagumi apply` に渡すファイルの中身
+/// `komagumi apply` に渡すファイルの中身。`E` は編集命令の種類
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Request {
+pub struct Request<E = Edit> {
     /// 読んだ時点の版。`komagumi show` が返す
     pub version: String,
-    pub edits: Vec<Edit>,
+    pub edits: Vec<E>,
 }
 
 /// 原稿の版。中身が1文字でも違えば変わる
@@ -65,13 +68,17 @@ pub fn round(v: f32, digits: i32) -> f64 {
     if v == 0.0 { 0.0 } else { v }
 }
 
-fn error(message: impl Into<String>) -> Error {
+pub(crate) fn error(message: impl Into<String>) -> Error {
     Error::Edit(message.into())
+}
+
+pub(crate) fn parse_document(source: &str) -> Result<DocumentMut> {
+    source.parse().map_err(|e| error(format!("原稿の書式が正しくありません\n{e}")))
 }
 
 /// 編集した原稿を返す。1つでも失敗したらエラーになり、途中の結果は残らない
 pub fn apply(source: &str, edits: &[Edit]) -> Result<String> {
-    let mut doc: DocumentMut = source.parse().map_err(|e| error(format!("原稿の書式が正しくありません\n{e}")))?;
+    let mut doc = parse_document(source)?;
     for (i, edit) in edits.iter().enumerate() {
         apply_one(&mut doc, edit).map_err(|e| error(format!("{}番目の編集: {e}", i + 1)))?;
     }
@@ -104,32 +111,38 @@ pub fn apply_request(
     request: &Request,
     dry_run: bool,
 ) -> std::result::Result<String, ApplyError> {
-    let stale = |current: String| ApplyError::Stale { given: request.version.clone(), current };
     let source = project.page_source(number)?;
-    if version(&source) != request.version {
-        return Err(stale(source));
-    }
+    stale_unless(&request.version, &source)?;
     let edited = apply_to_page(project, number, &source, &request.edits)?;
-    if dry_run || edited == source {
-        return Ok(edited);
+    if !dry_run && edited != source {
+        save(&project.page_path(number), &source, &edited)?;
     }
-    let path = project.page_path(number);
+    Ok(edited)
+}
+
+/// 版が違ったら、今の内容を付けて拒否する
+pub(crate) fn stale_unless(given: &str, current: &str) -> std::result::Result<(), ApplyError> {
+    if version(current) == given {
+        return Ok(());
+    }
+    Err(ApplyError::Stale { given: given.into(), current: current.into() })
+}
+
+/// `source` を読んで作った `edited` を保存する
+pub(crate) fn save(path: &Path, source: &str, edited: &str) -> std::result::Result<(), ApplyError> {
     let io = |source| Error::Io { path: path.display().to_string(), source };
     // 別のファイルに書いてから置き換え、途中で止まっても原稿が壊れないようにする
     let temporary = path.with_extension(format!("toml.{}.tmp", std::process::id()));
-    let result = std::fs::write(&temporary, &edited).map_err(io).map_err(ApplyError::from).and_then(|()| {
+    let result = std::fs::write(&temporary, edited).map_err(io).map_err(ApplyError::from).and_then(|()| {
         // 編集を組み立てている間に、人が保存していないか確かめる
-        let current = project.page_source(number)?;
-        if current != source {
-            return Err(stale(current));
-        }
-        std::fs::rename(&temporary, &path).map_err(io).map_err(ApplyError::from)
+        stale_unless(&version(source), &read(path)?)?;
+        std::fs::rename(&temporary, path).map_err(io).map_err(ApplyError::from)
     });
     if result.is_err() {
         // 残っても害はないので、消せなくてもよい
         let _ = std::fs::remove_file(&temporary);
     }
-    result.map(|()| edited)
+    result
 }
 
 const KINDS: [&str; 2] = ["panel", "balloon"];
@@ -244,7 +257,7 @@ fn forget_position(table: &mut Table) {
     }
 }
 
-fn set(table: &mut dyn TableLike, values: &Map<String, Json>) -> Result<()> {
+pub(crate) fn set(table: &mut dyn TableLike, values: &Map<String, Json>) -> Result<()> {
     for (key, new) in values {
         if new.is_null() {
             table.remove(key);

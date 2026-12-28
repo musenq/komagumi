@@ -12,14 +12,14 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 `manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`arrange` で配置を決め、`Scene` を作る）→ `komagumi-render`（PNG、PDF）
 
-配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`。IDを重ねた表示は `overlay.rs`
+配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`、`komagumi.toml` の書き換えは `edit_book.rs`。JSON Schemaは `schema.rs` が `manuscript.rs` の型から作る。IDを重ねた表示は `overlay.rs`
 
 入口は `komagumi-cli` の `main.rs`（コマンド）と `mcp.rs`（MCP）。共通の仕事は `work.rs` に置く。MCPは標準出力を通信に使うので、`work.rs` と `mcp.rs` では何も表示しない
 
 ## 守ること
 
 - 組版の結果は `Scene` に入れ、描画側では文字やフキダシの位置を計算しない。PNG、PDF、編集画面の結果をそろえるため。
-- 原稿形式を変えたら `format.md` も直す。`komagumi format` で利用者とAIが読む。
+- 原稿形式を変えたら `format.md` も直す。型のコメントはJSON Schemaの説明になるので、利用者向けに書く。`komagumi format` で利用者とAIが読む。
 - エラーと注意には、IDと直し方を入れる。AIが読んで自分で直す。検査のルールを足したら、`crates/komagumi-core/tests/check.rs` で、示した直し方で直ることも確かめる。
 - ペン入れ、トーン、画像生成は作らない。
 - 作業を終えたら `docs/roadmap.md` を更新する。

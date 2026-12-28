@@ -1,8 +1,10 @@
 //! 原稿ファイルの構造と、読み込み時の検証。
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{Error, Result};
@@ -11,31 +13,37 @@ pub const SCHEMA: u32 = 1;
 pub const BOOK_FILE: &str = "komagumi.toml";
 
 /// `komagumi.toml`：作品全体の設定
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Book {
+    /// 原稿形式の版。今は 1
+    #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
+    /// 作品名。PDFの題名になる
     #[serde(default)]
     pub title: String,
+    /// 判型と余白。長さはmm
     #[serde(default)]
     pub page: PageSetup,
+    /// 書体スタイル。フキダシの `style` で名前を指定する。`normal` は、書かなくても使える
     #[serde(default)]
     pub styles: BTreeMap<String, Style>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct PageSetup {
-    /// 仕上がり寸法 [幅, 高さ]
+    /// 仕上がり寸法 [幅, 高さ]（mm）
     pub size: [f32; 2],
-    /// 塗り足し
+    /// 塗り足し（mm）
     pub bleed: f32,
-    /// コマを置く範囲までの余白
+    /// コマを置く範囲までの余白（mm）
     pub margin: Margin,
-    /// コマとコマの間隔
+    /// コマとコマの間隔（mm）
     pub gutter: Gutter,
-    /// 枠線の太さ
+    /// 枠線の太さ（mm）
     pub border: f32,
+    /// 読む向き。`rtl` は右から左、`ltr` は左から右
     pub direction: Direction,
 }
 
@@ -52,12 +60,16 @@ impl Default for PageSetup {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Margin {
+    /// 上の余白（mm）
     pub top: f32,
+    /// 下の余白（mm）
     pub bottom: f32,
+    /// 左の余白（mm）
     pub left: f32,
+    /// 右の余白（mm）
     pub right: f32,
 }
 
@@ -67,7 +79,7 @@ impl Default for Margin {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Gutter {
     /// 段と段の間
@@ -82,14 +94,14 @@ impl Default for Gutter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     Rtl,
     Ltr,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
     /// 内蔵書体の名前（antique / gothic）か、作品フォルダからのフォントファイルのパス
@@ -109,7 +121,7 @@ pub struct Style {
 }
 
 /// 一部の文字だけに使う書体
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FacePart {
     /// 省略するとスタイルの `font`
@@ -127,26 +139,32 @@ fn default_line_height() -> f32 {
 }
 
 /// `pages/NNN.toml`：1ページの原稿
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Page {
+    /// 原稿形式の版。今は 1
+    #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
+    /// 段と比率によるコマ割り
     #[serde(default)]
     pub layout: Layout,
+    /// コマ。`[[panel]]` で1つずつ書く
     #[serde(default, rename = "panel")]
     pub panels: Vec<Panel>,
+    /// フキダシと描き文字。`[[balloon]]` で1つずつ、読む順に書く。後のものほど上に描く
     #[serde(default, rename = "balloon")]
     pub balloons: Vec<Balloon>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
+    /// 段。上から順に書く
     #[serde(default)]
     pub rows: Vec<Row>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
     /// 段の高さの比
@@ -163,21 +181,24 @@ pub struct Row {
     pub lean: Vec<f32>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
+    /// ページ内で重複しない名前
     pub id: String,
+    /// 作品フォルダからの画像のパス（PNG、JPEG、WebP）。フォルダの外は使えない
     pub image: Option<PathBuf>,
     /// 画像のうち、コマの中心に置きたい点（0〜1）
     #[serde(default = "center")]
     pub focus: [f32; 2],
     /// 1でコマをちょうど覆う大きさ
     #[serde(default = "one")]
+    #[schemars(range(min = 1.0))]
     pub zoom: f32,
-    /// 隠したくない範囲。切れたときに注意を出す
+    /// 見せたい範囲。切れたり隠れたりしたときに注意が出る。`label` はしっぽの相手としても使える
     #[serde(default)]
     pub keepout: Vec<Keepout>,
-    /// 断ち切りにする辺
+    /// 断ち切りにする辺。ページの外側に面した辺だけ
     #[serde(default)]
     pub bleed: Vec<Edge>,
     /// 枠線を引くか
@@ -187,15 +208,16 @@ pub struct Panel {
     pub polygon: Option<Vec<[f32; 2]>>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Keepout {
+    /// 「顔」「手」などの名前
     pub label: String,
     /// 画像に対する割合 [左, 上, 幅, 高さ]
     pub rect: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Edge {
     Top,
@@ -216,31 +238,36 @@ impl Edge {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Balloon {
+    /// ページ内で重複しない名前
     pub id: String,
+    /// 位置の基準にするコマのID
     pub panel: String,
+    /// フキダシの形
     #[serde(default)]
     pub shape: Shape,
+    /// `komagumi.toml` の書体スタイルの名前
     #[serde(default = "default_style")]
     pub style: String,
     /// 中心の位置。コマに対する割合（左上が0,0）
     pub at: [f32; 2],
     /// 大きさ [幅, 高さ]（mm）。省略すると文字量から決める
     pub size: Option<[f32; 2]>,
-    /// しっぽの先
+    /// しっぽの先。同じコマの `keepout` の `label` か、`at` と同じ基準の位置 [横, 縦]。省略するとしっぽなし
     pub tail_to: Option<TailTo>,
     /// 文字の倍率
     #[serde(default = "one")]
     pub font_scale: f32,
     /// 1行の字数の上限。0で自動の改行をやめる。省略すると、改行のない長い文だけを折る
     pub wrap: Option<u32>,
+    /// セリフ。改行した所で行が変わる。ルビは `｜漢字《かんじ》`
     pub text: String,
 }
 
 /// しっぽの先の書き方
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(untagged, expecting = "tail_to は [横, 縦] か、同じコマの keepout の label で書いてください")]
 pub enum TailTo {
     /// コマに対する割合
@@ -249,9 +276,10 @@ pub enum TailTo {
     Keepout(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
+    /// 楕円
     #[default]
     Ellipse,
     /// ナレーション用の四角
@@ -335,13 +363,42 @@ impl Project {
         read(&self.page_path(number))
     }
 
+    /// ページを足し、その番号を返す。番号を省くと最後に足す。今あるページは書き換えない
+    pub fn create_page(&self, number: Option<u32>, source: &str) -> Result<u32> {
+        let dir = self.root.join("pages");
+        let existing = if dir.exists() { self.page_numbers()? } else { vec![] };
+        let number = number.unwrap_or_else(|| existing.last().map_or(1, |n| n + 1));
+        if existing.contains(&number) {
+            return Err(Error::PageExists(number));
+        }
+        if number == 0 {
+            return Err(Error::Edit("ページ番号は1以上にしてください".into()));
+        }
+        self.parse_page(number, source)?;
+        let path = self.page_path(number);
+        let io = |source: std::io::Error| match source.kind() {
+            // 調べたあとに、人が同じページを作った
+            std::io::ErrorKind::AlreadyExists => Error::PageExists(number),
+            _ => Error::Io { path: path.display().to_string(), source },
+        };
+        std::fs::create_dir_all(&dir).map_err(io)?;
+        let mut file = std::fs::File::create_new(&path).map_err(io)?;
+        file.write_all(source.as_bytes()).map_err(io)?;
+        Ok(number)
+    }
+
     /// `number`ページの原稿として読む
     pub fn parse_page(&self, number: u32, source: &str) -> Result<Page> {
         parse_page(source, &self.page_path(number).display().to_string(), &self.book)
     }
 }
 
-fn read(path: &Path) -> Result<String> {
+/// 作品フォルダの外を通らない、相対パスか
+pub fn inside(path: &Path) -> bool {
+    path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+pub(crate) fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).map_err(|source| Error::Io { path: path.display().to_string(), source })
 }
 

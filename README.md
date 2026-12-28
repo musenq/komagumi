@@ -24,7 +24,9 @@ komagumi -p my-manga export       # 全ページを1冊のPDFにする
 komagumi -p my-manga check        # 文字のはみ出しなどを検査する（--json でAI向け）
 komagumi -p my-manga show 1       # 計算後の位置を見る
 komagumi -p my-manga apply 1 edits.json   # 編集命令をまとめて適用する
+komagumi -p my-manga add          # ページを足す
 komagumi format                   # 原稿の書き方
+komagumi schema page              # 原稿形式のJSON Schema（エディタの補完用）
 ```
 
 確認用に、`render 1 --panel p2` でコマ1つを拡大し、`render 1 --ids` でコマとフキダシのIDを重ねられます。
@@ -67,7 +69,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 - コメントを残したままの編集。人が先に直していたら上書きしない
 - フォントの記録。中身が変わったら知らせる
 - 文字のはみ出し、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す
-- MCP：AIのアプリから、読む、直す、検査する、描いて見る、書き出すまでができる
+- MCP：AIのアプリから、ページを足す、読む、直す、検査する、描いて見る、書き出すまでができる
 
 まだないもの：編集画面。
 

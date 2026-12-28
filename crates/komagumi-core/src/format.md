@@ -217,3 +217,32 @@ text = "もっと奥に"
 - `add` は `balloon` か `panel` を足す。場所は `before` か `after` で決め、省くと最後に入る
 - 1つでも失敗すると、何も変わらない。版が違うときは拒否し、`--json` なら今の内容も返す
 - `check --json` の `fixes` は、1つ選んで `edits` にそのまま入れられる
+
+### ページを足す
+
+`komagumi add` で最後に、`komagumi add 5` で5ページ目に、ひな形を作る。`--from page.toml` で、書いた原稿をそのまま入れられる（`-` で標準入力）。今あるページは書き換えない。
+
+### komagumi.toml の編集
+
+`komagumi show book --json` で版と中身を読み、`komagumi apply book edits.json` で適用する。
+
+```json
+{
+  "version": "81d0c2a97f3e",
+  "edits": [
+    { "op": "set", "target": "book", "title": "作品名" },
+    { "op": "set", "target": "page", "size": [128, 182], "bleed": null },
+    { "op": "set", "target": "styles.sfx", "font": "gothic", "size": 44, "outline": 0.8 },
+    { "op": "remove", "target": "styles.old" }
+  ]
+}
+```
+
+- ない書体スタイルを `set` すると、新しく作る
+- 使っているスタイルを消すなど、どれかのページが読めなくなる編集は拒否する
+- 作品フォルダの外の書体は、編集命令では指定できない。使うときは人が `komagumi.toml` に直接書く
+- 全ページに効くので、適用したら `komagumi check` で全ページを検査する
+
+## エディタでの補完
+
+`komagumi schema page` と `komagumi schema book` が、`pages/` の原稿と `komagumi.toml` のJSON Schemaを出す。TOMLに対応したエディタに設定すると、項目の候補と書き間違いが表示される。

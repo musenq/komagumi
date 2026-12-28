@@ -151,6 +151,9 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | CLI | MCPツール | 働き |
 | --- | --- | --- |
 | `komagumi new` | `create_project` | ひな形を作る |
+| `komagumi add` | `create_page` | ページを足す。原稿の全文を渡せる |
+| `komagumi show book --json` | `get_book` | `komagumi.toml` の中身と版を返す |
+| `komagumi apply book edits.json` | `apply_book_edits` | `komagumi.toml` を編集し、全ページを検査する |
 | `komagumi show 1 --json` | `get_page` | ページの構造と、計算後の位置を返す。MCPでは原稿そのものも返す |
 | `komagumi apply 1 edits.json` | `apply_edits` | 複数の編集をまとめて適用する |
 | `komagumi check` | `check` | 自動検査 |
@@ -158,12 +161,12 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | `komagumi export` | `export` | 全ページを1冊のPDFに書き出す |
 | `komagumi lock` | | 使っているフォントを記録し直す |
 | `komagumi format` | `get_format`（リソースとしても公開） | 原稿の書き方と例 |
-| `komagumi schema`（まだない） | リソースとして公開 | 原稿形式のJSON Schema |
+| `komagumi schema` | リソースとして公開 | 原稿形式のJSON Schema |
 
 - **まとめて成功か、全部取り消しか**：`apply`は途中で失敗したら何も変えない。
 - **上書き事故を防ぐ**：編集には読んだ時点の版番号を付ける。人が先に直していたら拒否し、今の内容を返す。
 - **見て直せる**：`render_page`は画像をそのまま返す。長い辺を1500pxにそろえたJPEGで、1枚500KBほどに収まる。IDを重ねた表示も選べ、AIが「b3を左へ」と判断しやすい。
-- **安全**：読み書きは開いている作品フォルダの中だけに限る。どのツールもファイルのパスを受け取らず、原稿の`image`がフォルダの外を指していたら読まない。例外は書体で、人が`komagumi.toml`に書いたものは外にあっても読む。MCPから`komagumi.toml`は書き換えられない。MCPは標準入出力で動かし、ネットワークには公開しない。
+- **安全**：読み書きは開いている作品フォルダの中だけに限る。どのツールもファイルのパスを受け取らず、原稿の`image`がフォルダの外を指していたら読まない。例外は書体で、人が`komagumi.toml`に書いたものは外にあっても読む。編集命令で外の書体を新しく指定することはできない。MCPは標準入出力で動かし、ネットワークには公開しない。
 
 ## 編集画面
 

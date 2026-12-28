@@ -130,11 +130,23 @@ fn tools_are_described() {
     let tools = list["result"]["tools"].as_array().unwrap();
     let mut names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["apply_edits", "check", "create_project", "export", "get_format", "get_page", "render_page"]);
+    let expected = [
+        "apply_book_edits",
+        "apply_edits",
+        "check",
+        "create_page",
+        "create_project",
+        "export",
+        "get_book",
+        "get_format",
+        "get_page",
+        "render_page",
+    ];
+    assert_eq!(names, expected);
     for t in tools {
         assert!(!t["description"].as_str().unwrap().is_empty());
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
-        let writes = ["apply_edits", "create_project", "export"].contains(&t["name"].as_str().unwrap());
+        let writes = ["apply_", "create_", "export"].iter().any(|w| t["name"].as_str().unwrap().starts_with(w));
         assert_eq!(t["annotations"]["readOnlyHint"], !writes, "{t}");
     }
     // 編集命令の4つの形が、引数の説明に入っている
@@ -151,6 +163,11 @@ fn the_format_can_be_read_as_a_tool_and_as_a_resource() {
     assert!(tool.as_str().unwrap().contains("tail_to"));
     let uri = c.request("resources/list", json!({}))["result"]["resources"][0]["uri"].clone();
     assert_eq!(c.request("resources/read", json!({ "uri": uri }))["result"]["contents"][0]["text"], tool);
+    for uri in ["komagumi://schema/page", "komagumi://schema/book"] {
+        let text = c.request("resources/read", json!({ "uri": uri }))["result"]["contents"][0]["text"].clone();
+        let schema: Value = serde_json::from_str(text.as_str().unwrap()).unwrap();
+        assert_eq!(schema["additionalProperties"], false, "{schema}");
+    }
     assert!(c.request("resources/read", json!({ "uri": "file:///etc/hostname" }))["error"].is_object());
 }
 
@@ -263,4 +280,59 @@ fn a_book_is_exported_inside_the_project() {
     let done = c.ok("export", json!({}));
     assert_eq!(done["complete"], true, "{done}");
     assert!(std::fs::read(c.root.join("out/book.pdf")).unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
+fn a_book_can_be_made_with_tools_alone() {
+    let mut c = Client::with_project("book");
+    let book = c.ok("get_book", json!({}));
+    assert_eq!((&book["styles"], &book["all_pages"]), (&json!(["normal", "shout"]), &json!([1])), "{book}");
+
+    // 描き文字のスタイルを作り、それを使うページを足す
+    let edits = json!([
+        { "op": "set", "target": "book", "title": "十段の春" },
+        { "op": "set", "target": "styles.sfx", "font": "gothic", "size": 44, "outline": 0.8 }
+    ]);
+    let edited = c.ok("apply_book_edits", json!({ "version": book["version"], "edits": edits }));
+    assert_eq!((&edited["styles"][1], &edited["check"]["errors"]), (&json!("sfx"), &json!(0)), "{edited}");
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }]\n[[panel]]\nid = \"p1\"\n\
+        [[balloon]]\nid = \"s1\"\npanel = \"p1\"\nshape = \"none\"\nstyle = \"sfx\"\nat = [0.5, 0.5]\ntext = \"ドン\"\n";
+    let page = c.ok("create_page", json!({ "source": source }));
+    assert_eq!((&page["page"], &page["diagnostics"]), (&json!(2), &json!([])), "{page}");
+    assert_eq!(c.ok("create_page", json!({ "page": 5 }))["balloons"][0]["id"], "b1");
+    assert_eq!(c.ok("get_book", json!({}))["all_pages"], json!([1, 2, 5]));
+
+    // 今あるページと、間違った原稿は断る
+    assert!(c.fails("create_page", json!({ "page": 1 })).contains("すでに"));
+    assert!(c.fails("create_page", json!({ "source": "schema = 1\nなに\n" })).contains("006.toml"));
+    assert!(!c.root.join("pages/006.toml").exists());
+
+    // ページが使っているスタイルは消せない
+    let version = edited["version"].clone();
+    let before = std::fs::read_to_string(c.root.join("komagumi.toml")).unwrap();
+    let remove = json!([{ "op": "remove", "target": "styles.sfx" }]);
+    let refused = c.fails("apply_book_edits", json!({ "version": version, "edits": remove }));
+    assert!(refused.contains("2ページ") && refused.contains("sfx"), "{refused}");
+    // 作品フォルダの外の書体は、AIからは指定できない
+    let font = json!([{ "op": "set", "target": "styles.sfx", "font": "../secret.ttf" }]);
+    assert!(c.fails("apply_book_edits", json!({ "version": version, "edits": font })).contains("外"));
+    let none = json!([{ "op": "set", "target": "styles.sfx", "font": "none.ttf" }]);
+    assert!(c.fails("apply_book_edits", json!({ "version": version, "edits": none })).contains("none.ttf"));
+    let stale = c.fails("apply_book_edits", json!({ "version": book["version"], "edits": edits }));
+    let stale: Value = serde_json::from_str(&stale).unwrap();
+    assert_eq!((&stale["error"]["kind"], &stale["current"]["version"]), (&json!("stale-version"), &version));
+    assert_eq!(std::fs::read_to_string(c.root.join("komagumi.toml")).unwrap(), before);
+}
+
+#[test]
+fn a_broken_book_can_be_repaired() {
+    let mut c = Client::with_project("repair");
+    let path = c.root.join("komagumi.toml");
+    let broken = std::fs::read_to_string(&path).unwrap().replace("size = 20", "size = -20");
+    std::fs::write(&path, broken).unwrap();
+    let book = c.ok("get_book", json!({}));
+    assert!(book["error"].as_str().unwrap().contains("styles.normal"), "{book}");
+    let edits = json!([{ "op": "set", "target": "styles.normal", "size": 20 }]);
+    let fixed = c.ok("apply_book_edits", json!({ "version": book["version"], "edits": edits }));
+    assert_eq!(fixed["check"]["errors"], 0, "{fixed}");
 }

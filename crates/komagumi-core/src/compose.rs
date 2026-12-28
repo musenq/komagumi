@@ -1,12 +1,12 @@
 //! 原稿1ページの配置を決め、シーンを作る。検査と `show` も、ここで決めた配置を使う。
 
-use std::path::{Component, PathBuf};
+use std::path::PathBuf;
 
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point};
-use crate::manuscript::{FacePart, Shape, Style, TailTo};
+use crate::manuscript::{FacePart, Shape, Style, TailTo, inside};
 use crate::scene::{Glyph, Gray, Item, Scene, Segment};
 use crate::text::{Block, Face, Setting, Wrap, vertical_block};
 use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
@@ -112,9 +112,8 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         if let Some(relative) = &p.image {
             let path = project.root.join(relative);
             // 原稿を書き換えるだけで、関係のない場所のファイルが読まれないようにする
-            let inside = relative.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
             match image_size(&path) {
-                _ if !inside => diagnostics.push(Diagnostic::new(
+                _ if !inside(relative) => diagnostics.push(Diagnostic::new(
                     Rule::ImageUnreadable,
                     &p.id,
                     format!("画像 {} は作品フォルダの外にあります", relative.display()),

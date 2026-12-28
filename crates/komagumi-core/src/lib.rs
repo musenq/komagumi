@@ -7,6 +7,7 @@ pub mod check;
 pub mod compose;
 pub mod diagnostic;
 pub mod edit;
+pub mod edit_book;
 pub mod fit;
 pub mod font;
 pub mod layout;
@@ -14,6 +15,7 @@ pub mod lock;
 pub mod manuscript;
 pub mod overlay;
 pub mod scene;
+pub mod schema;
 pub mod show;
 pub mod text;
 
@@ -35,6 +37,8 @@ pub enum Error {
     Invalid { path: String, message: String },
     #[error("{0}")]
     Edit(String),
+    #[error("{0}ページは、すでにあります。書き換えるときは編集命令を使ってください")]
+    PageExists(u32),
     #[error("コマ「{id}」がありません（あるもの: {known}）")]
     NoPanel { id: String, known: String },
 }

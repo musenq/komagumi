@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::font::Fonts;
-use komagumi_core::manuscript::Direction;
+use komagumi_core::manuscript::{BOOK_FILE, Direction, parse_book};
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
 use komagumi_render::pdf::{self, Pdf};
@@ -118,13 +118,43 @@ pub fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool
     Ok(Exported { path, pages, complete })
 }
 
-/// 編集できなかった理由。版が違ったときは、すぐ編集し直せるように今の内容も入れる
-pub fn refusal(project: &Project, page: u32, e: &ApplyError) -> Value {
+/// 編集できなかった理由。版が違ったときは、すぐ編集し直せるように、`current` で作る今の内容も入れる
+pub fn refusal(e: &ApplyError, current: impl FnOnce(&str) -> Option<Value>) -> Value {
     let (kind, current) = match e {
-        ApplyError::Stale { current, .. } => ("stale-version", show(project, page, current).ok()),
+        ApplyError::Stale { current: source, .. } => ("stale-version", current(source)),
         ApplyError::Failed(_) => ("invalid-edit", None),
     };
     json!({ "error": { "kind": kind, "message": e.to_string() }, "current": current })
+}
+
+/// 計算後の位置。読めない原稿なら何もない
+pub fn page_view(project: &Project, page: u32, source: &str) -> Option<Value> {
+    show(project, page, source).ok().and_then(|v| serde_json::to_value(v).ok())
+}
+
+/// `komagumi.toml` の中身と版。書き間違いで読めないときは、理由を `error` に入れる
+pub fn book_view(root: &Path, source: &str) -> Value {
+    let mut view = json!({ "version": version(source), "source": source });
+    match parse_book(source, BOOK_FILE) {
+        Ok(book) => {
+            view["styles"] = book.styles.keys().cloned().collect();
+            view["all_pages"] = Project { root: root.into(), book }.page_numbers().unwrap_or_default().into();
+        }
+        Err(e) => view["error"] = e.to_string().into(),
+    }
+    view
+}
+
+pub fn read_book(root: &Path) -> anyhow::Result<String> {
+    let path = root.join(BOOK_FILE);
+    std::fs::read_to_string(&path).with_context(|| format!("{} を読めません", path.display()))
+}
+
+/// ページを足す。中身を省くとひな形になる
+pub fn add_page(root: &Path, page: Option<u32>, source: Option<&str>) -> anyhow::Result<(Project, u32)> {
+    let project = Project::open(root)?;
+    let page = project.create_page(page, source.unwrap_or(PAGE))?;
+    Ok((project, page))
 }
 
 const BOOK: &str = r#"schema = 1

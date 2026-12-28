@@ -9,10 +9,13 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use komagumi_core::compose::scene;
 use komagumi_core::diagnostic::Severity;
-use komagumi_core::edit::{ApplyError, Request, apply_request};
+use komagumi_core::edit::{ApplyError, Request, apply_request, version};
+use komagumi_core::edit_book::apply_book_request;
+use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_core::show::{PageView, show};
-use komagumi_core::{Diagnostic, Project, arrange, lock};
+use komagumi_core::{Diagnostic, Project, arrange, lock, schema};
 use komagumi_render::{Area, Options, render};
+use serde::de::DeserializeOwned;
 
 use work::UsedFonts;
 
@@ -52,16 +55,26 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// ページを足す。今あるページは書き換えない
+    Add {
+        /// ページ番号。省略すると最後に足す
+        page: Option<u32>,
+        /// 原稿（TOML）のファイル。`-` で標準入力から読む。省略するとひな形
+        #[arg(long)]
+        from: Option<PathBuf>,
+    },
     /// ページの構造と、計算後の位置を表示する
     Show {
-        page: u32,
+        /// ページ番号。book と書くと komagumi.toml
+        page: Target,
         /// JSONで出す
         #[arg(long)]
         json: bool,
     },
     /// 編集命令（JSON）をまとめて適用する。1つでも失敗したら何も変えない
     Apply {
-        page: u32,
+        /// ページ番号。book と書くと komagumi.toml
+        page: Target,
         /// 編集命令のファイル。`-` で標準入力から読む
         edits: PathBuf,
         /// 結果をJSONで出す
@@ -75,6 +88,12 @@ enum Command {
     Lock,
     /// 原稿の書き方を表示する
     Format,
+    /// 原稿形式のJSON Schemaを表示する。エディタの補完と、書き間違いの検査に使う
+    Schema {
+        /// page は pages/ の原稿、book は komagumi.toml
+        #[arg(value_enum, default_value = "page")]
+        kind: SchemaKind,
+    },
     /// AIから使うMCPサーバーを、標準入出力で動かす。触るのは作品フォルダ（-p）の中だけ
     Mcp,
 }
@@ -100,6 +119,31 @@ struct RenderArgs {
     ids: bool,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SchemaKind {
+    Page,
+    Book,
+}
+
+/// 見たり編集したりするもの
+#[derive(Clone, Copy)]
+enum Target {
+    Book,
+    Page(u32),
+}
+
+impl std::str::FromStr for Target {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.parse() {
+            Ok(n) => Ok(Self::Page(n)),
+            Err(_) if s == "book" => Ok(Self::Book),
+            Err(_) => Err("ページ番号か book を指定してください".into()),
+        }
+    }
+}
+
 fn dpi(s: &str) -> Result<f32, String> {
     match s.parse::<f32>() {
         Ok(v) if (10.0..=2400.0).contains(&v) => Ok(v),
@@ -115,11 +159,21 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Render(args) => render_pages(root, args),
         Command::Export { pages, output, bleed } => export(root, pages, output, bleed),
         Command::Check { pages, json } => check(root, pages, json),
-        Command::Show { page, json } => show_page(root, page, json),
+        Command::Add { page, from } => add(root, page, from.as_deref()),
+        Command::Show { page: Target::Book, json } => show_book(root, json),
+        Command::Show { page: Target::Page(n), json } => show_page(root, n, json),
         Command::Apply { page, edits, json, dry_run } => apply(root, page, &edits, json, dry_run),
         Command::Lock => record_fonts(root),
         Command::Format => {
             print!("{}", komagumi_core::FORMAT_GUIDE);
+            Ok(true)
+        }
+        Command::Schema { kind } => {
+            let schema = match kind {
+                SchemaKind::Page => schema::page(),
+                SchemaKind::Book => schema::book(),
+            };
+            println!("{}", serde_json::to_string_pretty(&schema)?);
             Ok(true)
         }
         Command::Mcp => mcp::serve(root).map(|()| true),
@@ -204,6 +258,42 @@ fn show_page(root: &Path, page: u32, as_json: bool) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+fn show_book(root: &Path, as_json: bool) -> anyhow::Result<bool> {
+    let source = work::read_book(root)?;
+    let view = work::book_view(root, &source);
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&view)?);
+    } else {
+        println!("# 版 {}\n{source}", version(&source));
+    }
+    Ok(view["error"].is_null())
+}
+
+fn add(root: &Path, page: Option<u32>, from: Option<&Path>) -> anyhow::Result<bool> {
+    let source = from.map(read_input).transpose()?;
+    let (project, page) = work::add_page(root, page, source.as_deref())?;
+    println!("{} を作りました", project.page_path(page).display());
+    Ok(true)
+}
+
+/// ファイルか、`-` なら標準入力を読む
+fn read_input(path: &Path) -> anyhow::Result<String> {
+    if path == Path::new("-") {
+        let mut s = String::new();
+        std::io::stdin().read_to_string(&mut s).context("標準入力を読めません")?;
+        return Ok(s);
+    }
+    std::fs::read_to_string(path).with_context(|| format!("{} を読めません", path.display()))
+}
+
+fn request<E: DeserializeOwned>(body: &str) -> Result<Request<E>, ApplyError> {
+    serde_json::from_str(body).map_err(|e| {
+        ApplyError::Failed(komagumi_core::Error::Edit(format!(
+            "編集命令を読めません: {e}。{{ \"version\": \"…\", \"edits\": [ … ] }} の形で書いてください"
+        )))
+    })
+}
+
 fn print_view(v: &PageView) {
     println!("{}ページ {}×{}mm（版 {}）", v.page, v.size[0], v.size[1], v.version);
     for p in &v.panels {
@@ -230,44 +320,40 @@ fn print_view(v: &PageView) {
     print_diagnostics(v.page, &v.diagnostics);
 }
 
-fn apply(root: &Path, page: u32, edits: &Path, as_json: bool, dry_run: bool) -> anyhow::Result<bool> {
-    let project = Project::open(root)?;
-    let body = if edits == Path::new("-") {
-        let mut s = String::new();
-        std::io::stdin().read_to_string(&mut s).context("標準入力を読めません")?;
-        s
-    } else {
-        std::fs::read_to_string(edits).with_context(|| format!("{} を読めません", edits.display()))?
+fn apply(root: &Path, target: Target, edits: &Path, as_json: bool, dry_run: bool) -> anyhow::Result<bool> {
+    let body = read_input(edits)?;
+    let project = || Project::open(root);
+    let (result, path) = match target {
+        Target::Book => (request(&body).and_then(|r| apply_book_request(root, &r, dry_run)), root.join(BOOK_FILE)),
+        Target::Page(n) => {
+            let project = project()?;
+            (request(&body).and_then(|r| apply_request(&project, n, &r, dry_run)), project.page_path(n))
+        }
     };
-    let request: Result<Request, _> = serde_json::from_str(&body);
-    let result = match &request {
-        Ok(request) => apply_request(&project, page, request, dry_run),
-        Err(e) => Err(ApplyError::Failed(komagumi_core::Error::Edit(format!(
-            "編集命令を読めません: {e}。{{ \"version\": \"…\", \"edits\": [ … ] }} の形で書いてください"
-        )))),
+    let view = |source: &str| match target {
+        Target::Book => Some(work::book_view(root, source)),
+        Target::Page(n) => project().ok().and_then(|p| work::page_view(&p, n, source)),
     };
     match result {
+        Ok(source) if as_json => println!("{}", serde_json::to_string_pretty(&view(&source))?),
         Ok(source) => {
-            let view = show(&project, page, &source)?;
-            if as_json {
-                println!("{}", serde_json::to_string_pretty(&view)?);
+            let done = if dry_run {
+                "編集できます（まだ書き換えていません）"
             } else {
-                let done = if dry_run {
-                    "編集できます（まだ書き換えていません）"
-                } else {
-                    "書き換えました"
-                };
-                println!("{} を{done}。版は {} です", project.page_path(page).display(), view.version);
-                print_diagnostics(page, &view.diagnostics);
+                "書き換えました"
+            };
+            println!("{} を{done}。版は {} です", path.display(), version(&source));
+            if let Target::Page(n) = target {
+                print_diagnostics(n, &show(&project()?, n, &source)?.diagnostics);
             }
-            Ok(true)
         }
         Err(e) if as_json => {
-            println!("{}", serde_json::to_string_pretty(&work::refusal(&project, page, &e))?);
-            Ok(false)
+            println!("{}", serde_json::to_string_pretty(&work::refusal(&e, view))?);
+            return Ok(false);
         }
-        Err(e) => Err(e.into()),
+        Err(e) => return Err(e.into()),
     }
+    Ok(true)
 }
 
 fn record_fonts(root: &Path) -> anyhow::Result<bool> {

@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use base64::Engine;
 use komagumi_core::compose::scene;
 use komagumi_core::edit::{Edit, Request, apply_request, version};
+use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::show::show;
-use komagumi_core::{FORMAT_GUIDE, Project, arrange};
+use komagumi_core::{FORMAT_GUIDE, Project, arrange, schema};
 use komagumi_render::{Area, Options, render};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -34,9 +35,13 @@ const INSTRUCTIONS: &str = "\
 3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる
+ページを足すときは create_page、判型や書体スタイルを変えるときは get_book と apply_book_edits を使う。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
 const FORMAT_URI: &str = "komagumi://format";
+const PAGE_SCHEMA_URI: &str = "komagumi://schema/page";
+const BOOK_SCHEMA_URI: &str = "komagumi://schema/book";
+const SCHEMA_MIME: &str = "application/schema+json";
 
 /// 返す画像の長い辺（px）。これより大きくしても、AIが読むときに縮められる
 const LONG_SIDE: f32 = 1500.0;
@@ -85,6 +90,29 @@ struct ApplyArgs {
     /// 真なら、確かめるだけで原稿を書き換えない
     #[serde(default)]
     dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ApplyBookArgs {
+    /// 読んだ時点の版。get_book か apply_book_edits が返す
+    version: String,
+    /// 上から順に適用する。1つでも失敗すると何も変わらない
+    edits: Vec<BookEdit>,
+    /// 真なら、確かめるだけで書き換えない
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreatePageArgs {
+    /// ページ番号。省略すると最後に足す
+    #[serde(default)]
+    page: Option<u32>,
+    /// 原稿（TOML）の全文。省略するとひな形になる
+    #[serde(default)]
+    source: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -165,6 +193,63 @@ impl Server {
     }
 
     #[tool(
+        description = "ページを1つ足し、計算後の位置と検査結果を返す。source に原稿の全文を書けば、1回で組める。\
+            今あるページは書き換えない",
+        annotations(
+            title = "ページを足す",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_page(&self, Parameters(args): Parameters<CreatePageArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let (project, page) = work::add_page(root, args.page, args.source.as_deref())?;
+            Ok(text(&serde_json::to_value(show(&project, page, &project.page_source(page)?)?)?))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "作品全体の設定（komagumi.toml）の中身（source）と版、使える書体スタイル、ページの一覧を返す",
+        annotations(title = "作品の設定を読む", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_book(&self) -> CallToolResult {
+        self.run(|root| Ok(text(&work::book_view(root, &work::read_book(root)?)))).await
+    }
+
+    #[tool(
+        description = "作品全体の設定（作品名、判型、余白、書体スタイル）を編集する。全ページに効くので、\
+            全ページの検査結果（check）も返す。どれかのページが読めなくなる編集は拒否する",
+        annotations(
+            title = "作品の設定を編集する",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_book_edits(&self, Parameters(args): Parameters<ApplyBookArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let ApplyBookArgs { version, edits, dry_run } = args;
+            Ok(match apply_book_request(root, &Request { version, edits }, dry_run) {
+                Ok(source) => {
+                    let mut view = work::book_view(root, &source);
+                    let pages = view["all_pages"].as_array().is_some_and(|p| !p.is_empty());
+                    // 書き換えていないときの検査は、前の設定の結果になってしまう
+                    if pages && !dry_run {
+                        view["check"] = serde_json::to_value(work::check(root, vec![])?)?;
+                    }
+                    text(&view)
+                }
+                Err(e) => failure(work::refusal(&e, |s| Some(work::book_view(root, s))).to_string()),
+            })
+        })
+        .await
+    }
+
+    #[tool(
         description = "ページの原稿（source）と版（version）、コマとフキダシの計算後の位置（mm）、検査結果を返す",
         annotations(title = "ページを読む", read_only_hint = true, open_world_hint = false)
     )]
@@ -201,7 +286,7 @@ impl Server {
             let project = Project::open(root)?;
             Ok(match apply_request(&project, page, &Request { version, edits }, dry_run) {
                 Ok(source) => text(&serde_json::to_value(show(&project, page, &source)?)?),
-                Err(e) => failure(work::refusal(&project, page, &e).to_string()),
+                Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
             })
         })
         .await
@@ -305,11 +390,20 @@ impl ServerHandler for Server {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let format = Resource::new(FORMAT_URI, "format")
-            .with_title("原稿の書き方")
-            .with_description("原稿（TOML）の書き方、検査のルール、編集命令")
-            .with_mime_type("text/markdown");
-        Ok(ListResourcesResult::with_all_items(vec![format]))
+        let resource = |uri, name, title, about, mime| {
+            Resource::new(uri, name).with_title(title).with_description(about).with_mime_type(mime)
+        };
+        Ok(ListResourcesResult::with_all_items(vec![
+            resource(
+                FORMAT_URI,
+                "format",
+                "原稿の書き方",
+                "原稿（TOML）の書き方、検査のルール、編集命令",
+                "text/markdown",
+            ),
+            resource(PAGE_SCHEMA_URI, "page-schema", "ページのJSON Schema", "pages/NNN.toml の項目と型", SCHEMA_MIME),
+            resource(BOOK_SCHEMA_URI, "book-schema", "設定のJSON Schema", "komagumi.toml の項目と型", SCHEMA_MIME),
+        ]))
     }
 
     async fn read_resource(
@@ -317,10 +411,12 @@ impl ServerHandler for Server {
         request: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        if request.uri != FORMAT_URI {
-            return Err(ErrorData::resource_not_found(format!("{} はありません", request.uri), None));
-        }
-        let guide = ResourceContents::text(FORMAT_GUIDE, FORMAT_URI).with_mime_type("text/markdown");
-        Ok(ReadResourceResult::new(vec![guide]).into())
+        let (body, mime) = match request.uri.as_str() {
+            FORMAT_URI => (FORMAT_GUIDE.to_string(), "text/markdown"),
+            PAGE_SCHEMA_URI => (schema::page().to_value().to_string(), SCHEMA_MIME),
+            BOOK_SCHEMA_URI => (schema::book().to_value().to_string(), SCHEMA_MIME),
+            uri => return Err(ErrorData::resource_not_found(format!("{uri} はありません"), None)),
+        };
+        Ok(ReadResourceResult::new(vec![ResourceContents::text(body, request.uri).with_mime_type(mime)]).into())
     }
 }

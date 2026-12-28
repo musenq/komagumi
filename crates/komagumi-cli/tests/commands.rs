@@ -151,3 +151,20 @@ fn a_panel_can_be_drawn_alone_with_ids() {
     let out = work.run(&["render", "1", "--panel", "p9"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("p1, p2, p3"));
 }
+
+#[test]
+fn pages_and_the_book_can_be_edited() {
+    let work = Work::new("book");
+    assert!(work.run(&["add"]).status.success() && work.run(&["add", "7"]).status.success());
+    assert!(!work.run(&["add", "2"]).status.success());
+    let book = work.json(true, &["show", "book", "--json"]);
+    assert_eq!(book["all_pages"], json!([1, 2, 7]));
+
+    let file = work.0.join("edits.json");
+    let edits = json!([{ "op": "set", "target": "page", "size": [128, 182] }]);
+    std::fs::write(&file, json!({ "version": book["version"], "edits": edits }).to_string()).unwrap();
+    let args = ["apply", "book", file.to_str().unwrap(), "--json"];
+    work.json(true, &args);
+    assert_eq!(work.json(true, &["show", "7", "--json"])["size"], json!([128.0, 182.0]));
+    assert_eq!(work.json(false, &args)["error"]["kind"], "stale-version");
+}
