@@ -16,14 +16,17 @@ jobs:
       - run: rustup update stable && rustup default stable
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked
+      - run: cargo run --release --locked -- -p examples/sample check
       - run: cargo run --release --locked -- -p examples/sample render
+      - run: cargo run --release --locked -- -p examples/sample export
       - uses: actions/upload-artifact@v4
         with:
           name: komagumi-${{ matrix.os }}
           path: |
             target/release/komagumi
             target/release/komagumi.exe
-            examples/sample/out/001.png
+            examples/sample/out/*.png
+            examples/sample/out/book.pdf
 
   lint:
     runs-on: ubuntu-latest

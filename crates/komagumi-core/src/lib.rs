@@ -1,17 +1,23 @@
-//! 原稿（TOML）を読み、コマ割りと組版をして、描画に依存しない「シーン」を作る。
+//! 原稿（TOML）を読み、コマ割りと組版をして、描画に依存しない「シーン」を作る。検査と編集もここで行う。
 //!
 //! 単位はミリメートル。原点は仕上がり線の左上、yは下向き。
 
 pub mod balloon;
+pub mod check;
 pub mod compose;
+pub mod diagnostic;
+pub mod edit;
 pub mod fit;
 pub mod font;
 pub mod layout;
+pub mod lock;
 pub mod manuscript;
 pub mod scene;
+pub mod show;
 pub mod text;
 
-pub use compose::compose;
+pub use compose::{arrange, compose};
+pub use diagnostic::Diagnostic;
 pub use manuscript::{Book, Page, Project};
 pub use scene::Scene;
 
@@ -26,6 +32,8 @@ pub enum Error {
     Syntax { path: String, message: String },
     #[error("{path}: {message}")]
     Invalid { path: String, message: String },
+    #[error("{0}")]
+    Edit(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

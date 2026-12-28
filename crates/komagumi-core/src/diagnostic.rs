@@ -1,0 +1,125 @@
+//! 自動検査の結果。人には文で、AIにはJSONで同じ内容を返す。
+
+use serde::Serialize;
+
+use crate::edit::Edit;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rule {
+    /// 原稿を読めない
+    InvalidManuscript,
+    /// 画像を読めない
+    ImageUnreadable,
+    /// コマの形がつぶれている
+    PanelCollapsed,
+    /// 文字がフキダシからはみ出す
+    TextOverflow,
+    /// 書体にない文字
+    MissingGlyph,
+    /// 裁断で文字が切れる
+    OutOfPage,
+    /// 断ち切りにできない辺
+    BleedInner,
+    /// `focus` が画像の端で止まった
+    FocusStopped,
+    /// 見せたい範囲がコマやページの端で切れる
+    KeepoutCut,
+    /// 見せたい範囲をフキダシが隠す
+    CoversKeepout,
+    /// 画像が粗い
+    LowResolution,
+    /// フキダシの位置と読む順が合わない
+    ReadingOrder,
+    /// 文字が小さすぎる
+    TextTooSmall,
+    /// しっぽが話す人に届かない
+    TailTarget,
+    /// フォントが記録と違う
+    FontChanged,
+}
+
+impl Rule {
+    pub fn severity(self) -> Severity {
+        match self {
+            Self::InvalidManuscript
+            | Self::ImageUnreadable
+            | Self::PanelCollapsed
+            | Self::TextOverflow
+            | Self::MissingGlyph
+            | Self::OutOfPage => Severity::Error,
+            _ => Severity::Warning,
+        }
+    }
+
+    /// JSONと同じ名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InvalidManuscript => "invalid-manuscript",
+            Self::ImageUnreadable => "image-unreadable",
+            Self::PanelCollapsed => "panel-collapsed",
+            Self::TextOverflow => "text-overflow",
+            Self::MissingGlyph => "missing-glyph",
+            Self::OutOfPage => "out-of-page",
+            Self::BleedInner => "bleed-inner",
+            Self::FocusStopped => "focus-stopped",
+            Self::KeepoutCut => "keepout-cut",
+            Self::CoversKeepout => "covers-keepout",
+            Self::LowResolution => "low-resolution",
+            Self::ReadingOrder => "reading-order",
+            Self::TextTooSmall => "text-too-small",
+            Self::TailTarget => "tail-target",
+            Self::FontChanged => "font-changed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Diagnostic {
+    pub rule: Rule,
+    pub severity: Severity,
+    /// 対象。コマは `p1`、フキダシは `p1/b1`
+    pub target: String,
+    pub message: String,
+    /// 直し方
+    pub hint: String,
+    /// 直し方の候補。1つを選んで `komagumi apply` に渡せる
+    pub fixes: Vec<Edit>,
+}
+
+impl Diagnostic {
+    pub fn new(rule: Rule, target: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        let severity = rule.severity();
+        Self { rule, severity, target: target.into(), message: message.into(), hint: hint.into(), fixes: vec![] }
+    }
+
+    pub fn fix(mut self, edit: impl Into<Option<Edit>>) -> Self {
+        self.fixes.extend(edit.into());
+        self
+    }
+}
+
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} [{}] {}。{}", self.target, self.rule.name(), self.message, self.hint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_match_the_json() {
+        for rule in [Rule::InvalidManuscript, Rule::TextOverflow, Rule::CoversKeepout, Rule::FontChanged] {
+            assert_eq!(serde_json::to_value(rule).unwrap(), rule.name());
+        }
+    }
+}

@@ -1,0 +1,142 @@
+//! PDFを別のプログラム（hayro）で描き、PNGと同じ見た目になるか調べる。
+
+use std::path::Path;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf as Reader;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use komagumi_core::scene::Item;
+use komagumi_core::{Project, Scene, compose};
+use komagumi_render::pdf::{Options as PdfOptions, Pdf};
+use komagumi_render::{Options, render};
+
+fn sample() -> Project {
+    Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample")).unwrap()
+}
+
+fn pdf(project: &Project, pages: &[u32]) -> Vec<u8> {
+    let mut pdf = Pdf::new(PdfOptions { title: project.book.title.clone(), rtl: true, bleed: true });
+    for n in pages {
+        pdf.add_page(&compose(project, &project.page(*n).unwrap()).unwrap()).unwrap();
+    }
+    pdf.finish().unwrap()
+}
+
+/// `size`px角のますごとの平均の明るさ
+fn blocks(pixels: &[u8], channels: usize, [w, h]: [usize; 2], width: usize, size: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    for by in 0..h / size {
+        for bx in 0..w / size {
+            let sum: u32 = (0..size * size)
+                .map(|i| u32::from(pixels[((by * size + i / size) * width + bx * size + i % size) * channels]))
+                .sum();
+            out.push(sum as f32 / (size * size) as f32);
+        }
+    }
+    out
+}
+
+/// PDFとPNGで、明るさが最も違うますの差
+fn difference(pdf: &[u8], pngs: &[Scene]) -> f32 {
+    let reader = Reader::new(pdf.to_vec()).unwrap();
+    assert_eq!(reader.pages().len(), pngs.len());
+    let cache = RenderCache::new();
+    let mut worst = 0.0f32;
+    for (page, scene) in reader.pages().iter().zip(pngs) {
+        let png = render(scene, Options { dpi: 144.0, bleed: true }).unwrap();
+        let scale = PixmapSettings { x_scale: 2.0, y_scale: 2.0, bg_color: WHITE };
+        let drawn = hayro::render(page, &cache, &InterpreterSettings::default(), &RenderSettings::default(), &scale);
+        let (w, h) = (usize::from(drawn.width()), usize::from(drawn.height()));
+        assert!(w.abs_diff(png.width as usize) <= 2 && h.abs_diff(png.height as usize) <= 2);
+
+        // 縁のぼかし方は描くプログラムで違うので、文字1つより少し小さいますの平均で比べる
+        let size = [w.min(png.width as usize), h.min(png.height as usize)];
+        let a = blocks(drawn.data_as_u8_slice(), 4, size, w, 12);
+        let b = blocks(&png.rgb, 3, size, png.width as usize, 12);
+        worst = a.iter().zip(&b).map(|(a, b)| (a - b).abs()).fold(worst, f32::max);
+    }
+    worst
+}
+
+const SAME: f32 = 40.0;
+
+#[test]
+fn pdf_looks_the_same_as_png() {
+    let project = sample();
+    let pages = project.page_numbers().unwrap();
+    let scenes: Vec<_> = pages.iter().map(|n| compose(&project, &project.page(*n).unwrap()).unwrap()).collect();
+    let worst = difference(&pdf(&project, &pages), &scenes);
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+}
+
+/// 寝かせた欧文、横につぶした縦中横、倍率とずらしのある書体
+#[test]
+fn transformed_glyphs_land_in_the_same_place() {
+    let mut project = sample();
+    project.book.styles.get_mut("mixed").unwrap().kana.as_mut().unwrap().shift = 0.15;
+    let scene = |text: &str| {
+        let source = format!(
+            "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
+             [[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0.5, 0.5]\nstyle = \"mixed\"\nfont_scale = 2\n\
+             text = \"{text}\"\n"
+        );
+        compose(&project, &project.parse_page(1, &source).unwrap()).unwrap()
+    };
+    let text = "Claude Codeで\\n888点と10%!?\\n2026年の海《うみ》";
+    let drawn = scene(text);
+    let kinds: Vec<_> = drawn
+        .items
+        .iter()
+        .filter_map(|i| if let Item::Glyphs { glyphs, .. } = i { Some(glyphs) } else { None })
+        .flatten()
+        .map(|g| g.matrix)
+        .collect();
+    assert!(kinds.iter().any(|m| m[0] == 0.0), "寝かせた字がない");
+    assert!(kinds.iter().any(|m| m[0] > 0.0 && m[0] < -m[3] * 0.95), "つぶした字がない");
+
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+    pdf.add_page(&drawn).unwrap();
+    let pdf = pdf.finish().unwrap();
+    let worst = difference(&pdf, &[drawn]);
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+    // この比べ方で、1文字の違いに気づけること
+    for other in [text.replace("888", "808"), text.replace("Code", "Cade"), text.replace('年', "月")] {
+        assert!(difference(&pdf, &[scene(&other)]) > SAME, "{other}");
+    }
+}
+
+#[test]
+fn text_stays_text_and_the_output_is_repeatable() {
+    let project = sample();
+    let first = pdf(&project, &[1]);
+    let has = |key: &[u8]| first.windows(key.len()).any(|w| w == key);
+    assert!(has(b"/ToUnicode") && has(b"/TrimBox") && has(b"/BleedBox"));
+    assert!(first == pdf(&project, &[1]), "同じ原稿から違うPDFができました");
+}
+
+/// JPEGはそのまま、透明のあるPNGは画素に直して埋め込む
+#[test]
+fn images_land_in_the_same_place() {
+    let mut project = sample();
+    project.root = std::env::temp_dir().join(format!("komagumi-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&project.root).unwrap();
+    let shade = |x: u32, y: u32| if (x / 100 + y / 150) % 2 == 0 { 40 + (x / 5) as u8 } else { 230 };
+    image::RgbImage::from_fn(900, 700, |x, y| image::Rgb([shade(x, y), 90, 200]))
+        .save(project.root.join("a.jpg"))
+        .unwrap();
+    image::RgbaImage::from_fn(700, 900, |x, y| image::Rgba([shade(x, y), 60, 60, (y / 4) as u8]))
+        .save(project.root.join("b.png"))
+        .unwrap();
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\", \"p2\"], lean = [20] }]\n\
+                  [[panel]]\nid = \"p1\"\nimage = \"a.jpg\"\nfocus = [0.3, 0.6]\nzoom = 1.5\nbleed = [\"top\", \"right\"]\n\
+                  [[panel]]\nid = \"p2\"\nimage = \"b.png\"\n";
+    let scene = compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+    pdf.add_page(&scene).unwrap();
+    let pdf = pdf.finish().unwrap();
+    let worst = difference(&pdf, &[scene]);
+    std::fs::remove_dir_all(&project.root).unwrap();
+    assert!(pdf.windows(10).any(|w| w == b"/DCTDecode"), "JPEGのまま埋め込まれていない");
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+}

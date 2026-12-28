@@ -1,0 +1,221 @@
+//! シーンを1冊のPDFに書き出す。文字は輪郭にせず、フォントを埋め込む。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use komagumi_core::Scene;
+use komagumi_core::compose::outline;
+use komagumi_core::scene::{Glyph, Gray, Item, Segment};
+use krilla::Document;
+use krilla::color::luma;
+use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
+use krilla::image::Image;
+use krilla::metadata::{Metadata, TextDirection};
+use krilla::page::PageSettings;
+use krilla::paint::{Fill, FillRule, LineJoin, Stroke};
+use krilla::surface::Surface;
+use krilla::text::{Font, GlyphId, KrillaGlyph};
+
+use crate::{Error, glyph, load};
+
+/// 1mmの長さ（ポイント）
+const PT: f32 = 72.0 / 25.4;
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub title: String,
+    /// 右から左へめくる
+    pub rtl: bool,
+    /// 塗り足しまで含めるか。仕上がりの位置はTrimBoxに入れる
+    pub bleed: bool,
+}
+
+/// PDFを組み立てる。ページを1つずつ渡すので、全ページのシーンを同時に持たなくてよい
+pub struct Pdf {
+    document: Document,
+    options: Options,
+    /// 同じ画像とフォントは1度だけ埋め込む
+    images: HashMap<PathBuf, Image>,
+    fonts: HashMap<String, Font>,
+}
+
+impl Pdf {
+    pub fn new(options: Options) -> Self {
+        let mut document = Document::new();
+        let direction = if options.rtl { TextDirection::RightToLeft } else { TextDirection::LeftToRight };
+        document.set_metadata(
+            Metadata::new()
+                .title(options.title.clone())
+                .language("ja".into())
+                .creator("komagumi".into())
+                .text_direction(direction),
+        );
+        Self { document, options, images: HashMap::new(), fonts: HashMap::new() }
+    }
+
+    pub fn add_page(&mut self, scene: &Scene) -> Result<(), Error> {
+        // 画像とフォントを先に読み、失敗したらページを足さない
+        for item in &scene.items {
+            if let Item::Image { panel, path, .. } = item
+                && !self.images.contains_key(path)
+            {
+                let image = image(path).map_err(|message| Error::Image {
+                    panel: panel.clone(),
+                    path: path.display().to_string(),
+                    message,
+                })?;
+                self.images.insert(path.clone(), image);
+            }
+        }
+        for font in &scene.fonts.list {
+            if !self.fonts.contains_key(&font.name) {
+                let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(font.data.clone());
+                let loaded = Font::new(data.into(), 0)
+                    .ok_or_else(|| Error::Pdf(format!("書体「{}」を埋め込めません", font.name)))?;
+                self.fonts.insert(font.name.clone(), loaded);
+            }
+        }
+
+        let bleed = if self.options.bleed { scene.bleed } else { 0.0 };
+        let [width, height] = scene.size.map(|v| (v + bleed * 2.0) * PT);
+        let trim = Rect::from_xywh(bleed * PT, bleed * PT, scene.size[0] * PT, scene.size[1] * PT);
+        let settings = PageSettings::from_wh(width, height)
+            .ok_or_else(|| Error::Pdf("ページの寸法が正しくありません".into()))?
+            .with_trim_box(trim)
+            .with_bleed_box(Rect::from_xywh(0.0, 0.0, width, height));
+        let mut page = self.document.start_page_with(settings);
+        let mut surface = page.surface();
+        surface.push_transform(&Transform::from_row(PT, 0.0, 0.0, PT, bleed * PT, bleed * PT));
+        for item in &scene.items {
+            match item {
+                Item::Image { path, clip, fit, .. } => {
+                    let (Some(clip), Some(image)) = (path_of(&outline(&clip.0)), self.images.get(path)) else {
+                        continue;
+                    };
+                    let [x, y] = fit.to_page([0.0, 0.0]);
+                    let Some(size) = Size::from_wh(fit.image[0] * fit.scale, fit.image[1] * fit.scale) else {
+                        continue;
+                    };
+                    surface.push_clip_path(&clip, &FillRule::NonZero);
+                    surface.push_transform(&Transform::from_translate(x, y));
+                    surface.draw_image(image.clone(), size);
+                    surface.pop();
+                    surface.pop();
+                }
+                Item::Shapes { paths, stroke, fill } => {
+                    let paths: Vec<_> = paths.iter().filter_map(|p| path_of(p)).collect();
+                    if let Some(width) = stroke {
+                        // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
+                        let (width, join) =
+                            if fill.is_some() { (width * 2.0, LineJoin::Round) } else { (*width, LineJoin::Miter) };
+                        draw(&mut surface, &paths, None, Some(pen(Gray(0), width, join)));
+                    }
+                    if let Some(gray) = fill {
+                        draw(&mut surface, &paths, Some(ink(*gray)), None);
+                    }
+                }
+                Item::Glyphs { glyphs, text, outline } => {
+                    if *outline > 0.0 {
+                        let paths: Vec<_> =
+                            glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
+                        draw(&mut surface, &paths, None, Some(pen(Gray(255), outline * 2.0, LineJoin::Round)));
+                    }
+                    surface.set_stroke(None);
+                    surface.set_fill(Some(ink(Gray(0))));
+                    for run in glyphs.chunk_by(|a, b| a.font == b.font && a.matrix == b.matrix) {
+                        if let Some(font) = self.fonts.get(&scene.fonts.list[run[0].font].name) {
+                            draw_text(&mut surface, font, run, text);
+                        }
+                    }
+                }
+            }
+        }
+        surface.pop();
+        surface.finish();
+        page.finish();
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<Vec<u8>, Error> {
+        self.document.finish().map_err(|e| Error::Pdf(format!("{e:?}")))
+    }
+}
+
+/// 同じ書体で、同じ向きと大きさの字形を続けて描く
+fn draw_text(surface: &mut Surface, font: &Font, run: &[Glyph], text: &str) {
+    let [xx, yx, xy, yy] = run[0].matrix;
+    let origin = run[0].origin;
+    let det = xx * yy - xy * yx;
+    if det == 0.0 {
+        return;
+    }
+    let glyphs: Vec<_> = run
+        .iter()
+        .map(|g| {
+            // ページ上の位置を、字形の座標（em単位、yは上向き）に戻す
+            let d = [g.origin[0] - origin[0], g.origin[1] - origin[1]];
+            KrillaGlyph {
+                glyph_id: GlyphId::new(g.id),
+                text_range: g.text[0]..g.text[1],
+                x_advance: 0.0,
+                x_offset: (yy * d[0] - xy * d[1]) / det,
+                y_offset: (xx * d[1] - yx * d[0]) / det,
+                y_advance: 0.0,
+                location: None,
+            }
+        })
+        .collect();
+    // krillaの座標はyが下向きなので、2列目の符号を変える
+    surface.push_transform(&Transform::from_row(xx, yx, -xy, -yy, origin[0], origin[1]));
+    surface.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font.clone(), text, 1.0, false);
+    surface.pop();
+}
+
+fn draw(surface: &mut Surface, paths: &[krilla::geom::Path], fill: Option<Fill>, stroke: Option<Stroke>) {
+    surface.set_fill(fill);
+    surface.set_stroke(stroke);
+    for p in paths {
+        surface.draw_path(p);
+    }
+}
+
+fn ink(Gray(v): Gray) -> Fill {
+    Fill { paint: luma::Color::new(v).into(), ..Fill::default() }
+}
+
+fn pen(Gray(v): Gray, width: f32, line_join: LineJoin) -> Stroke {
+    Stroke { paint: luma::Color::new(v).into(), width, line_join, ..Stroke::default() }
+}
+
+/// 撮影の向きの情報がないJPEGは、圧縮し直さずにそのまま埋め込む
+fn image(path: &Path) -> Result<Image, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    if image::guess_format(&data).is_ok_and(|f| f == image::ImageFormat::Jpeg) && !turned(&data) {
+        return Image::from_jpeg(data.into(), true);
+    }
+    let pixels = load(path)?;
+    let (w, h) = pixels.dimensions();
+    Ok(Image::from_rgba8(pixels.into_raw(), w, h))
+}
+
+fn turned(jpeg: &[u8]) -> bool {
+    use image::ImageDecoder;
+    image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg))
+        .and_then(|mut d| d.orientation())
+        .map_or(true, |o| o != image::metadata::Orientation::NoTransforms)
+}
+
+fn path_of(segments: &[Segment]) -> Option<krilla::geom::Path> {
+    let mut pb = PathBuilder::new();
+    for s in segments {
+        match *s {
+            Segment::Move(p) => pb.move_to(p[0], p[1]),
+            Segment::Line(p) => pb.line_to(p[0], p[1]),
+            Segment::Quad(a, p) => pb.quad_to(a[0], a[1], p[0], p[1]),
+            Segment::Cubic(a, b, p) => pb.cubic_to(a[0], a[1], b[0], b[1], p[0], p[1]),
+            Segment::Close => pb.close(),
+        }
+    }
+    pb.finish()
+}

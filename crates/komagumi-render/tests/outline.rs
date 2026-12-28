@@ -3,13 +3,23 @@
 use komagumi_core::Scene;
 use komagumi_core::font::Fonts;
 use komagumi_core::scene::{Glyph, Gray, Item, Segment};
-use komagumi_core::text::vertical_block;
+use komagumi_core::text::{Face, Setting, Wrap, vertical_block};
 use komagumi_render::{Options, render};
 
 fn white_pixels(outline: f32) -> usize {
     let mut fonts = Fonts::default();
     let font = fonts.load("gothic", std::path::Path::new(".")).unwrap();
-    let block = vertical_block(&fonts.list[font], "ダン", 10.0, 1.4);
+    let face = Face::plain(font);
+    let setting = Setting {
+        fonts: &fonts.list,
+        base: face,
+        kanji: face,
+        kana: face,
+        size: 10.0,
+        line_height: 1.4,
+        wrap: Wrap::Never,
+    };
+    let block = vertical_block(&setting, "ダン");
     let glyphs =
         block.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + 20.0, g.origin[1] + 20.0], ..*g }).collect();
     let black = vec![
@@ -21,9 +31,9 @@ fn white_pixels(outline: f32) -> usize {
     ];
     let items = vec![
         Item::Shapes { paths: vec![black], stroke: None, fill: Some(Gray(0)) },
-        Item::Glyphs { font, glyphs, outline },
+        Item::Glyphs { glyphs, text: block.text, outline },
     ];
-    let scene = Scene { size: [40.0, 40.0], bleed: 0.0, items, fonts, warnings: vec![] };
+    let scene = Scene { size: [40.0, 40.0], bleed: 0.0, items, fonts, diagnostics: vec![] };
     let page = render(&scene, Options { dpi: 72.0, bleed: false }).unwrap();
     page.rgb.iter().step_by(3).filter(|v| **v > 200).count()
 }

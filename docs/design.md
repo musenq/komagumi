@@ -46,7 +46,7 @@ flowchart TD
 ```text
 my-manga/
 ├── komagumi.toml    # 判型、綴じ方向、書体スタイル
-├── fonts.lock       # 使ったフォントの版とハッシュ値
+├── fonts.lock       # 使ったフォントのハッシュ値
 ├── pages/001.toml   # 1ページ1ファイル
 ├── assets/cut01.png
 └── out/             # 書き出し先（Git管理外）
@@ -75,7 +75,7 @@ keepout = [{ label = "顔", rect = [0.30, 0.20, 0.22, 0.30] }]
 [[balloon]]
 id = "b1"
 panel = "p1"
-shape = "ellipse"              # ellipse / box / none（burst と cloud は段階2）
+shape = "ellipse"              # ellipse / burst / cloud / box / none
 style = "normal"               # 書体・級数・行間は komagumi.toml で定義
 at = [0.78, 0.40]              # コマ内の位置（左上が0,0 右下が1,1）
 tail_to = [0.50, 0.75]
@@ -114,7 +114,7 @@ text = """
 
 ## 自動検査
 
-検査は基板設計のDRCと同じ役割で、AIが「直す → 検査する」を人の手なしで繰り返せるようにする。最初の版では次の8項目を入れる。
+検査は基板設計のDRCと同じ役割で、AIが「直す → 検査する」を人の手なしで繰り返せるようにする。柱になるのは次の8項目。全部の一覧は[format.md](../crates/komagumi-core/src/format.md)にある。
 
 | ルール | 見つけるもの | 判定のしかた | 重さ |
 | --- | --- | --- | --- |
@@ -155,7 +155,8 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | `komagumi apply 1 edits.json` | `apply_edits` | 複数の編集をまとめて適用する |
 | `komagumi check` | `check` | 自動検査 |
 | `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大も可 |
-| `komagumi export --pdf` | `export` | 全ページを書き出す |
+| `komagumi export` | `export` | 全ページを1冊のPDFに書き出す |
+| `komagumi lock` | | 使っているフォントを記録し直す |
 | `komagumi schema` | リソースとして公開 | 原稿形式のJSON Schemaと書き方の例 |
 
 - **まとめて成功か、全部取り消しか**：`apply`は途中で失敗したら何も変えない。
@@ -200,7 +201,7 @@ AIがファイルを書き換えたら自動で読み直し、変わった場所
 
 段階2の終わりで、続けるかどうかを判断する。そこまでで自分のマンガ制作には使える状態になる。
 
-段階1のプログラムは2026年12月28日にLinux、Windows、macOSで自動テストが通ることを確認し、同じ日に実際のイラストで1ページを仕上げた。
+段階1のプログラムは2026年12月28日にLinux、Windows、macOSで自動テストが通ることを確認し、同じ日に実際のイラストで1ページを仕上げた。段階2のプログラムも同じ日にLinuxで動作を確認した。短編を1本作る確認が残っている。
 
 | 段階 | 作るもの | 合格条件 |
 | --- | --- | --- |

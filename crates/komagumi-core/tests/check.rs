@@ -1,0 +1,223 @@
+//! 検査のルールごとに、見つけることと、示した直し方で本当に直ることを確かめる。
+
+use std::path::PathBuf;
+
+use komagumi_core::diagnostic::{Rule, Severity};
+use komagumi_core::edit::{Edit, apply_to_page};
+use komagumi_core::manuscript::parse_book;
+use komagumi_core::{Diagnostic, Project, arrange};
+
+/// テストごとの作品フォルダ。終わったら消す
+struct Work {
+    root: PathBuf,
+    book: &'static str,
+}
+
+impl Work {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("komagumi-check-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        Self { root, book: "schema = 1\n" }
+    }
+
+    /// 指定した寸法の画像を作る
+    fn image(self, w: u32, h: u32) -> Self {
+        image::RgbImage::new(w, h).save(self.root.join("a.png")).unwrap();
+        self
+    }
+
+    fn project(&self) -> Project {
+        Project { root: self.root.clone(), book: parse_book(self.book, "komagumi.toml").unwrap() }
+    }
+
+    fn check(&self, page: &str) -> Vec<Diagnostic> {
+        let project = self.project();
+        arrange(&project, &project.parse_page(1, page).unwrap()).unwrap().diagnostics
+    }
+
+    /// `rule` だけが見つかることを確かめる
+    fn only(&self, rule: Rule, page: &str) -> Diagnostic {
+        let mut found = self.check(page);
+        assert_eq!(found.iter().map(|d| d.rule).collect::<Vec<_>>(), [rule], "{found:#?}");
+        assert!(!found[0].hint.is_empty());
+        found.remove(0)
+    }
+
+    /// `rule` が見つかり、示された直し方のどれを使っても、何も見つからなくなることを確かめる
+    fn fixed(&self, rule: Rule, page: &str) -> Diagnostic {
+        let d = self.only(rule, page);
+        assert!(!d.fixes.is_empty(), "{d:?}");
+        for fix in &d.fixes {
+            // JSONを通しても同じ編集命令に戻る
+            let json = serde_json::to_string(fix).unwrap();
+            let edit: Edit = serde_json::from_str(&json).unwrap();
+            let edited = apply_to_page(&self.project(), 1, page, &[edit]).unwrap();
+            assert_eq!(self.check(&edited), [], "{json}\n{edited}");
+        }
+        d
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn page(panel: &str, balloons: &str) -> String {
+    format!(
+        "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n{panel}\n{balloons}"
+    )
+}
+
+fn balloon(id: &str, at: [f32; 2], rest: &str) -> String {
+    format!("[[balloon]]\nid = \"{id}\"\npanel = \"p1\"\nat = {at:?}\n{rest}\n")
+}
+
+#[test]
+fn a_clean_page_has_nothing_to_report() {
+    let page = page("", &balloon("b1", [0.7, 0.3], "tail_to = [0.5, 0.5]\ntext = \"はい\""));
+    assert_eq!(Work::new("clean").check(&page), []);
+}
+
+#[test]
+fn text_overflow() {
+    let d = Work::new("overflow").fixed(
+        Rule::TextOverflow,
+        &page("", &balloon("b1", [0.5, 0.5], "size = [20, 32]\ntext = \"あいうえおか\\nきくけこさし\"")),
+    );
+    assert_eq!((d.severity, d.target.as_str(), d.fixes.len()), (Severity::Error, "p1/b1", 2));
+}
+
+#[test]
+fn text_in_a_fixed_size_is_folded_to_fit() {
+    let text = "今日はとてもいい天気なので散歩に行こう";
+    let sized = |size: &str| page("", &balloon("b1", [0.5, 0.5], &format!("size = {size}\ntext = \"{text}\"")));
+    let work = Work::new("fold");
+    for size in ["[34, 80]", "[60, 45]"] {
+        assert_eq!(work.check(&sized(size)), [], "{size}");
+    }
+}
+
+#[test]
+fn missing_glyph() {
+    let d = Work::new("glyph").only(Rule::MissingGlyph, &page("", &balloon("b1", [0.5, 0.5], "text = \"あ😀\"")));
+    assert!(d.message.contains("😀") && d.message.contains("antique"));
+}
+
+#[test]
+fn out_of_page() {
+    let work = Work::new("page");
+    for at in [[1.08, 0.5], [0.5, -0.05], [-0.08, 1.05]] {
+        work.fixed(Rule::OutOfPage, &page("", &balloon("b1", at, "text = \"はい\"")));
+    }
+}
+
+#[test]
+fn text_too_small() {
+    Work::new("small")
+        .fixed(Rule::TextTooSmall, &page("", &balloon("b1", [0.5, 0.5], "font_scale = 0.5\ntext = \"はい\"")));
+}
+
+#[test]
+fn tail_target() {
+    let work = Work::new("tail");
+    let tail = |shape: &str, tip: &str| {
+        page("", &balloon("b1", [0.5, 0.5], &format!("shape = \"{shape}\"\ntail_to = {tip}\ntext = \"はい\"")))
+    };
+    // フキダシの中、コマの外、しっぽを描けない形
+    work.fixed(Rule::TailTarget, &tail("ellipse", "[0.51, 0.5]"));
+    work.fixed(Rule::TailTarget, &tail("cloud", "[1.04, 0.5]"));
+    work.fixed(Rule::TailTarget, &tail("none", "[0.7, 0.7]"));
+}
+
+#[test]
+fn low_resolution() {
+    // コマは156×229mm。200dpiには1229×1804pxが要る
+    let work = Work::new("dpi").image(1000, 1468);
+    let d = work.only(Rule::LowResolution, &page("image = \"a.png\"", ""));
+    assert!(d.fixes.is_empty() && d.hint.contains("1229×"), "{d:?}");
+    let work = Work::new("dpi-zoom").image(1500, 2202);
+    work.fixed(Rule::LowResolution, &page("image = \"a.png\"\nzoom = 2.0", ""));
+}
+
+#[test]
+fn image_unreadable() {
+    let d = Work::new("image").only(Rule::ImageUnreadable, &page("image = \"none.png\"", ""));
+    assert!(d.severity == Severity::Error && d.message.contains("none.png"));
+}
+
+#[test]
+fn focus_stopped() {
+    let work = Work::new("focus").image(3000, 3000);
+    work.fixed(Rule::FocusStopped, &page("image = \"a.png\"\nfocus = [0.1, 0.5]", ""));
+}
+
+#[test]
+fn keepout_cut() {
+    let work = Work::new("cut").image(3000, 3000);
+    let keepout =
+        |x: f32| page(&format!("image = \"a.png\"\nkeepout = [{{ label = \"手\", rect = [{x}, 0.4, 0.1, 0.1] }}]"), "");
+    assert!(work.only(Rule::KeepoutCut, &keepout(0.1)).message.contains("手"));
+    assert_eq!(work.check(&keepout(0.4)), []);
+}
+
+#[test]
+fn covers_keepout() {
+    let work = Work::new("cover").image(2000, 2936);
+    let panel = "image = \"a.png\"\nkeepout = [{ label = \"顔\", rect = [0.4, 0.4, 0.2, 0.15] }]";
+    for shape in ["ellipse", "box", "burst", "cloud"] {
+        let rest = format!("shape = \"{shape}\"\ntext = \"あいう\\nえおか\"");
+        let d = work.fixed(Rule::CoversKeepout, &page(panel, &balloon("b1", [0.5, 0.45], &rest)));
+        assert!(d.message.contains("顔"), "{d:?}");
+    }
+    // しっぽの先が顔に届くのは普通のこと
+    let rest = "tail_to = [0.5, 0.47]\ntext = \"はい\"";
+    assert_eq!(work.check(&page(panel, &balloon("b1", [0.8, 0.2], rest))), []);
+}
+
+#[test]
+fn reading_order() {
+    let two = |a, b| page("", &(balloon("b1", a, "text = \"はい\"") + &balloon("b2", b, "text = \"いいえ\"")));
+    let mut work = Work::new("order");
+    for ok in [[0.3, 0.3], [0.8, 0.6], [0.3, 0.1]] {
+        assert_eq!(work.check(&two([0.8, 0.3], ok)), [], "{ok:?}");
+    }
+    let d = work.fixed(Rule::ReadingOrder, &two([0.3, 0.3], [0.8, 0.3]));
+    assert_eq!(d.target, "p1/b2");
+    work.fixed(Rule::ReadingOrder, &two([0.5, 0.7], [0.5, 0.2]));
+    // 左から読む作品では逆になる
+    work.book = "schema = 1\n[page]\ndirection = \"ltr\"\n";
+    assert_eq!(work.check(&two([0.3, 0.3], [0.8, 0.3])), []);
+    work.fixed(Rule::ReadingOrder, &two([0.8, 0.3], [0.3, 0.3]));
+}
+
+#[test]
+fn inner_bleed() {
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\", \"p2\"] }]\n\
+                  [[panel]]\nid = \"p1\"\nbleed = [\"top\", \"left\"]\n[[panel]]\nid = \"p2\"\n";
+    Work::new("bleed").fixed(Rule::BleedInner, source);
+}
+
+#[test]
+fn changed_fonts_are_reported_until_they_are_recorded_again() {
+    use komagumi_core::lock::{LOCK_FILE, update};
+    let work = Work::new("fonts");
+    let source = page("", &balloon("b1", [0.5, 0.5], "text = \"はい\""));
+    // 記録がなければ何も言わない
+    assert_eq!(work.check(&source), []);
+    assert!(update(&work.root, [("antique", "0000")], false).unwrap());
+    let d = work.only(Rule::FontChanged, &source);
+    assert_eq!(d.target, "fonts/antique");
+
+    let fonts = arrange(&work.project(), &work.project().parse_page(1, &source).unwrap()).unwrap().fonts;
+    let used = || fonts.list.iter().map(|f| (f.name.as_str(), f.hash()));
+    // 普通の書き出しでは、古い記録を勝手に上書きしない
+    assert!(!update(&work.root, used(), false).unwrap());
+    work.only(Rule::FontChanged, &source);
+    assert!(update(&work.root, used(), true).unwrap());
+    assert_eq!(work.check(&source), []);
+
+    std::fs::write(work.root.join(LOCK_FILE), "壊れた").unwrap();
+    work.only(Rule::FontChanged, &source);
+}

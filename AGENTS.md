@@ -10,13 +10,15 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 ## コードの流れ
 
-`manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`Scene` を作る）→ `komagumi-render`（PNG）
+`manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`arrange` で配置を決め、`Scene` を作る）→ `komagumi-render`（PNG、PDF）
+
+配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`
 
 ## 守ること
 
 - 組版の結果は `Scene` に入れ、描画側では文字やフキダシの位置を計算しない。PNG、PDF、編集画面の結果をそろえるため。
 - 原稿形式を変えたら `format.md` も直す。`komagumi format` で利用者とAIが読む。
-- エラーと注意には、IDと直し方を入れる。AIが読んで自分で直す。
+- エラーと注意には、IDと直し方を入れる。AIが読んで自分で直す。検査のルールを足したら、`crates/komagumi-core/tests/check.rs` で、示した直し方で直ることも確かめる。
 - ペン入れ、トーン、画像生成は作らない。
 - 作業を終えたら `docs/roadmap.md` を更新する。
 
@@ -26,7 +28,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 cargo fmt
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run --release -- -p examples/sample render   # examples/sample/out/001.png を目で見る
+cargo run --release -- -p examples/sample render   # examples/sample/out/ の画像を目で見る
 ```
 
 見た目を意図して変えたときは、見本ページを目で確かめてから、環境変数 `UPDATE_GOLDEN=1` を付けて `cargo test` を実行し、基準画像を更新する。PowerShellでは `$env:UPDATE_GOLDEN=1; cargo test; Remove-Item Env:UPDATE_GOLDEN`。

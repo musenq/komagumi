@@ -20,6 +20,10 @@ cargo install --path crates/komagumi-cli
 komagumi new my-manga             # 作品フォルダを作る
 komagumi -p my-manga render       # 全ページを out/ に書き出す
 komagumi -p my-manga render 1 --dpi 600 --bleed   # 印刷用（塗り足し込み）
+komagumi -p my-manga export       # 全ページを1冊のPDFにする
+komagumi -p my-manga check        # 文字のはみ出しなどを検査する（--json でAI向け）
+komagumi -p my-manga show 1       # 計算後の位置を見る
+komagumi -p my-manga apply 1 edits.json   # 編集命令をまとめて適用する
 komagumi format                   # 原稿の書き方
 ```
 
@@ -31,19 +35,22 @@ komagumi format                   # 原稿の書き方
 
 - 段と比率によるコマ割り。斜めの枠、断ち切り、多角形のコマ
 - 画像の配置（注目点と拡大率）
-- フキダシ：楕円、四角、文字だけ。大きさは文字量から自動で決まる
+- フキダシ：楕円、トゲ、雲、四角、文字だけ。大きさは文字量から自動で決まる
 - 縦書き：縦中横、漢字がゴシックでかながアンチックの書体を内蔵。絵の上に置く文字には白フチを付けられる
-- PNG書き出し（解像度と塗り足しを指定できる）
-- 文字のはみ出し、収録のない文字、見せたい範囲の切れ、低解像度の画像などの注意表示
+- ルビ、禁則を守った自動改行、漢字とかなの書体の使い分け
+- PNGとPDFの書き出し（塗り足しを指定できる）。PDFの文字は文字のまま埋め込む
+- コメントを残したままの編集。人が先に直していたら上書きしない
+- フォントの記録。中身が変わったら知らせる
+- 文字のはみ出し、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す
 
-まだないもの：ルビ、トゲや雲のフキダシ、自動改行、PDF、MCP、編集画面。
+まだないもの：MCP、編集画面。
 
 ## 構成
 
 | crate | 役割 |
 | --- | --- |
-| `komagumi-core` | 原稿の読み込み、コマ割り、組版。結果は描画に依存しない「シーン」 |
-| `komagumi-render` | シーンをPNGに描く |
+| `komagumi-core` | 原稿の読み込みと編集、コマ割り、組版、検査。結果は描画に依存しない「シーン」 |
+| `komagumi-render` | シーンをPNGとPDFに書き出す |
 | `komagumi-cli` | `komagumi` コマンド |
 
 設計は[docs/design.md](docs/design.md)、次の作業は[docs/roadmap.md](docs/roadmap.md)にあります。

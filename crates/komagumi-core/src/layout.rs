@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::json;
+
+use crate::diagnostic::{Diagnostic, Rule};
+use crate::edit::Edit;
 use crate::manuscript::{Direction, Edge, Page, PageSetup};
 
 pub type Point = [f32; 2];
@@ -70,7 +74,7 @@ fn quad(t: Line, b: Line, l: Line, r: Line) -> [Point; 4] {
 /// 断ち切りの辺は、枠線が塗り足しの内側に残らないよう少し外まで延ばす
 const OVERSHOOT: f32 = 2.0;
 
-pub fn panels(page: &Page, setup: &PageSetup, warnings: &mut Vec<String>) -> BTreeMap<String, PanelShape> {
+pub fn panels(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> BTreeMap<String, PanelShape> {
     let mut out = BTreeMap::new();
     let (m, [w, h]) = (setup.margin, setup.size);
     let (left, top, right, bottom) = (m.left, m.top, w - m.right, h - m.bottom);
@@ -123,14 +127,31 @@ pub fn panels(page: &Page, setup: &PageSetup, warnings: &mut Vec<String>) -> BTr
                     Edge::Bottom if i == last => b = [[left, h + outer], [right, h + outer]],
                     Edge::Left if k == 0 => l = [[-outer, row_top], [-outer, row_bottom]],
                     Edge::Right if end => r = [[w + outer, row_top], [w + outer, row_bottom]],
-                    _ => warnings.push(format!("{id}: ページの外側に面していない辺は断ち切りにできません（{e:?}）")),
+                    _ => {
+                        let kept: Vec<_> = bleeds.iter().filter(|b| *b != e).map(|b| b.name()).collect();
+                        let values = [("bleed".to_string(), json!(kept))].into_iter().collect();
+                        found.push(
+                            Diagnostic::new(
+                                Rule::BleedInner,
+                                id,
+                                format!("「{}」はページの外側に面していないので、断ち切りにできません", e.name()),
+                                "bleed からこの辺を外してください",
+                            )
+                            .fix(Edit::Set { target: id.clone(), values }),
+                        );
+                    }
                 }
             }
             let clip = quad(t, b, l, r);
             let [tl, tr, br, bl] = clip;
             // 傾けすぎて辺が入れ替わると、形がねじれる
             if ![tr[0] - tl[0], br[0] - bl[0], bl[1] - tl[1], br[1] - tr[1]].iter().all(|len| *len > 1.0) {
-                warnings.push(format!("{id}: コマがつぶれています。段の高さ、slant、lean を見直してください"));
+                found.push(Diagnostic::new(
+                    Rule::PanelCollapsed,
+                    id,
+                    "コマがつぶれています",
+                    "段の高さ、slant、lean を見直してください",
+                ));
             }
             out.insert(id.clone(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });
 
@@ -154,7 +175,7 @@ mod tests {
     use super::*;
     use crate::manuscript::{parse_book, parse_page};
 
-    fn build(book: &str, layout: &str, extra: &str) -> (BTreeMap<String, PanelShape>, Vec<String>) {
+    fn build(book: &str, layout: &str, extra: &str) -> (BTreeMap<String, PanelShape>, Vec<Diagnostic>) {
         let book = parse_book(&format!("schema = 1\n{book}"), "b").unwrap();
         let ids = ["p1", "p2", "p3"].iter().filter(|i| layout.contains(**i));
         let panels: String =

@@ -102,6 +102,24 @@ pub struct Style {
     /// 文字のまわりの白フチの太さ（mm）
     #[serde(default)]
     pub outline: f32,
+    /// 漢字だけ書体や大きさを変える
+    pub kanji: Option<FacePart>,
+    /// かなと約物だけ書体や大きさを変える
+    pub kana: Option<FacePart>,
+}
+
+/// 一部の文字だけに使う書体
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FacePart {
+    /// 省略するとスタイルの `font`
+    pub font: Option<String>,
+    /// 大きさの倍率。字送りは変えない
+    #[serde(default = "one")]
+    pub scale: f32,
+    /// 右へずらす量（文字の大きさに対する割合）
+    #[serde(default)]
+    pub shift: f32,
 }
 
 fn default_line_height() -> f32 {
@@ -186,6 +204,18 @@ pub enum Edge {
     Right,
 }
 
+impl Edge {
+    /// 原稿に書く名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Balloon {
@@ -204,6 +234,8 @@ pub struct Balloon {
     /// 文字の倍率
     #[serde(default = "one")]
     pub font_scale: f32,
+    /// 1行の字数の上限。0で自動の改行をやめる。省略すると、改行のない長い文だけを折る
+    pub wrap: Option<u32>,
     pub text: String,
 }
 
@@ -214,8 +246,25 @@ pub enum Shape {
     Ellipse,
     /// ナレーション用の四角
     Box,
+    /// 叫びのトゲ
+    Burst,
+    /// 考えごとの雲
+    Cloud,
     /// 文字だけ
     None,
+}
+
+impl Shape {
+    /// 原稿に書く名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ellipse => "ellipse",
+            Self::Box => "box",
+            Self::Burst => "burst",
+            Self::Cloud => "cloud",
+            Self::None => "none",
+        }
+    }
 }
 
 fn center() -> [f32; 2] {
@@ -268,8 +317,17 @@ impl Project {
     }
 
     pub fn page(&self, number: u32) -> Result<Page> {
-        let path = self.page_path(number);
-        parse_page(&read(&path)?, &path.display().to_string(), &self.book)
+        self.parse_page(number, &self.page_source(number)?)
+    }
+
+    /// ページの原稿を、書かれたまま返す
+    pub fn page_source(&self, number: u32) -> Result<String> {
+        read(&self.page_path(number))
+    }
+
+    /// `number`ページの原稿として読む
+    pub fn parse_page(&self, number: u32, source: &str) -> Result<Page> {
+        parse_page(source, &self.page_path(number).display().to_string(), &self.book)
     }
 }
 
@@ -311,12 +369,19 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         if !(s.outline.is_finite() && s.outline >= 0.0) {
             return Err(invalid(path, format!("styles.{name}: outline は0以上の数（mm）にしてください")));
         }
+        for (part, face) in [("kanji", &s.kanji), ("kana", &s.kana)] {
+            if face.as_ref().is_some_and(|f| !(f.scale.is_finite() && f.scale > 0.0 && f.shift.is_finite())) {
+                return Err(invalid(path, format!("styles.{name}.{part}: scale は正の数、shift は数にしてください")));
+            }
+        }
     }
     book.styles.entry("normal".into()).or_insert_with(|| Style {
         font: "antique".into(),
         size: 20.0,
         line_height: default_line_height(),
         outline: 0.0,
+        kanji: None,
+        kana: None,
     });
     Ok(book)
 }

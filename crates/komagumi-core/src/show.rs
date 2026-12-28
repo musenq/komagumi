@@ -1,0 +1,128 @@
+//! ページの構造と、計算後の位置。AIが次の編集を決めるために読む。
+
+use serde::Serialize;
+
+use crate::compose::{Arrangement, Q};
+use crate::diagnostic::Diagnostic;
+use crate::edit::round;
+use crate::layout::Point;
+use crate::{Page, Project, Result, arrange, edit};
+
+/// 位置と長さはページ左上からのmm。範囲は [左, 上, 右, 下]
+#[derive(Debug, Serialize)]
+pub struct PageView {
+    pub page: u32,
+    /// `komagumi apply` に渡す版
+    pub version: String,
+    pub size: [f64; 2],
+    pub bleed: f64,
+    pub panels: Vec<PanelView>,
+    /// 描く順。後のものが上
+    pub balloons: Vec<BalloonView>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PanelView {
+    pub id: String,
+    /// 切り抜く形。断ち切りの辺は紙の外まで延びる
+    pub polygon: Vec<[f64; 2]>,
+    /// `at` と `tail_to` の基準になる範囲
+    pub frame: [f64; 4],
+    pub image: Option<ImageView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImageView {
+    pub path: String,
+    /// 寸法（px）
+    pub size: [u32; 2],
+    /// 仕上がりで見えている範囲（画像に対する割合）
+    pub visible: [f64; 4],
+    pub dpi: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BalloonView {
+    pub id: String,
+    pub panel: String,
+    pub shape: &'static str,
+    /// 原稿に書かれた位置（コマに対する割合）
+    pub at: [f64; 2],
+    pub center: [f64; 2],
+    /// フキダシの幅と高さ
+    pub size: [f64; 2],
+    /// 文字が占める範囲
+    pub text_rect: [f64; 4],
+    /// しっぽの先
+    pub tail_tip: Option<[f64; 2]>,
+    /// 文字の大きさ（級）
+    pub font_size: f64,
+    /// 折ったあとの行。ルビの読みは含まない
+    pub lines: Vec<String>,
+}
+
+fn point(p: Point) -> [f64; 2] {
+    p.map(|v| round(v, 2))
+}
+
+fn rect(r: [f32; 4], digits: i32) -> [f64; 4] {
+    r.map(|v| round(v, digits))
+}
+
+/// `source` を `number` ページの原稿として読み、配置を返す
+pub fn show(project: &Project, number: u32, source: &str) -> Result<PageView> {
+    let page = project.parse_page(number, source)?;
+    let a = arrange(project, &page)?;
+    Ok(view(number, source, &page, a))
+}
+
+fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
+    let panels = a
+        .panels
+        .iter()
+        .map(|p| PanelView {
+            id: p.id.clone(),
+            polygon: p.shape.clip.0.iter().map(|p| point(*p)).collect(),
+            frame: rect(p.shape.frame.bounds(), 2),
+            image: p.image.as_ref().map(|(_, fit)| ImageView {
+                path: page
+                    .panels
+                    .iter()
+                    .find(|q| q.id == p.id)
+                    .and_then(|q| q.image.as_ref())
+                    .map(|i| i.display().to_string())
+                    .unwrap_or_default(),
+                size: fit.image.map(|v| v as u32),
+                visible: rect(fit.visible(&p.shape.clip, a.size), 3),
+                dpi: round(fit.dpi(), 0),
+            }),
+        })
+        .collect();
+    let balloons = a
+        .balloons
+        .iter()
+        .zip(&page.balloons)
+        .map(|(b, source)| BalloonView {
+            id: b.id.clone(),
+            panel: b.panel.clone(),
+            shape: b.shape.name(),
+            at: source.at.map(|v| round(v, 4)),
+            center: point(b.center),
+            size: point(b.radius.map(|r| r * 2.0)),
+            text_rect: rect(b.text_rect(), 2),
+            tail_tip: b.tip.map(point),
+            font_size: round(b.font_size / Q, 1),
+            lines: b.text.line_texts.clone(),
+        })
+        .collect();
+    PageView {
+        page: number,
+        version: edit::version(source),
+        size: point(a.size),
+        bleed: round(a.bleed, 2),
+        panels,
+        balloons,
+        diagnostics: a.diagnostics,
+    }
+}

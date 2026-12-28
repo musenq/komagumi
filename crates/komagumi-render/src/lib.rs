@@ -1,15 +1,16 @@
-//! シーンをPNGに描く。
+//! シーンをPNGとPDFに書き出す。
+
+mod glyph;
+pub mod pdf;
 
 use std::path::Path;
 
 use image::{DynamicImage, RgbaImage, imageops};
 use komagumi_core::Scene;
+use komagumi_core::compose::outline;
 use komagumi_core::fit::Fit;
-use komagumi_core::layout::{Point, Polygon};
+use komagumi_core::layout::Polygon;
 use komagumi_core::scene::{Gray, Item, Segment};
-use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::{DrawSettings, OutlinePen};
-use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tiny_skia::{
     Color, FillRule, IntSize, LineJoin, Mask, Paint, Path as SkPath, PathBuilder, Pixmap, PixmapPaint, Stroke,
     Transform,
@@ -23,6 +24,8 @@ pub enum Error {
     TooLarge { width: f32, height: f32 },
     #[error("{path}: 保存できません: {message}")]
     Save { path: String, message: String },
+    #[error("PDFを作れません: {0}")]
+    Pdf(String),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -39,7 +42,6 @@ pub struct Rendered {
     pub dpi: f32,
     /// RGBが1バイトずつ並ぶ
     pub rgb: Vec<u8>,
-    pub warnings: Vec<String>,
 }
 
 const MAX_PIXELS: f32 = 200_000_000.0;
@@ -54,17 +56,14 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
         .ok_or(Error::TooLarge { width, height })?;
     pixmap.fill(Color::WHITE);
     let to_px = Transform::from_row(scale, 0.0, 0.0, scale, bleed * scale, bleed * scale);
-    let mut warnings = Vec::new();
 
     for item in &scene.items {
         match item {
-            Item::Image { panel, path, clip, focus, zoom, keepout } => {
+            Item::Image { panel, path, clip, fit } => {
                 let fail =
                     |message: String| Error::Image { panel: panel.clone(), path: path.display().to_string(), message };
                 let image = load(path).map_err(fail)?;
-                let fit = Fit::new([image.width() as f32, image.height() as f32], clip, *focus, *zoom);
-                place(&mut pixmap, &image, clip, &fit, to_px);
-                warnings.extend(fit.warnings(panel, clip, *focus, *zoom, keepout, scene.size));
+                place(&mut pixmap, &image, clip, fit, to_px);
             }
             Item::Shapes { paths, stroke, fill } => {
                 let paths: Vec<SkPath> = paths.iter().filter_map(|p| path_of(p)).collect();
@@ -83,22 +82,9 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
                     }
                 }
             }
-            Item::Glyphs { font, glyphs, outline } => {
-                let font = &scene.fonts.list[*font];
-                // 読み込み時に確かめてあるので、ここで失敗することはない
-                let Ok(face) = FontRef::from_index(&font.data, 0) else { continue };
-                let outlines = face.outline_glyphs();
-                let mut paths = Vec::new();
-                for g in glyphs {
-                    let Some(outline) = outlines.get(GlyphId::new(g.id)) else { continue };
-                    let mut pen = Pen { path: PathBuilder::new(), origin: g.origin, matrix: g.matrix };
-                    let settings = DrawSettings::unhinted(Size::new(1.0), LocationRef::default());
-                    if outline.draw(settings, &mut pen).is_ok()
-                        && let Some(p) = pen.path.finish()
-                    {
-                        paths.push(p);
-                    }
-                }
+            Item::Glyphs { glyphs, outline, .. } => {
+                let paths: Vec<SkPath> =
+                    glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
                 if *outline > 0.0 {
                     // 線の内側の半分は文字で隠れるので、倍の太さで引く
                     let stroke = Stroke { width: outline * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
@@ -114,7 +100,7 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
     }
     // 背景が不透明な白なので、アルファは捨ててよい
     let rgb = pixmap.data().as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
-    Ok(Rendered { width: pixmap.width(), height: pixmap.height(), dpi: options.dpi, rgb, warnings })
+    Ok(Rendered { width: pixmap.width(), height: pixmap.height(), dpi: options.dpi, rgb })
 }
 
 impl Rendered {
@@ -164,7 +150,7 @@ fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, fit: &Fit, to_p
         }
     }
     let (Some(size), Some(mut mask), Some(path)) =
-        (IntSize::from_wh(tw, th), Mask::new(pixmap.width(), pixmap.height()), path_of(&polygon(clip)))
+        (IntSize::from_wh(tw, th), Mask::new(pixmap.width(), pixmap.height()), path_of(&outline(&clip.0)))
     else {
         return;
     };
@@ -180,15 +166,6 @@ fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, fit: &Fit, to_p
         Transform::identity(),
         Some(&mask),
     );
-}
-
-fn polygon(p: &Polygon) -> Vec<Segment> {
-    let mut out: Vec<_> = p.0.iter().map(|p| Segment::Line(*p)).collect();
-    if let Some(first) = p.0.first() {
-        out[0] = Segment::Move(*first);
-    }
-    out.push(Segment::Close);
-    out
 }
 
 fn path_of(segments: &[Segment]) -> Option<SkPath> {
@@ -209,40 +186,4 @@ fn ink(Gray(v): Gray) -> Paint<'static> {
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.set_color_rgba8(v, v, v, 255);
     paint
-}
-
-/// フォントの輪郭を、ページ上の位置に変えながら受け取る
-struct Pen {
-    path: PathBuilder,
-    origin: Point,
-    matrix: [f32; 4],
-}
-
-impl Pen {
-    fn at(&self, x: f32, y: f32) -> (f32, f32) {
-        let [xx, yx, xy, yy] = self.matrix;
-        (self.origin[0] + xx * x + xy * y, self.origin[1] + yx * x + yy * y)
-    }
-}
-
-impl OutlinePen for Pen {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let (x, y) = self.at(x, y);
-        self.path.move_to(x, y);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        let (x, y) = self.at(x, y);
-        self.path.line_to(x, y);
-    }
-    fn quad_to(&mut self, ax: f32, ay: f32, x: f32, y: f32) {
-        let ((ax, ay), (x, y)) = (self.at(ax, ay), self.at(x, y));
-        self.path.quad_to(ax, ay, x, y);
-    }
-    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
-        let ((ax, ay), (bx, by), (x, y)) = (self.at(ax, ay), self.at(bx, by), self.at(x, y));
-        self.path.cubic_to(ax, ay, bx, by, x, y);
-    }
-    fn close(&mut self) {
-        self.path.close();
-    }
 }

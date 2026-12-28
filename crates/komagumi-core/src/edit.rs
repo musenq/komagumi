@@ -1,0 +1,482 @@
+//! 原稿の編集命令。コメントと並びを残したまま書き換える。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
+use sha2::{Digest, Sha256};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+
+use crate::{Error, Project, Result};
+
+/// 編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Edit {
+    /// 項目を書き換える。`null` にすると消す
+    Set {
+        target: String,
+        #[serde(flatten)]
+        values: Map<String, Json>,
+    },
+    /// コマかフキダシを足す。場所を省くと最後に入る
+    Add {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        panel: Option<Map<String, Json>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        balloon: Option<Map<String, Json>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
+    /// 書く順を変える。フキダシは後のものほど上に描かれる
+    Move {
+        target: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
+    Remove {
+        target: String,
+    },
+}
+
+/// `komagumi apply` に渡すファイルの中身
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    /// 読んだ時点の版。`komagumi show` が返す
+    pub version: String,
+    pub edits: Vec<Edit>,
+}
+
+/// 原稿の版。中身が1文字でも違えば変わる
+pub fn version(source: &str) -> String {
+    let mut v = crate::font::hex(&Sha256::digest(source));
+    v.truncate(12);
+    v
+}
+
+/// `digits`桁に丸める。原稿とJSONに、f32の誤差を出さないため
+pub fn round(v: f32, digits: i32) -> f64 {
+    let k = 10f64.powi(digits);
+    let v = (f64::from(v) * k).round() / k;
+    // -0.0 を書かない
+    if v == 0.0 { 0.0 } else { v }
+}
+
+fn error(message: impl Into<String>) -> Error {
+    Error::Edit(message.into())
+}
+
+/// 編集した原稿を返す。1つでも失敗したらエラーになり、途中の結果は残らない
+pub fn apply(source: &str, edits: &[Edit]) -> Result<String> {
+    let mut doc: DocumentMut = source.parse().map_err(|e| error(format!("原稿の書式が正しくありません\n{e}")))?;
+    for (i, edit) in edits.iter().enumerate() {
+        apply_one(&mut doc, edit).map_err(|e| error(format!("{}番目の編集: {e}", i + 1)))?;
+    }
+    Ok(doc.to_string())
+}
+
+/// 編集した原稿を、読めることを確かめてから返す
+pub fn apply_to_page(project: &Project, number: u32, source: &str, edits: &[Edit]) -> Result<String> {
+    let edited = apply(source, edits)?;
+    project.parse_page(number, &edited).map_err(|e| error(format!("編集すると原稿が読めなくなります: {e}")))?;
+    Ok(edited)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApplyError {
+    /// 読んだあとに原稿が変わっていた
+    #[error(
+        "原稿が、読んだときから変わっています（指定された版は {given}、今の版は {}）。今の内容を読み直してから編集してください",
+        version(current)
+    )]
+    Stale { given: String, current: String },
+    #[error(transparent)]
+    Failed(#[from] Error),
+}
+
+/// ページを編集して保存し、新しい原稿を返す。失敗したときはファイルに触らない
+pub fn apply_request(
+    project: &Project,
+    number: u32,
+    request: &Request,
+    dry_run: bool,
+) -> std::result::Result<String, ApplyError> {
+    let stale = |current: String| ApplyError::Stale { given: request.version.clone(), current };
+    let source = project.page_source(number)?;
+    if version(&source) != request.version {
+        return Err(stale(source));
+    }
+    let edited = apply_to_page(project, number, &source, &request.edits)?;
+    if dry_run || edited == source {
+        return Ok(edited);
+    }
+    let path = project.page_path(number);
+    let io = |source| Error::Io { path: path.display().to_string(), source };
+    // 別のファイルに書いてから置き換え、途中で止まっても原稿が壊れないようにする
+    let temporary = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+    let result = std::fs::write(&temporary, &edited).map_err(io).map_err(ApplyError::from).and_then(|()| {
+        // 編集を組み立てている間に、人が保存していないか確かめる
+        let current = project.page_source(number)?;
+        if current != source {
+            return Err(stale(current));
+        }
+        std::fs::rename(&temporary, &path).map_err(io).map_err(ApplyError::from)
+    });
+    if result.is_err() {
+        // 残っても害はないので、消せなくてもよい
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.map(|()| edited)
+}
+
+const KINDS: [&str; 2] = ["panel", "balloon"];
+
+fn apply_one(doc: &mut DocumentMut, edit: &Edit) -> Result<()> {
+    match edit {
+        Edit::Set { target, values } if target == "layout" => {
+            let table = doc.entry("layout").or_insert(Item::Table(Table::new()));
+            set(table.as_table_like_mut().ok_or_else(|| error("layout が表ではありません"))?, values)
+        }
+        Edit::Set { target, values } => {
+            let (kind, i) = find(doc, target)?;
+            let table = tables(doc, kind).and_then(|t| t.get_mut(i)).ok_or_else(|| unknown(target))?;
+            set(table, values)
+        }
+        Edit::Add { panel, balloon, before, after } => {
+            let (kind, values) = match (panel, balloon) {
+                (Some(p), None) => ("panel", p),
+                (None, Some(b)) => ("balloon", b),
+                _ => return Err(error("add には panel か balloon のどちらか1つを書いてください")),
+            };
+            let mut table = Table::new();
+            table.decor_mut().set_prefix("\n");
+            set(&mut table, values)?;
+            insert(doc, kind, table, before.as_deref(), after.as_deref())
+        }
+        Edit::Move { target, before, after } => {
+            if before.is_none() && after.is_none() {
+                return Err(error("move には before か after を書いてください"));
+            }
+            let (kind, i) = find(doc, target)?;
+            let mut table = tables(doc, kind).map(|t| t.remove(i)).ok_or_else(|| unknown(target))?;
+            // ファイルの中の位置は、並びから決め直す
+            forget_position(&mut table);
+            insert(doc, kind, table, before.as_deref(), after.as_deref())
+        }
+        Edit::Remove { target } => {
+            let (kind, i) = find(doc, target)?;
+            if let Some(t) = tables(doc, kind) {
+                t.remove(i);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn unknown(target: &str) -> Error {
+    error(format!("「{target}」がありません。コマかフキダシのID、または layout を指定してください"))
+}
+
+fn tables<'a>(doc: &'a mut DocumentMut, kind: &str) -> Option<&'a mut ArrayOfTables> {
+    doc.get_mut(kind)?.as_array_of_tables_mut()
+}
+
+/// IDから、種類と何番目かを探す
+fn find(doc: &DocumentMut, target: &str) -> Result<(&'static str, usize)> {
+    let id = target.rsplit('/').next().unwrap_or(target);
+    for kind in KINDS {
+        let Some(item) = doc.get(kind) else { continue };
+        let list = item.as_array_of_tables().ok_or_else(|| {
+            error(format!("{kind} が [[{kind}]] の形で書かれていないので編集できません。先に書き直してください"))
+        })?;
+        if let Some(i) = list.iter().position(|t| t.get("id").and_then(Item::as_str) == Some(id)) {
+            return Ok((kind, i));
+        }
+    }
+    Err(unknown(target))
+}
+
+fn insert(
+    doc: &mut DocumentMut,
+    kind: &'static str,
+    table: Table,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Result<()> {
+    let index = match (before, after) {
+        (Some(_), Some(_)) => return Err(error("before と after は、どちらか1つにしてください")),
+        (Some(id), None) | (None, Some(id)) => {
+            let (found, i) = find(doc, id)?;
+            if found != kind {
+                return Err(error(format!("「{id}」は種類が違うので、並びの目印にできません")));
+            }
+            Some(i + usize::from(after.is_some()))
+        }
+        (None, None) => None,
+    };
+    let list = doc
+        .entry(kind)
+        .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| error(format!("{kind} が [[{kind}]] の形で書かれていないので編集できません")))?;
+    list.insert(index.unwrap_or(list.len()), table);
+    // 先頭に入れたときは次の要素の位置を借りる。それ以外は前の要素の後ろに書かれる
+    if index == Some(0) {
+        let next = list.get(1).and_then(Table::position);
+        if let Some(first) = list.get_mut(0) {
+            first.set_position(next);
+        }
+    }
+    Ok(())
+}
+
+fn forget_position(table: &mut Table) {
+    table.set_position(None);
+    for (_, item) in table.iter_mut() {
+        match item {
+            Item::Table(t) => forget_position(t),
+            Item::ArrayOfTables(a) => a.iter_mut().for_each(forget_position),
+            _ => {}
+        }
+    }
+}
+
+fn set(table: &mut dyn TableLike, values: &Map<String, Json>) -> Result<()> {
+    for (key, new) in values {
+        if new.is_null() {
+            table.remove(key);
+            continue;
+        }
+        match table.get_mut(key).and_then(Item::as_value_mut) {
+            Some(old) => merge(old, new).map_err(|e| error(format!("{key}: {e}")))?,
+            None => {
+                let value = to_toml(new).map_err(|e| error(format!("{key}: {e}")))?;
+                table.insert(key, Item::Value(value));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 値を書き換える。配列と表は、変わらない部分のコメントや改行を残す
+fn merge(old: &mut Value, new: &Json) -> std::result::Result<(), String> {
+    match (&mut *old, new) {
+        (Value::Array(a), Json::Array(b)) if a.len() == b.len() => {
+            return a.iter_mut().zip(b).try_for_each(|(a, b)| merge(a, b));
+        }
+        (Value::InlineTable(a), Json::Object(b)) => {
+            a.retain(|k, _| b.get(k).is_some_and(|v| !v.is_null()));
+            for (key, value) in b.iter().filter(|(_, v)| !v.is_null()) {
+                match a.get_mut(key) {
+                    Some(old) => merge(old, value)?,
+                    None => {
+                        a.insert(key, to_toml(value)?);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+    let value = to_toml(new)?;
+    // 同じ値なら、書き方（桁や引用符）もそのまま残す
+    if same(old, &value) {
+        return Ok(());
+    }
+    let decor = old.decor().clone();
+    *old = value;
+    *old.decor_mut() = decor;
+    Ok(())
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    let number = |v: &Value| v.as_float().or(v.as_integer().map(|i| i as f64));
+    match (number(a), number(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => match (a.as_str(), b.as_str()) {
+            (Some(a), Some(b)) => a == b,
+            _ => a.as_bool().is_some() && a.as_bool() == b.as_bool(),
+        },
+    }
+}
+
+fn to_toml(v: &Json) -> std::result::Result<Value, String> {
+    Ok(match v {
+        Json::Null => return Err("null は項目そのものを消すときだけ使えます".into()),
+        Json::Bool(b) => (*b).into(),
+        Json::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => i.into(),
+            (None, Some(f)) => f.into(),
+            _ => return Err(format!("数 {n} を書けません")),
+        },
+        Json::String(s) => string(s),
+        Json::Array(a) => {
+            let mut out = a.iter().map(to_toml).collect::<std::result::Result<Array, _>>()?;
+            // 段のような表の並びは、1行に1つずつ書く
+            if a.iter().any(Json::is_object) {
+                out.iter_mut().for_each(|v| v.decor_mut().set_prefix("\n  "));
+                out.set_trailing_comma(true);
+                out.set_trailing("\n");
+            }
+            Value::Array(out)
+        }
+        Json::Object(o) => {
+            let mut out = InlineTable::new();
+            for (key, value) in o.iter().filter(|(_, v)| !v.is_null()) {
+                out.insert(key, to_toml(value)?);
+            }
+            Value::InlineTable(out)
+        }
+    })
+}
+
+/// 複数行のセリフは、原稿の見本と同じ `"""` の形で書く
+fn string(s: &str) -> Value {
+    let simple = s.contains('\n') && !s.contains(['\\', '"', '\r']) && !s.chars().any(|c| c != '\n' && c.is_control());
+    simple.then(|| format!("\"\"\"\n{s}\"\"\"").parse().ok()).flatten().unwrap_or_else(|| s.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const PAGE: &str = r#"schema = 1
+
+[layout]
+rows = [
+  { height = 3, panels = ["p1"], slant = 8 },   # 上の段
+  { height = 2, panels = ["p2", "p3"] },
+]
+
+# 導入
+[[panel]]
+id = "p1"
+
+[[panel]]
+id = "p2"
+keepout = [{ label = "顔", rect = [0.30, 0.20, 0.10, 0.10] }]
+
+[[panel]]
+id = "p3"
+
+# 最初のセリフ
+[[balloon]]
+id = "b1"
+panel = "p1"
+at = [0.50, 0.40]   # 右上
+text = "はい"
+
+# 次のセリフ
+[[balloon]]
+id = "b2"
+panel = "p1"
+at = [0.2, 0.4]
+text = """
+なに
+それ"""
+"#;
+
+    fn edits(v: Json) -> Vec<Edit> {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn run(v: Json) -> String {
+        let out = apply(PAGE, &edits(v)).unwrap();
+        let book = crate::manuscript::parse_book("schema = 1", "b").unwrap();
+        crate::manuscript::parse_page(&out, "p", &book).unwrap();
+        out
+    }
+
+    /// 変わった行だけを (前, 後) で返す
+    fn changed(out: &str) -> Vec<(&str, &str)> {
+        assert_eq!(PAGE.lines().count(), out.lines().count(), "{out}");
+        PAGE.lines().zip(out.lines()).filter(|(a, b)| a != b).collect()
+    }
+
+    #[test]
+    fn set_changes_only_the_value_and_keeps_comments() {
+        let out = run(json!([{ "op": "set", "target": "p1/b1", "at": [0.5, 0.45] }]));
+        assert_eq!(changed(&out), [("at = [0.50, 0.40]   # 右上", "at = [0.50, 0.45]   # 右上")]);
+        assert_eq!(run(json!([{ "op": "set", "target": "b1", "at": [0.5, 0.4] }])), PAGE);
+    }
+
+    #[test]
+    fn layout_rows_keep_their_layout() {
+        let rows = json!([
+            { "height": 4, "panels": ["p1"], "slant": 8 },
+            { "height": 2, "panels": ["p2", "p3"], "widths": [1, 2] }
+        ]);
+        let out = run(json!([{ "op": "set", "target": "layout", "rows": rows }]));
+        let c = changed(&out);
+        assert_eq!(c[0].1, "  { height = 4, panels = [\"p1\"], slant = 8 },   # 上の段");
+        assert!(c.len() == 2 && c[1].1.contains("widths = [1, 2]"), "{out}");
+    }
+
+    #[test]
+    fn null_removes_and_new_keys_are_added() {
+        let out = run(json!([
+            { "op": "set", "target": "p2", "keepout": null, "zoom": 1.2 },
+            { "op": "set", "target": "b1", "text": "え\nっ" }
+        ]));
+        assert!(!out.contains("keepout") && out.contains("zoom = 1.2"), "{out}");
+        assert!(out.contains("text = \"\"\"\nえ\nっ\"\"\"\n"), "{out}");
+    }
+
+    fn order(out: &str) -> Vec<&str> {
+        out.lines().filter_map(|l| l.strip_prefix("id = \"")).map(|l| l.trim_end_matches('"')).collect()
+    }
+
+    #[test]
+    fn elements_can_be_added_moved_and_removed() {
+        let new = json!({ "id": "b3", "panel": "p2", "at": [0.5, 0.5], "text": "新" });
+        assert_eq!(order(&run(json!([{ "op": "add", "balloon": new }]))), ["p1", "p2", "p3", "b1", "b2", "b3"]);
+        for place in [json!({ "before": "b2" }), json!({ "after": "b1" })] {
+            let mut add = json!({ "op": "add", "balloon": new });
+            add.as_object_mut().unwrap().extend(place.as_object().unwrap().clone());
+            assert_eq!(order(&run(json!([add]))), ["p1", "p2", "p3", "b1", "b3", "b2"]);
+        }
+        let first = run(json!([{ "op": "add", "balloon": new, "before": "b1" }]));
+        assert_eq!(order(&first), ["p1", "p2", "p3", "b3", "b1", "b2"]);
+
+        let moved = run(json!([{ "op": "move", "target": "b2", "before": "b1" }]));
+        assert_eq!(order(&moved), ["p1", "p2", "p3", "b2", "b1"]);
+        // コメントは要素と一緒に動く
+        assert!(moved.contains("# 次のセリフ\n[[balloon]]\nid = \"b2\""), "{moved}");
+        let moved = run(json!([{ "op": "move", "target": "b1", "after": "b2" }]));
+        assert_eq!(order(&moved), ["p1", "p2", "p3", "b2", "b1"]);
+
+        assert_eq!(order(&run(json!([{ "op": "remove", "target": "b1" }]))), ["p1", "p2", "p3", "b2"]);
+    }
+
+    #[test]
+    fn adding_the_first_balloon_creates_the_list() {
+        let page = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }]\n\n[[panel]]\nid = \"p1\"\n";
+        let add = json!([{ "op": "add", "balloon": { "id": "b1", "panel": "p1", "at": [0.5, 0.5], "text": "あ" } }]);
+        let out = apply(page, &edits(add)).unwrap();
+        assert!(out.starts_with(page) && out.contains("\n[[balloon]]\nid = \"b1\"\n"), "{out}");
+    }
+
+    #[test]
+    fn mistakes_name_the_edit() {
+        let fail = |v| apply(PAGE, &edits(v)).unwrap_err().to_string();
+        let e = fail(json!([
+            { "op": "set", "target": "b1", "text": "x" },
+            { "op": "set", "target": "b9", "text": "x" }
+        ]));
+        assert!(e.contains("2番目") && e.contains("b9"), "{e}");
+        assert!(fail(json!([{ "op": "add" }])).contains("panel か balloon"));
+        assert!(fail(json!([{ "op": "move", "target": "b1", "before": "p1" }])).contains("種類が違う"));
+        assert!(fail(json!([{ "op": "move", "target": "b1", "before": "b1" }])).contains("b1"));
+    }
+
+    #[test]
+    fn version_follows_the_content() {
+        assert_eq!(version(PAGE), version(PAGE));
+        assert_ne!(version(PAGE), version(&PAGE.replace("はい", "いいえ")));
+        assert_eq!(version(PAGE).len(), 12);
+    }
+}

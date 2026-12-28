@@ -1,0 +1,142 @@
+//! コマンドを実際に動かし、AIが読むJSONと終了コードを確かめる。
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+struct Work(PathBuf);
+
+impl Work {
+    fn new(name: &str) -> Self {
+        let work = Self(std::env::temp_dir().join(format!("komagumi-cli-{name}-{}", std::process::id())));
+        assert!(work.run(&["new", work.0.to_str().unwrap()]).status.success());
+        work
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_komagumi")).arg("-p").arg(&self.0).args(args).output().unwrap()
+    }
+
+    /// 終了コードを確かめ、標準出力のJSONを返す
+    fn json(&self, ok: bool, args: &[&str]) -> Value {
+        let out = self.run(args);
+        assert_eq!(out.status.success(), ok, "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn page(&self) -> PathBuf {
+        self.0.join("pages/001.toml")
+    }
+
+    fn apply(&self, ok: bool, version: &Value, edits: Value) -> Value {
+        let file = self.0.join("edits.json");
+        std::fs::write(&file, json!({ "version": version, "edits": edits }).to_string()).unwrap();
+        self.json(ok, &["apply", "1", file.to_str().unwrap(), "--json"])
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// 原稿の一部を書き換える
+fn replace(path: &Path, from: &str, to: &str) -> String {
+    let before = read(path);
+    assert!(before.contains(from), "{before}");
+    let after = before.replace(from, to);
+    std::fs::write(path, &after).unwrap();
+    after
+}
+
+#[test]
+fn a_problem_can_be_fixed_with_the_json_alone() {
+    let work = Work::new("fix");
+    replace(&work.page(), "at = [0.75, 0.40]", "at = [1.06, 0.40]");
+
+    let found = work.json(false, &["check", "--json"]);
+    assert_eq!(found["errors"], 1, "{found:#}");
+    let page = &found["pages"][0];
+    let problem = &page["diagnostics"][0];
+    assert_eq!((&problem["rule"], &problem["target"]), (&json!("out-of-page"), &json!("p1/b1")));
+
+    work.apply(true, &page["version"], json!([problem["fixes"][0]]));
+    let found = work.json(true, &["check", "--json"]);
+    assert_eq!((&found["errors"], &found["warnings"]), (&json!(0), &json!(0)), "{found:#}");
+    // コメントは残っている
+    assert!(read(&work.page()).contains("# image = \"assets/cut01.png\""));
+}
+
+#[test]
+fn a_stale_version_is_refused_with_the_current_page() {
+    let work = Work::new("stale");
+    let old = work.json(true, &["show", "1", "--json"])["version"].clone();
+    let edited = replace(&work.page(), "書きます。", "直しました。");
+
+    let result = work.apply(false, &old, json!([{ "op": "set", "target": "b1", "at": [0.5, 0.5] }]));
+    assert_eq!(result["error"]["kind"], "stale-version");
+    assert_eq!(result["current"]["balloons"][0]["lines"][2], "直しました。");
+    assert_eq!(read(&work.page()), edited);
+}
+
+#[test]
+fn a_failed_edit_changes_nothing() {
+    let work = Work::new("atomic");
+    let before = read(&work.page());
+    let version = work.json(true, &["show", "1", "--json"])["version"].clone();
+    let good = json!({ "op": "set", "target": "b1", "at": [0.5, 0.5] });
+    for bad in [
+        json!({ "op": "set", "target": "b9", "at": [0.5, 0.5] }),
+        json!({ "op": "set", "target": "b1", "colour": "red" }),
+        json!({ "op": "remove", "target": "p1" }),
+    ] {
+        let result = work.apply(false, &version, json!([good, bad]));
+        assert_eq!(result["error"]["kind"], "invalid-edit", "{result:#}");
+        assert_eq!(read(&work.page()), before);
+    }
+    let files = std::fs::read_dir(work.0.join("pages")).unwrap().count();
+    assert_eq!(files, 1, "一時ファイルが残っている");
+}
+
+#[test]
+fn a_dry_run_changes_nothing() {
+    let work = Work::new("dry");
+    let before = read(&work.page());
+    let version = work.json(true, &["show", "1", "--json"])["version"].clone();
+    let file = work.0.join("edits.json");
+    let edits = json!([{ "op": "set", "target": "b1", "at": [0.5, 0.5] }]);
+    std::fs::write(&file, json!({ "version": version, "edits": edits }).to_string()).unwrap();
+    let view = work.json(true, &["apply", "1", file.to_str().unwrap(), "--json", "--dry-run"]);
+    assert_eq!(view["balloons"][0]["at"], json!([0.5, 0.5]));
+    assert_eq!(read(&work.page()), before);
+}
+
+#[test]
+fn unreadable_pages_are_reported_with_the_others() {
+    let work = Work::new("syntax");
+    std::fs::write(work.0.join("pages/002.toml"), "schema = 1\nなに\n").unwrap();
+    let found = work.json(false, &["check", "--json"]);
+    assert_eq!(found["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(found["pages"][1]["diagnostics"][0]["rule"], "invalid-manuscript");
+}
+
+#[test]
+fn writing_out_records_the_fonts() {
+    let work = Work::new("export");
+    assert!(work.run(&["render"]).status.success());
+    assert!(read(&work.0.join("fonts.lock")).contains("antique = "));
+    assert!(work.run(&["export"]).status.success());
+    assert!(std::fs::read(work.0.join("out/book.pdf")).unwrap().starts_with(b"%PDF-"));
+
+    // 画像が欠けたら、書き出しても失敗として終わる
+    replace(&work.page(), "# image", "image");
+    for command in ["render", "export", "check"] {
+        assert!(!work.run(&[command]).status.success(), "{command}");
+    }
+}
