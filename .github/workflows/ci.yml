@@ -12,14 +12,14 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup update stable && rustup default stable
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked
       - run: cargo run --release --locked -- -p examples/sample check
       - run: cargo run --release --locked -- -p examples/sample render
       - run: cargo run --release --locked -- -p examples/sample export
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: komagumi-${{ matrix.os }}
           path: |
@@ -31,7 +31,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
