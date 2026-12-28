@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+komagumi-core = { path = "crates/komagumi-core", version = "0.1.0" }
+komagumi-render = { path = "crates/komagumi-render", version = "0.1.0" }
+thiserror = "2"
+
+[profile.release]
+strip = true
+
+# 文字と画像の処理は、開発ビルドでも最適化しないと遅い
+[profile.dev.package."*"]
+opt-level = 3

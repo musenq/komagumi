@@ -1,0 +1,30 @@
+//! 原稿（TOML）を読み、コマ割りと組版をして、描画に依存しない「シーン」を作る。
+//!
+//! 単位はミリメートル。原点は仕上がり線の左上、yは下向き。
+
+pub mod balloon;
+pub mod compose;
+pub mod font;
+pub mod layout;
+pub mod manuscript;
+pub mod scene;
+pub mod text;
+
+pub use compose::compose;
+pub use manuscript::{Book, Page, Project};
+pub use scene::Scene;
+
+/// 原稿形式の説明（`komagumi format` で表示する）
+pub const FORMAT_GUIDE: &str = include_str!("format.md");
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{path}: 読み込めません: {source}")]
+    Io { path: String, source: std::io::Error },
+    #[error("{path}: 書式が正しくありません\n{message}")]
+    Syntax { path: String, message: String },
+    #[error("{path}: {message}")]
+    Invalid { path: String, message: String },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

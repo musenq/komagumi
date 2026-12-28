@@ -1,0 +1,32 @@
+# 開発の手引き
+
+komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール。Rust製。
+
+最初に読むもの：
+
+1. `docs/roadmap.md`：現状、次の作業、決めたことと理由
+2. `docs/design.md`：設計の全体
+3. `crates/komagumi-core/src/format.md`：原稿形式
+
+## コードの流れ
+
+`manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`Scene` を作る）→ `komagumi-render`（PNG）
+
+## 守ること
+
+- 組版の結果は `Scene` に入れ、描画側では文字やフキダシの位置を計算しない。PNG、PDF、編集画面の結果をそろえるため。
+- 原稿形式を変えたら `format.md` も直す。`komagumi format` で利用者とAIが読む。
+- エラーと注意には、IDと直し方を入れる。AIが読んで自分で直す。
+- ペン入れ、トーン、画像生成は作らない。
+- 作業を終えたら `docs/roadmap.md` を更新する。
+
+## 確認
+
+```sh
+cargo fmt
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run --release -- -p examples/sample render   # examples/sample/out/001.png を目で見る
+```
+
+見た目を意図して変えたときは、見本ページを目で確かめてから、環境変数 `UPDATE_GOLDEN=1` を付けて `cargo test` を実行し、基準画像を更新する。PowerShellでは `$env:UPDATE_GOLDEN=1; cargo test; Remove-Item Env:UPDATE_GOLDEN`。

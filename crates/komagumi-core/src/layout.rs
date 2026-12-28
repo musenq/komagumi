@@ -1,0 +1,178 @@
+//! 段と比率で書かれたコマ割りを、多角形に変える。
+
+use std::collections::BTreeMap;
+
+use crate::manuscript::{Direction, Edge, Page, PageSetup};
+
+pub type Point = [f32; 2];
+
+/// コマの形。頂点は左上から時計回り
+#[derive(Debug, Clone, PartialEq)]
+pub struct Polygon(pub Vec<Point>);
+
+impl Polygon {
+    /// 外接する四角 [左, 上, 右, 下]
+    pub fn bounds(&self) -> [f32; 4] {
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for p in &self.0 {
+            b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        }
+        b
+    }
+
+    /// コマに対する割合を、ページ上の位置に変える
+    pub fn at(&self, r: Point) -> Point {
+        let b = self.bounds();
+        [b[0] + (b[2] - b[0]) * r[0], b[1] + (b[3] - b[1]) * r[1]]
+    }
+}
+
+/// 2点を通る直線
+type Line = [Point; 2];
+
+fn cross(a: Line, b: Line) -> Point {
+    let (d1, d2) = ([a[1][0] - a[0][0], a[1][1] - a[0][1]], [b[1][0] - b[0][0], b[1][1] - b[0][1]]);
+    let det = d1[0] * d2[1] - d1[1] * d2[0];
+    let t = ((b[0][0] - a[0][0]) * d2[1] - (b[0][1] - a[0][1]) * d2[0]) / det;
+    [a[0][0] + d1[0] * t, a[0][1] + d1[1] * t]
+}
+
+fn shift(l: Line, dx: f32, dy: f32) -> Line {
+    [[l[0][0] + dx, l[0][1] + dy], [l[1][0] + dx, l[1][1] + dy]]
+}
+
+/// 断ち切りの辺は、枠線が塗り足しの内側に残らないよう少し外まで延ばす
+const OVERSHOOT: f32 = 2.0;
+
+pub fn panels(page: &Page, setup: &PageSetup, warnings: &mut Vec<String>) -> BTreeMap<String, Polygon> {
+    let mut out = BTreeMap::new();
+    let (m, [w, h]) = (setup.margin, setup.size);
+    let (left, top, right, bottom) = (m.left, m.top, w - m.right, h - m.bottom);
+    let rows = &page.layout.rows;
+    let last = rows.len().saturating_sub(1);
+
+    let usable = bottom - top - setup.gutter.rows * last as f32;
+    let total: f32 = rows.iter().map(|r| r.height).sum();
+    let outer = setup.bleed + OVERSHOOT;
+
+    let mut upper: Line = [[left, top], [right, top]];
+    let mut y = top;
+    for (i, row) in rows.iter().enumerate() {
+        y += usable * row.height / total;
+        // 段の下の辺。最後の段は枠に沿わせる
+        let slant = if i == last { 0.0 } else { row.slant };
+        let lower: Line = [[left, y + slant / 2.0], [right, y - slant / 2.0]];
+
+        let n = row.panels.len();
+        let widths = row.widths.clone().unwrap_or_else(|| vec![1.0; n]);
+        let free = right - left - setup.gutter.panels * (n - 1) as f32;
+        let sum: f32 = widths.iter().sum();
+        let (row_top, row_bottom) = (upper[0][1].min(upper[1][1]), lower[0][1].max(lower[1][1]));
+
+        // 左から並べる。rtlでは読む順と逆になる
+        let order: Vec<usize> = match setup.direction {
+            Direction::Rtl => (0..n).rev().collect(),
+            Direction::Ltr => (0..n).collect(),
+        };
+        let mut x = left;
+        let mut side: Line = [[left, row_top], [left, row_bottom]];
+        for (k, &j) in order.iter().enumerate() {
+            x += free * widths[j] / sum;
+            let end = k + 1 == n;
+            // 境界の番号も読む順で数える
+            let lean = match setup.direction {
+                _ if end => 0.0,
+                Direction::Rtl => row.lean.get(j.wrapping_sub(1)).copied().unwrap_or(0.0),
+                Direction::Ltr => row.lean.get(j).copied().unwrap_or(0.0),
+            };
+            let edge: Line = [[x + lean / 2.0, row_top], [x - lean / 2.0, row_bottom]];
+
+            let id = &row.panels[j];
+            let (mut t, mut b, mut l, mut r) = (upper, lower, side, edge);
+            let bleeds = page.panels.iter().find(|p| &p.id == id).map(|p| p.bleed.as_slice()).unwrap_or_default();
+            for e in bleeds {
+                match e {
+                    Edge::Top if i == 0 => t = [[left, -outer], [right, -outer]],
+                    Edge::Bottom if i == last => b = [[left, h + outer], [right, h + outer]],
+                    Edge::Left if k == 0 => l = [[-outer, row_top], [-outer, row_bottom]],
+                    Edge::Right if end => r = [[w + outer, row_top], [w + outer, row_bottom]],
+                    _ => warnings.push(format!("{id}: ページの外側に面していない辺は断ち切りにできません（{e:?}）")),
+                }
+            }
+            let [tl, tr, br, bl] = [cross(t, l), cross(t, r), cross(b, r), cross(b, l)];
+            // 傾けすぎて辺が入れ替わると、形がねじれる
+            if ![tr[0] - tl[0], br[0] - bl[0], bl[1] - tl[1], br[1] - tr[1]].iter().all(|len| *len > 1.0) {
+                warnings.push(format!("{id}: コマがつぶれています。段の高さ、slant、lean を見直してください"));
+            }
+            out.insert(id.clone(), Polygon(vec![tl, tr, br, bl]));
+
+            side = shift(edge, setup.gutter.panels, 0.0);
+            x += setup.gutter.panels;
+        }
+        upper = shift(lower, 0.0, setup.gutter.rows);
+        y += setup.gutter.rows;
+    }
+    for p in &page.panels {
+        if let Some(points) = &p.polygon {
+            out.insert(p.id.clone(), Polygon(points.clone()));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manuscript::{parse_book, parse_page};
+
+    fn build(book: &str, layout: &str, extra: &str) -> (BTreeMap<String, Polygon>, Vec<String>) {
+        let book = parse_book(&format!("schema = 1\n{book}"), "b").unwrap();
+        let ids = ["p1", "p2", "p3"].iter().filter(|i| layout.contains(**i));
+        let panels: String =
+            ids.map(|i| format!("[[panel]]\nid = \"{i}\"\n{}", if *i == "p1" { extra } else { "" })).collect();
+        let page = parse_page(&format!("schema = 1\n[layout]\nrows = [{layout}]\n{panels}"), "p", &book).unwrap();
+        let mut w = vec![];
+        (panels_of(&page, &book.page, &mut w), w)
+    }
+    use super::panels as panels_of;
+
+    fn close(a: [f32; 4], b: [f32; 4]) {
+        assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn first_panel_is_on_the_right_in_rtl() {
+        let (p, _) = build("", "{ height = 1, panels = [\"p1\", \"p2\"], widths = [2, 1] }", "");
+        // 使える幅 156 - 3 = 153 を 2:1 に分ける
+        close(p["p1"].bounds(), [67.0, 14.0, 169.0, 243.0]);
+        close(p["p2"].bounds(), [13.0, 14.0, 64.0, 243.0]);
+        let (p, _) =
+            build("[page]\ndirection = \"ltr\"", "{ height = 1, panels = [\"p1\", \"p2\"], widths = [2, 1] }", "");
+        close(p["p1"].bounds(), [13.0, 14.0, 115.0, 243.0]);
+    }
+
+    #[test]
+    fn slanted_rows_keep_an_even_gutter() {
+        let (p, w) = build("", "{ height = 1, panels = [\"p1\"], slant = 10 }, { height = 1, panels = [\"p2\"] }", "");
+        assert!(w.is_empty(), "{w:?}");
+        let (a, b) = (&p["p1"].0, &p["p2"].0);
+        assert!(a[3][1] > a[2][1], "左が下がる");
+        assert!((b[0][1] - a[3][1] - 6.0).abs() < 0.01 && (b[1][1] - a[2][1] - 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn bleed_reaches_past_the_trim_and_inner_edges_warn() {
+        let row = "{ height = 1, panels = [\"p1\", \"p2\"] }";
+        let (p, w) = build("", row, "bleed = [\"top\", \"right\"]\n");
+        let b = p["p1"].bounds();
+        assert!(b[1] < -3.0 && b[2] > 185.0 && w.is_empty());
+        let (_, w) = build("", row, "bleed = [\"left\"]\n");
+        assert_eq!(w.len(), 1);
+    }
+
+    #[test]
+    fn collapsed_panels_are_reported() {
+        let (_, w) = build("", "{ height = 1, panels = [\"p1\"], slant = 400 }, { height = 1, panels = [\"p2\"] }", "");
+        assert!(!w.is_empty());
+    }
+}

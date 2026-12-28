@@ -1,0 +1,17 @@
+[package]
+name = "komagumi-cli"
+description = "AIと人が同じ原稿を扱えるマンガ組版ツール"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "komagumi"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+komagumi-core.workspace = true
+komagumi-render.workspace = true

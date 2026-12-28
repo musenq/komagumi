@@ -1,0 +1,442 @@
+//! 原稿ファイルの構造と、読み込み時の検証。
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::{Error, Result};
+
+pub const SCHEMA: u32 = 1;
+pub const BOOK_FILE: &str = "komagumi.toml";
+
+/// `komagumi.toml`：作品全体の設定
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Book {
+    pub schema: u32,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub page: PageSetup,
+    #[serde(default)]
+    pub styles: BTreeMap<String, Style>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PageSetup {
+    /// 仕上がり寸法 [幅, 高さ]
+    pub size: [f32; 2],
+    /// 塗り足し
+    pub bleed: f32,
+    /// コマを置く範囲までの余白
+    pub margin: Margin,
+    /// コマとコマの間隔
+    pub gutter: Gutter,
+    /// 枠線の太さ
+    pub border: f32,
+    pub direction: Direction,
+}
+
+impl Default for PageSetup {
+    fn default() -> Self {
+        Self {
+            size: [182.0, 257.0],
+            bleed: 3.0,
+            margin: Margin::default(),
+            gutter: Gutter::default(),
+            border: 0.8,
+            direction: Direction::Rtl,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Margin {
+    pub top: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Default for Margin {
+    fn default() -> Self {
+        Self { top: 14.0, bottom: 14.0, left: 13.0, right: 13.0 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Gutter {
+    /// 段と段の間
+    pub rows: f32,
+    /// 同じ段のコマの間
+    pub panels: f32,
+}
+
+impl Default for Gutter {
+    fn default() -> Self {
+        Self { rows: 6.0, panels: 3.0 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Rtl,
+    Ltr,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+    /// 内蔵書体の名前（antique / gothic）か、作品フォルダからのフォントファイルのパス
+    pub font: String,
+    /// 文字の大きさ（級。1級 = 0.25mm）
+    pub size: f32,
+    /// 行送り（文字の大きさに対する倍率）
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+}
+
+fn default_line_height() -> f32 {
+    1.4
+}
+
+/// `pages/NNN.toml`：1ページの原稿
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub schema: u32,
+    #[serde(default)]
+    pub layout: Layout,
+    #[serde(default, rename = "panel")]
+    pub panels: Vec<Panel>,
+    #[serde(default, rename = "balloon")]
+    pub balloons: Vec<Balloon>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    #[serde(default)]
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    /// 段の高さの比
+    pub height: f32,
+    /// コマのID。読む順に書く
+    pub panels: Vec<String>,
+    /// コマの幅の比。省略すると等分
+    pub widths: Option<Vec<f32>>,
+    /// この段の下の境界の傾き（mm）。正の値で左端が下がり、右端が上がる
+    #[serde(default)]
+    pub slant: f32,
+    /// コマの間の境界の傾き（mm）。正の値で上端が右、下端が左に寄る
+    #[serde(default)]
+    pub lean: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    pub id: String,
+    pub image: Option<PathBuf>,
+    /// 画像のうち、コマの中心に置きたい点（0〜1）
+    #[serde(default = "center")]
+    pub focus: [f32; 2],
+    /// 1でコマをちょうど覆う大きさ
+    #[serde(default = "one")]
+    pub zoom: f32,
+    /// 隠したくない範囲。自動検査で使う
+    #[serde(default)]
+    pub keepout: Vec<Keepout>,
+    /// 断ち切りにする辺
+    #[serde(default)]
+    pub bleed: Vec<Edge>,
+    /// 枠線を引くか
+    #[serde(default = "yes")]
+    pub border: bool,
+    /// 段組みを使わず、頂点（ページ上のmm）で形を決める
+    pub polygon: Option<Vec<[f32; 2]>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keepout {
+    pub label: String,
+    /// 画像に対する割合 [左, 上, 幅, 高さ]
+    pub rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Balloon {
+    pub id: String,
+    pub panel: String,
+    #[serde(default)]
+    pub shape: Shape,
+    #[serde(default = "default_style")]
+    pub style: String,
+    /// 中心の位置。コマに対する割合（左上が0,0）
+    pub at: [f32; 2],
+    /// 大きさ [幅, 高さ]（mm）。省略すると文字量から決める
+    pub size: Option<[f32; 2]>,
+    /// しっぽの先。コマに対する割合
+    pub tail_to: Option<[f32; 2]>,
+    /// 文字の倍率
+    #[serde(default = "one")]
+    pub font_scale: f32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    #[default]
+    Ellipse,
+    /// ナレーション用の四角
+    Box,
+    /// 文字だけ
+    None,
+}
+
+fn center() -> [f32; 2] {
+    [0.5, 0.5]
+}
+fn one() -> f32 {
+    1.0
+}
+fn yes() -> bool {
+    true
+}
+fn default_style() -> String {
+    "normal".into()
+}
+
+/// 読み込んだ作品
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub root: PathBuf,
+    pub book: Book,
+}
+
+impl Project {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        let path = root.join(BOOK_FILE);
+        let book = parse_book(&read(&path)?, &path.display().to_string())?;
+        Ok(Self { root, book })
+    }
+
+    pub fn page_path(&self, number: u32) -> PathBuf {
+        self.root.join("pages").join(format!("{number:03}.toml"))
+    }
+
+    /// `pages` にあるページ番号を小さい順に返す
+    pub fn page_numbers(&self) -> Result<Vec<u32>> {
+        let dir = self.root.join("pages");
+        let io = |source| Error::Io { path: dir.display().to_string(), source };
+        let mut numbers = Vec::new();
+        for entry in std::fs::read_dir(&dir).map_err(io)? {
+            let path = entry.map_err(io)?.path();
+            if path.extension().is_some_and(|e| e == "toml")
+                && let Some(n) = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok())
+            {
+                numbers.push(n);
+            }
+        }
+        numbers.sort_unstable();
+        Ok(numbers)
+    }
+
+    pub fn page(&self, number: u32) -> Result<Page> {
+        let path = self.page_path(number);
+        parse_page(&read(&path)?, &path.display().to_string(), &self.book)
+    }
+}
+
+fn read(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).map_err(|source| Error::Io { path: path.display().to_string(), source })
+}
+
+fn invalid(path: &str, message: impl Into<String>) -> Error {
+    Error::Invalid { path: path.into(), message: message.into() }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(source: &str, path: &str) -> Result<T> {
+    toml::from_str(source).map_err(|e| Error::Syntax { path: path.into(), message: e.to_string() })
+}
+
+fn check_schema(schema: u32, path: &str) -> Result<()> {
+    if schema == SCHEMA {
+        return Ok(());
+    }
+    Err(invalid(path, format!("schema = {schema} には対応していません（この版が読めるのは {SCHEMA}）")))
+}
+
+pub fn parse_book(source: &str, path: &str) -> Result<Book> {
+    let mut book: Book = parse(source, path)?;
+    check_schema(book.schema, path)?;
+    let p = &book.page;
+    let area = [p.size[0] - p.margin.left - p.margin.right, p.size[1] - p.margin.top - p.margin.bottom];
+    let lengths = [p.bleed, p.border, p.gutter.rows, p.gutter.panels];
+    if !area.iter().all(|v| v.is_finite() && *v > 0.0) || !lengths.iter().all(|v| v.is_finite() && *v >= 0.0) {
+        return Err(invalid(path, "page の寸法が正しくありません（余白を引いた残りが正、他は0以上）"));
+    }
+    if p.size.iter().any(|v| *v > 1200.0) {
+        return Err(invalid(path, "page.size が大きすぎます（単位はmm、上限1200）"));
+    }
+    for (name, s) in &book.styles {
+        if !(s.size.is_finite() && s.size > 0.0 && s.line_height.is_finite() && s.line_height > 0.0) {
+            return Err(invalid(path, format!("styles.{name}: size と line_height は正の数にしてください")));
+        }
+    }
+    book.styles.entry("normal".into()).or_insert_with(|| Style {
+        font: "antique".into(),
+        size: 20.0,
+        line_height: default_line_height(),
+    });
+    Ok(book)
+}
+
+pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
+    let page: Page = parse(source, path)?;
+    check_schema(page.schema, path)?;
+
+    let mut ids = HashSet::new();
+    for id in page.panels.iter().map(|p| &p.id).chain(page.balloons.iter().map(|b| &b.id)) {
+        if !ids.insert(id) {
+            return Err(invalid(path, format!("ID「{id}」が重複しています")));
+        }
+    }
+
+    let positive = |v: &f32| v.is_finite() && *v > 0.0;
+    let mut placed = HashSet::new();
+    for (i, row) in page.layout.rows.iter().enumerate() {
+        let at = format!("layout.rows の{}段目", i + 1);
+        if !positive(&row.height) || row.panels.is_empty() {
+            return Err(invalid(path, format!("{at}: height は正の数、panels は1つ以上にしてください")));
+        }
+        if let Some(w) = &row.widths
+            && (w.len() != row.panels.len() || !w.iter().all(positive))
+        {
+            return Err(invalid(
+                path,
+                format!("{at}: widths はコマと同じ数（{}個）の正の数にしてください", row.panels.len()),
+            ));
+        }
+        if row.lean.len() >= row.panels.len() {
+            return Err(invalid(path, format!("{at}: lean はコマの境界の数（{}個）までです", row.panels.len() - 1)));
+        }
+        for id in &row.panels {
+            if !page.panels.iter().any(|p| &p.id == id) {
+                return Err(invalid(path, format!("{at}: コマ「{id}」の [[panel]] がありません")));
+            }
+            if !placed.insert(id) {
+                return Err(invalid(path, format!("{at}: コマ「{id}」が2回出てきます")));
+            }
+        }
+    }
+    for p in &page.panels {
+        match &p.polygon {
+            Some(_) if placed.contains(&p.id) => {
+                return Err(invalid(path, format!("コマ「{}」: polygon を使うコマは layout から外してください", p.id)));
+            }
+            Some(points) if points.len() < 3 => {
+                return Err(invalid(path, format!("コマ「{}」: polygon には3つ以上の頂点が必要です", p.id)));
+            }
+            None if !placed.contains(&p.id) => {
+                return Err(invalid(path, format!("コマ「{}」が layout.rows にありません", p.id)));
+            }
+            _ => {}
+        }
+        if !(p.zoom.is_finite() && p.zoom >= 1.0) {
+            return Err(invalid(
+                path,
+                format!("コマ「{}」: zoom は1以上にしてください（1でコマをちょうど覆う）", p.id),
+            ));
+        }
+        if p.image.as_ref().is_some_and(|i| i.as_os_str().is_empty()) {
+            return Err(invalid(path, format!("コマ「{}」: image が空です", p.id)));
+        }
+    }
+    for b in &page.balloons {
+        if !page.panels.iter().any(|p| p.id == b.panel) {
+            return Err(invalid(path, format!("フキダシ「{}」: コマ「{}」がありません", b.id, b.panel)));
+        }
+        if !book.styles.contains_key(&b.style) {
+            let known: Vec<_> = book.styles.keys().map(String::as_str).collect();
+            return Err(invalid(
+                path,
+                format!(
+                    "フキダシ「{}」: スタイル「{}」がありません（使えるもの: {}）",
+                    b.id,
+                    b.style,
+                    known.join(", ")
+                ),
+            ));
+        }
+        if !positive(&b.font_scale) || b.size.is_some_and(|s| !s.iter().all(positive)) {
+            return Err(invalid(path, format!("フキダシ「{}」: size と font_scale は正の数にしてください", b.id)));
+        }
+    }
+    Ok(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn book() -> Book {
+        parse_book("schema = 1", "komagumi.toml").unwrap()
+    }
+
+    fn error(source: &str) -> String {
+        parse_page(source, "pages/001.toml", &book()).unwrap_err().to_string()
+    }
+
+    const ONE: &str = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }]\n[[panel]]\nid = \"p1\"\n";
+
+    #[test]
+    fn defaults_are_b5() {
+        assert_eq!(book().page.size, [182.0, 257.0]);
+        assert_eq!(book().styles["normal"].font, "antique");
+    }
+
+    #[test]
+    fn unknown_key_is_reported_with_its_line() {
+        let e = error(&format!("{ONE}imege = \"a.png\"\n"));
+        assert!(e.contains("line 6") && e.contains("imege"), "{e}");
+    }
+
+    #[test]
+    fn broken_references_name_the_id() {
+        assert!(error(&ONE.replace("[\"p1\"]", "[\"p1\", \"p9\"]")).contains("p9"));
+        assert!(
+            error(&format!("{ONE}[[balloon]]\nid = \"b1\"\npanel = \"p7\"\nat = [0, 0]\ntext = \"a\"\n"))
+                .contains("p7")
+        );
+        assert!(error(&format!("{ONE}[[panel]]\nid = \"p2\"\n")).contains("p2"));
+        assert!(error(&format!("{ONE}[[panel]]\nid = \"p1\"\n")).contains("重複"));
+    }
+
+    #[test]
+    fn newer_schema_is_refused() {
+        assert!(error("schema = 2").contains("対応していません"));
+    }
+}
