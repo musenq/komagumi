@@ -23,7 +23,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about@0.9.3
-      - run: cargo about generate --locked --fail -c dist/about.toml -m crates/komagumi-cli/Cargo.toml -o THIRD-PARTY.txt dist/licenses.hbs
+      - run: cargo about generate --locked --workspace --fail -c dist/about.toml -o THIRD-PARTY.txt dist/licenses.hbs
       - uses: actions/upload-artifact@v7
         with:
           name: notices
@@ -40,8 +40,9 @@ jobs:
           - { os: windows-latest, platform: windows-x64, targets: x86_64-pc-windows-msvc, rustflags: "-C target-feature=+crt-static" }
           # Intelとアップルシリコンの両方で動く1つのファイルにする
           - { os: macos-latest, platform: macos, targets: aarch64-apple-darwin x86_64-apple-darwin }
-          # Linuxの種類や版によらず動くよう、muslを使う
-          - { os: ubuntu-latest, platform: linux-x64, targets: x86_64-unknown-linux-musl }
+          # コマンドは、Linuxの種類や版によらず動くよう、muslを使う。編集画面は、画面を開くのにOSのライブラリが要るので
+          # muslでは作れない。古いLinuxでも動くよう、ubuntu-latestより古い版で作る
+          - { os: ubuntu-24.04, platform: linux-x64, targets: x86_64-unknown-linux-musl, editor: x86_64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -50,7 +51,7 @@ jobs:
       RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable && rustup default stable && rustup target add ${{ matrix.targets }}
+      - run: rustup update stable && rustup default stable && rustup target add ${{ matrix.targets }} ${{ matrix.editor }}
       - uses: actions/download-artifact@v8
         with:
           name: notices
@@ -60,16 +61,47 @@ jobs:
           for target in ${{ matrix.targets }}; do
             cargo build --release --locked -p komagumi-cli --target "$target"
           done
+          for target in ${{ matrix.editor || matrix.targets }}; do
+            cargo build --release --locked -p komagumi-editor --target "$target"
+          done
           mkdir -p target/bin
           if [[ $RUNNER_OS == macOS ]]; then
-            lipo -create -output target/bin/komagumi target/*-apple-darwin/release/komagumi
-            lipo -info target/bin/komagumi
+            for name in komagumi komagumi-editor; do
+              lipo -create -output "target/bin/$name" target/*-apple-darwin/release/$name
+              lipo -info "target/bin/$name"
+            done
           else
-            cp target/${{ matrix.targets }}/release/komagumi* target/bin/ && rm -f target/bin/*.d target/bin/*.pdb
+            exe=${{ runner.os == 'Windows' && '.exe' || '' }}
+            cp "target/${{ matrix.targets }}/release/komagumi$exe" target/bin/
+            cp "target/${{ matrix.editor || matrix.targets }}/release/komagumi-editor$exe" target/bin/
           fi
           ls -l target/bin
       - name: まとめて、展開し直して動かす
-        run: dist/package.sh target/bin/komagumi${{ runner.os == 'Windows' && '.exe' || '' }} ${{ matrix.platform }} target/THIRD-PARTY.txt
+        run: dist/package.sh target/bin ${{ matrix.platform }} target/THIRD-PARTY.txt
+      - name: 古いLinuxでも編集画面が動くか確かめる
+        if: runner.os == 'Linux'
+        run: |
+          for image in ubuntu:22.04 debian:12; do
+            docker run --rm -v "$PWD/target/bin:/bin/komagumi-test:ro" "$image" /bin/komagumi-test/komagumi-editor --version
+          done
+      - name: 編集画面を開いて、画像に残す
+        run: |
+          cd target/dist/try/komagumi-*
+          case $RUNNER_OS in
+            Linux)
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxi6
+              timeout 120 xvfb-run -a ./komagumi-editor sample --shot shot.png ;;
+            macOS) ./komagumi-editor.app/Contents/MacOS/komagumi-editor sample --shot shot.png ;;
+            Windows) ./komagumi-editor.exe sample --shot shot.png ;;
+          esac
+          test -s shot.png
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shot-${{ matrix.platform }}
+          path: target/dist/try/*/shot.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           path: |

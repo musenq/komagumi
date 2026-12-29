@@ -1,6 +1,6 @@
 # komagumi
 
-AIと人が同じ原稿を扱えるマンガ組版ツール。イラストとセリフから、コマ割り、フキダシ、縦書きの写植までをコマンドだけで仕上げます。
+AIと人が同じ原稿を扱えるマンガ組版ツール。イラストとセリフから、コマ割り、フキダシ、縦書きの写植までをコマンドだけで仕上げます。できたページは、画面でも直せます。
 
 ![見本ページ](examples/sample/preview.png)
 
@@ -15,7 +15,8 @@ AIと人が同じ原稿を扱えるマンガ組版ツール。イラストとセ
 自分でビルドするには、[Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要です（rustupの案内に従えば入ります）。
 
 ```sh
-cargo install --path crates/komagumi-cli
+cargo install --path crates/komagumi-cli      # komagumi コマンド
+cargo install --path crates/komagumi-editor   # 編集画面
 ```
 
 ## 使い方
@@ -39,6 +40,8 @@ komagumi schema page              # 原稿形式のJSON Schema（エディタの
 確認用に、`render 1 --panel p2` でコマ1つを拡大し、`render 1 --ids` でコマとフキダシのIDを重ねられます。
 
 見本を描くには `komagumi -p examples/sample render`。
+
+できたページをマウスで直すには、`komagumi-editor my-manga` で編集画面を開きます。操作は[説明書](docs/manual.md#5-画面で直す)にあります。
 
 原稿の全項目は[format.md](crates/komagumi-core/src/format.md)にあります。
 
@@ -79,8 +82,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 - フォントの記録。中身が変わったら知らせる
 - 文字のはみ出し、隠れた文字、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す
 - MCP：AIのアプリから、ページを足す、動かす、消す、読む、直す、検査する、描いて見る、書き出すまでができる
-
-まだないもの：編集画面。
+- 編集画面：セリフ、フキダシ、しっぽ、絵の位置と拡大率、コマの境界を直す。AIが直すと、すぐに画面も変わる
 
 ## 構成
 
@@ -89,6 +91,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 | `komagumi-core` | 原稿の読み込みと編集、コマ割り、組版、検査。結果は描画に依存しない「シーン」 |
 | `komagumi-render` | シーンをPNGとPDFに書き出す |
 | `komagumi-cli` | `komagumi` コマンド |
+| `komagumi-editor` | 編集画面 |
 
 設計は[docs/design.md](docs/design.md)、次の作業は[docs/roadmap.md](docs/roadmap.md)にあります。
 

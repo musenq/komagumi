@@ -13,7 +13,7 @@ use komagumi_core::history::{self, Neighbors, Target};
 use komagumi_core::lock::LOCK_FILE;
 use komagumi_core::manuscript::{BOOK_FILE, Direction};
 use komagumi_core::{Diagnostic, Page, Project, Result, Scene, arrange};
-use komagumi_render::{Area, Options, Rendered, render};
+use komagumi_render::{Area, Cache, Options, Rendered, render, render_with};
 
 /// 一覧に並べる小さい絵の解像度
 const THUMB_DPI: f32 = 40.0;
@@ -145,6 +145,8 @@ pub struct Loader {
     /// 大きい絵を描き直すか
     redraw: bool,
     draft: Option<Draft>,
+    /// 見ているページの画像。動かしている間に、すぐ描き直せるようにする
+    cache: Cache,
     neighbors: Option<(u32, Neighbors)>,
     /// 最後に受け取った頼みの番号
     pub seen: u64,
@@ -161,6 +163,7 @@ impl Loader {
             view: None,
             redraw: false,
             draft: None,
+            cache: Cache::default(),
             neighbors: None,
             seen: 0,
         }
@@ -253,7 +256,7 @@ impl Loader {
             let source = project.page_source(page).ok()?;
             let scene =
                 compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, false).ok()?;
-            let image = render(&scene, Options { dpi, area: Area::Trim }).ok()?;
+            let image = render_with(&mut self.cache, &scene, Options { dpi, area: Area::Trim }).ok()?;
             return Some(Update::Picture(Picture { page, image }));
         }
         let number = next.or_else(|| self.dirty.first().copied())?;
@@ -261,7 +264,7 @@ impl Loader {
         let dpi = viewed.filter(|v| v.0 == number).map(|v| v.1);
         let known = self.known.get_mut(&number)?;
         let draft = self.draft.as_ref().filter(|d| d.page == number);
-        let mut page = load(project, number, known, dpi, draft);
+        let mut page = load(project, number, known, dpi.map(|dpi| (dpi, &mut self.cache)), draft);
         page.seen = self.seen;
         if dpi.is_some() {
             self.redraw = false;
@@ -302,7 +305,14 @@ fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) ->
     Ok(Placed { arrangement, sheet, page })
 }
 
-fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, draft: Option<&Draft>) -> PageView {
+/// `view` は、見ているページのときの、大きい絵の解像度と画像の覚え
+fn load(
+    project: &Project,
+    number: u32,
+    known: &mut Known,
+    view: Option<(f32, &mut Cache)>,
+    draft: Option<&Draft>,
+) -> PageView {
     let source = project.page_source(number);
     if let Ok(page) = source.as_ref().map_err(drop).and_then(|s| project.parse_page(number, s).map_err(drop)) {
         known.files = page.panels.iter().filter_map(|p| Some(project.root.join(p.image.as_ref()?))).collect();
@@ -311,10 +321,10 @@ fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, dra
     known.stamp = page_stamp(project, source.as_deref().ok(), &known.files);
 
     let version = source.as_deref().map(edit::version).unwrap_or_default();
-    let view = |drawn, diagnostics| PageView { number, seen: 0, version, drawn, diagnostics };
+    let read = |drawn, diagnostics| PageView { number, seen: 0, version, drawn, diagnostics };
     let Placed { arrangement: placed, sheet, page } = match source.and_then(|s| place(project, number, &s, draft)) {
         Ok(found) => found,
-        Err(e) => return view(None, vec![Diagnostic::unreadable(&e)]),
+        Err(e) => return read(None, vec![Diagnostic::unreadable(&e)]),
     };
     let marks = marks(&placed, &page);
     let mut changes = known.marks.as_ref().map(|old| compare(old, &marks)).unwrap_or_default();
@@ -325,17 +335,17 @@ fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, dra
     let mut diagnostics = placed.diagnostics.clone();
     let scene = match compose::scene(placed, false) {
         Ok(scene) => scene,
-        Err(e) => return view(None, vec![Diagnostic::unreadable(&e)]),
+        Err(e) => return read(None, vec![Diagnostic::unreadable(&e)]),
     };
-    match draw(&scene, number, dpi, draft.is_none()) {
+    match draw(&scene, number, view, draft.is_none()) {
         Ok((thumb, picture)) => {
             known.marks = Some(marks.clone());
-            view(Some(Drawn { size: scene.size, thumb, picture, marks, sheet, page, changes }), diagnostics)
+            read(Some(Drawn { size: scene.size, thumb, picture, marks, sheet, page, changes }), diagnostics)
         }
         Err(e) => {
             let hint = "画像を開けるか確かめて、書き出し直してください";
             diagnostics.insert(0, Diagnostic::new(Rule::ImageUnreadable, "page", e.to_string(), hint));
-            view(None, diagnostics)
+            read(None, diagnostics)
         }
     }
 }
@@ -345,12 +355,17 @@ type Drawing = (Option<Rendered>, Option<Picture>);
 fn draw(
     scene: &Scene,
     page: u32,
-    dpi: Option<f32>,
+    view: Option<(f32, &mut Cache)>,
     thumb: bool,
 ) -> std::result::Result<Drawing, komagumi_render::Error> {
-    let draw = |dpi| render(scene, Options { dpi, area: Area::Trim });
-    let picture = dpi.map(|dpi| draw(dpi).map(|image| Picture { page, image })).transpose()?;
-    Ok((thumb.then(|| draw(THUMB_DPI)).transpose()?, picture))
+    let area = Area::Trim;
+    let small = Options { dpi: THUMB_DPI, area };
+    let Some((dpi, cache)) = view else {
+        return Ok((thumb.then(|| render(scene, small)).transpose()?, None));
+    };
+    let image = render_with(cache, scene, Options { dpi, area })?;
+    let thumb = thumb.then(|| render_with(cache, scene, small)).transpose()?;
+    Ok((thumb, Some(Picture { page, image })))
 }
 
 fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {

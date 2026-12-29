@@ -1,19 +1,34 @@
 #!/usr/bin/env bash
 # 配布するファイルを作り、展開し直して動くか確かめる。
 #
-# 使い方: dist/package.sh <実行ファイル> <windows-x64 | macos | linux-x64> <ライセンス一覧>
+# 使い方: dist/package.sh <実行ファイルのフォルダ> <windows-x64 | macos | linux-x64> <ライセンス一覧>
+# フォルダには、komagumi と komagumi-editor を入れておく（Windowsでは .exe）
 # できるもの: target/dist/komagumi-<版>-<OS>.zip（Windows）か .tar.gz
 set -euo pipefail
 
-binary=$1 platform=$2 notices=$3
+bin=$1 platform=$2 notices=$3
+exe=$([[ $platform == windows-* ]] && echo .exe || true)
 root=$(cd "$(dirname "$0")/.." && pwd)
-version=$("$binary" --version | tr -d '\r' | cut -d' ' -f2)
+version=$("$bin/komagumi$exe" --version | tr -d '\r' | cut -d' ' -f2)
 name=komagumi-$version-$platform
 out=$root/target/dist
 
 rm -rf "${out:?}/$name" "$out/try"
 mkdir -p "$out/$name/licenses" "$out/try"
-cp "$binary" "$out/$name/"
+cp "$bin/komagumi$exe" "$out/$name/"
+if [[ $platform == macos ]]; then
+  # ダブルクリックで開けるよう、アプリの形にする
+  app=$out/$name/komagumi-editor.app
+  mkdir -p "$app/Contents/MacOS"
+  cp "$bin/komagumi-editor" "$app/Contents/MacOS/"
+  sed "s/@VERSION@/$version/" "$root/dist/Info.plist" > "$app/Contents/Info.plist"
+  # 開発元の署名はまだない。形だけの署名がないと、アップルシリコンでは動かない
+  codesign --force --sign - "$app"
+  editor=komagumi-editor.app/Contents/MacOS/komagumi-editor
+else
+  cp "$bin/komagumi-editor$exe" "$out/$name/"
+  editor=komagumi-editor$exe
+fi
 cp "$notices" "$out/$name/licenses/THIRD-PARTY.txt"
 cd "$root"
 cp LICENSE-MIT LICENSE-APACHE crates/komagumi-core/fonts/OFL-*.txt "$out/$name/licenses/"
@@ -36,11 +51,12 @@ fi
 
 # 受け取った人と同じように、展開したものだけで見本を描く
 cd "try/$name"
-komagumi=./$(basename "$binary")
+komagumi=./komagumi$exe
 "$komagumi" -p sample check
 "$komagumi" -p sample render
 "$komagumi" -p sample export
 "$komagumi" new my-manga
 "$komagumi" -p my-manga render
+test "$("./$editor" --version | tr -d '\r')" = "komagumi-editor $version"
 test -s sample/out/001.png -a -s sample/out/book.pdf -a -s my-manga/out/001.png
 echo "できました: target/dist/$archive"

@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "glow", "system_fonts", "wayland", "x11"] }
 komagumi-core.workspace = true
 komagumi-render.workspace = true
 rfd = "0.18"

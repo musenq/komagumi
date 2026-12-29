@@ -26,7 +26,7 @@ const FONTS: &[&str] = &[
     "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
 ];
 
-/// `komagumi-editor [作品フォルダ]`。省略すると、今いるフォルダの作品を開く
+/// `komagumi-editor [作品フォルダ]`。省略すると、今いるフォルダの作品を開く。`--version` で版を出す
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let (mut root, mut shot) = (None, None);
@@ -34,6 +34,10 @@ fn main() -> eframe::Result {
         match arg.to_str() {
             // 開いた画面を画像に保存して閉じる（動作の確認用）
             Some("--shot") => shot = args.next().map(PathBuf::from),
+            Some("--version") => {
+                println!("komagumi-editor {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
             _ => root = Some(PathBuf::from(arg)),
         }
     }
@@ -42,7 +46,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 860.0]).with_drag_and_drop(true),
         ..Default::default()
     };
-    eframe::run_native(
+    let quiet = shot.is_some();
+    let done = eframe::run_native(
         "komagumi",
         options,
         Box::new(|cc| {
@@ -56,7 +61,18 @@ fn main() -> eframe::Result {
             }
             Ok(Box::new(Window { app, shot, settled: 0 }))
         }),
-    )
+    );
+    if let (Err(e), false) = (&done, quiet) {
+        // Windowsでは、ここで知らせないと何も出ずに終わる
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("komagumi")
+            .set_description(format!(
+                "画面を開けませんでした。グラフィックのドライバーを新しくしてみてください。\n\n{e}"
+            ))
+            .show();
+    }
+    done
 }
 
 struct Window {
@@ -99,10 +115,10 @@ fn set_font(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let mut names = Vec::new();
     let system = FONTS.iter().find_map(|path| std::fs::read(path).ok());
-    // OSに日本語の書体がなくても読めるように、内蔵の書体を最後に足す
+    // OSに上の書体がなくても読めるように、内蔵の書体を最後に足す
     let mut builtin = Fonts::default();
-    let builtin = builtin.load("antique", Path::new("")).ok().map(|i| builtin.list[i].data.to_vec());
-    for (name, data) in [("system", system), ("antique", builtin)] {
+    let builtin = builtin.load("gothic", Path::new("")).ok().map(|i| builtin.list[i].data.to_vec());
+    for (name, data) in [("system", system), ("gothic", builtin)] {
         if let Some(data) = data {
             fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(data)));
             names.push(name);

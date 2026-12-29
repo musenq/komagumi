@@ -4,7 +4,10 @@ mod glyph;
 pub mod pdf;
 pub mod print;
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use image::{DynamicImage, RgbaImage, imageops};
 use komagumi_core::Scene;
@@ -70,7 +73,66 @@ pub struct Rendered {
 
 const MAX_PIXELS: f32 = 200_000_000.0;
 
+/// 読み込んだ画像と、縮めた画像の覚え。少しずつ変えながら同じページを描き直すときに使う
+///
+/// 続けて2回使わなかったものは捨てる
+#[derive(Default)]
+pub struct Cache {
+    /// 描いた回数
+    count: u64,
+    images: HashMap<Stamp, (u64, Arc<RgbaImage>)>,
+    parts: HashMap<(Stamp, Part), (u64, Arc<Pixmap>)>,
+}
+
+/// 画像のファイル。書き換わると変わる
+type Stamp = (PathBuf, u64, Option<SystemTime>);
+
+impl Cache {
+    fn part(&mut self, path: &Path, part: Part) -> Result<Arc<Pixmap>, String> {
+        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        let stamp = (path.to_owned(), meta.len(), meta.modified().ok());
+        // 縮めた画像で足りるときも、次に動かしたときのために、元の画像を残しておく
+        if let Some((used, _)) = self.images.get_mut(&stamp) {
+            *used = self.count;
+        }
+        let key = (stamp, part);
+        if let Some((used, pixmap)) = self.parts.get_mut(&key) {
+            *used = self.count;
+            return Ok(pixmap.clone());
+        }
+        let image = match self.images.get(&key.0) {
+            Some((_, image)) => image.clone(),
+            None => {
+                let image = Arc::new(load(path)?);
+                self.images.insert(key.0.clone(), (self.count, image.clone()));
+                image
+            }
+        };
+        let pixmap = Arc::new(part.scale(&image)?);
+        self.parts.insert(key, (self.count, pixmap.clone()));
+        Ok(pixmap)
+    }
+}
+
 pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
+    draw(scene, options, |path, part| part.scale(&load(path)?).map(Arc::new))
+}
+
+/// `render` と同じ絵を、覚えてある画像を使って速く描く
+pub fn render_with(cache: &mut Cache, scene: &Scene, options: Options) -> Result<Rendered, Error> {
+    cache.count += 1;
+    let drawn = draw(scene, options, |path, part| cache.part(path, part));
+    let oldest = cache.count.saturating_sub(1);
+    cache.images.retain(|_, (used, _)| *used >= oldest);
+    cache.parts.retain(|_, (used, _)| *used >= oldest);
+    drawn
+}
+
+fn draw(
+    scene: &Scene,
+    options: Options,
+    mut scaled: impl FnMut(&Path, Part) -> Result<Arc<Pixmap>, String>,
+) -> Result<Rendered, Error> {
     let scale = options.dpi / 25.4;
     let [left, top, right, bottom] = options.area.rect(scene);
     let [width, height] = [right - left, bottom - top].map(|v| (v * scale).round());
@@ -86,8 +148,9 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
             Item::Image { panel, path, clip, fit } => {
                 let fail =
                     |message: String| Error::Image { panel: panel.clone(), path: path.display().to_string(), message };
-                let image = load(path).map_err(fail)?;
-                place(&mut pixmap, &image, clip, fit, to_px);
+                let part = Part::new(fit, to_px.sx);
+                let image = scaled(path, part).map_err(fail)?;
+                place(&mut pixmap, &image, part, clip, fit, to_px);
             }
             Item::Shapes { paths, stroke, fill } => {
                 let paths: Vec<SkPath> = paths.iter().filter_map(|p| path_of(p)).collect();
@@ -181,42 +244,62 @@ fn load(path: &Path) -> Result<RgbaImage, String> {
     Ok(image.into_rgba8())
 }
 
-fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, fit: &Fit, to_px: Transform) {
-    let Fit { image: [iw, ih], scale: mm, corner: [l, t], start: [sx, sy], view: [vw, vh], flip } = *fit;
+/// 画像から切り出す範囲（px）と、描く倍率。範囲は、左右反転したあとの画像で測る
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Part {
+    corner: [u32; 2],
+    size: [u32; 2],
+    /// 倍率のf32のビット。覚えを探す鍵に使うため
+    scale: u32,
+    flip: bool,
+}
 
-    // 必要な範囲だけを切り出し、仕上がりのピクセル数へ直接縮める
-    let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
-    let (x1, y1) = ((sx + vw).ceil().min(iw) as u32, (sy + vh).ceil().min(ih) as u32);
-    let (cw, ch) = (x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
-    let k = mm * to_px.sx;
-    // 端に隙間が出ないよう、1px大きめに描いて切り抜く
-    let (tw, th) = ((cw as f32 * k).ceil() as u32 + 1, (ch as f32 * k).ceil() as u32 + 1);
-    let filter = if k < 1.0 { imageops::FilterType::Lanczos3 } else { imageops::FilterType::CatmullRom };
-    // 範囲は反転したあとの画像で測ってあるので、元の画像では左右が逆になる
-    let left = if flip { image.width().saturating_sub(x0 + cw) } else { x0 };
-    let mut part = imageops::resize(&*imageops::crop_imm(image, left, y0, cw, ch), tw, th, filter);
-    if flip {
-        imageops::flip_horizontal_in_place(&mut part);
+impl Part {
+    /// 必要な範囲だけを切り出す。`px` は1mmのピクセル数
+    fn new(fit: &Fit, px: f32) -> Self {
+        let Fit { image: [iw, ih], scale, start: [sx, sy], view: [vw, vh], flip, .. } = *fit;
+        let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
+        let (x1, y1) = ((sx + vw).ceil().min(iw) as u32, (sy + vh).ceil().min(ih) as u32);
+        let size = [x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1)];
+        Self { corner: [x0, y0], size, scale: (scale * px).to_bits(), flip }
     }
-    for p in part.pixels_mut() {
-        let a = u16::from(p[3]);
-        for c in 0..3 {
-            p[c] = ((u16::from(p[c]) * a + 127) / 255) as u8;
+
+    /// 仕上がりのピクセル数へ直接縮める
+    fn scale(self, image: &RgbaImage) -> Result<Pixmap, String> {
+        let Self { corner: [x0, y0], size: [cw, ch], scale, flip } = self;
+        let k = f32::from_bits(scale);
+        // 端に隙間が出ないよう、1px大きめに描いて切り抜く
+        let (tw, th) = ((cw as f32 * k).ceil() as u32 + 1, (ch as f32 * k).ceil() as u32 + 1);
+        let filter = if k < 1.0 { imageops::FilterType::Lanczos3 } else { imageops::FilterType::CatmullRom };
+        // 範囲は反転したあとの画像で測ってあるので、元の画像では左右が逆になる
+        let left = if flip { image.width().saturating_sub(x0 + cw) } else { x0 };
+        let mut part = imageops::resize(&*imageops::crop_imm(image, left, y0, cw, ch), tw, th, filter);
+        if flip {
+            imageops::flip_horizontal_in_place(&mut part);
         }
+        for p in part.pixels_mut() {
+            let a = u16::from(p[3]);
+            for c in 0..3 {
+                p[c] = ((u16::from(p[c]) * a + 127) / 255) as u8;
+            }
+        }
+        IntSize::from_wh(tw, th).and_then(|size| Pixmap::from_vec(part.into_raw(), size)).ok_or("大きすぎます".into())
     }
-    let (Some(size), Some(mut mask), Some(path)) =
-        (IntSize::from_wh(tw, th), Mask::new(pixmap.width(), pixmap.height()), path_of(&outline(&clip.0)))
-    else {
+}
+
+fn place(pixmap: &mut Pixmap, image: &Pixmap, part: Part, clip: &Polygon, fit: &Fit, to_px: Transform) {
+    let Fit { scale: mm, corner: [l, t], start: [sx, sy], .. } = *fit;
+    let [x0, y0] = part.corner;
+    let (Some(mut mask), Some(path)) = (Mask::new(pixmap.width(), pixmap.height()), path_of(&outline(&clip.0))) else {
         return;
     };
-    let Some(part) = Pixmap::from_vec(part.into_raw(), size) else { return };
     mask.fill_path(&path, FillRule::Winding, true, to_px);
     let x = (l - (sx - x0 as f32) * mm) * to_px.sx + to_px.tx;
     let y = (t - (sy - y0 as f32) * mm) * to_px.sy + to_px.ty;
     pixmap.draw_pixmap(
         x.floor() as i32,
         y.floor() as i32,
-        part.as_ref(),
+        image.as_ref(),
         &PixmapPaint::default(),
         Transform::identity(),
         Some(&mask),
