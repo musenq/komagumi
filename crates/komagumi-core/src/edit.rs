@@ -326,6 +326,9 @@ fn merge(old: &mut Value, new: &Json) -> std::result::Result<(), String> {
             return a.iter_mut().zip(b).try_for_each(|(a, b)| merge(a, b));
         }
         (Value::InlineTable(a), Json::Object(b)) => {
+            // 閉じるかっこの前の空白は、最後の値に付いている。最後の項目が変わったら移す
+            let last = |t: &InlineTable| t.iter().last().map(|(k, v)| (k.to_owned(), v.decor().suffix().cloned()));
+            let before = last(a);
             a.retain(|k, _| b.get(k).is_some_and(|v| !v.is_null()));
             for (key, value) in b.iter().filter(|(_, v)| !v.is_null()) {
                 match a.get_mut(key) {
@@ -333,6 +336,16 @@ fn merge(old: &mut Value, new: &Json) -> std::result::Result<(), String> {
                     None => {
                         a.insert(key, to_toml(value)?);
                     }
+                }
+            }
+            if let (Some((was, Some(space))), Some((now, _))) = (before, last(a))
+                && was != now
+            {
+                if let Some(value) = a.get_mut(&was) {
+                    value.decor_mut().set_suffix("");
+                }
+                if let Some(value) = a.get_mut(&now) {
+                    value.decor_mut().set_suffix(space);
                 }
             }
             return Ok(());

@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
+use super::borders::number;
 use super::{BalloonSpot, MIN_PANEL, Sheet, pair, set};
 use crate::edit::{Edit, round};
 use crate::manuscript::{Edge, HEADER, WHOLE_PAGE};
@@ -13,6 +14,9 @@ const DOWN: [f32; 3] = [0.25, 0.5, 0.75];
 const APART: f32 = 25.0;
 /// 足したばかりのフキダシの半径の目安（mm）。顔などの見せたい範囲から、このぶん離す
 const RADIUS: f32 = 13.0;
+
+/// 段の下の境目についての項目
+const BELOW: [&str; 2] = ["slant", "gap_below"];
 
 /// 足すものと、そのID
 #[derive(Debug, Clone, PartialEq)]
@@ -75,9 +79,11 @@ impl Sheet {
                 widths.insert(at, half);
                 row["widths"] = widths.into();
             }
-            // 新しい境目はまっすぐにする
-            if let Some(lean) = row.get_mut("lean").and_then(Value::as_array_mut).filter(|l| l.len() > at) {
-                lean.insert(at, json!(0));
+            // 新しい境目は、まっすぐで、ほかと同じ空白にする
+            for (key, usual) in [("lean", 0.0), ("gap_between", self.page.layout.gutter(&self.setup).panels)] {
+                if let Some(list) = row.get_mut(key).and_then(Value::as_array_mut).filter(|l| l.len() > at) {
+                    list.insert(at, number(usual, 4));
+                }
             }
             row["panels"].as_array_mut()?.insert(at + usize::from(later), json!(id));
         } else {
@@ -85,9 +91,11 @@ impl Sheet {
             let half = json!(round(rows[i]["height"].as_f64()? as f32 / 2.0, 4));
             rows[i]["height"] = half.clone();
             let mut row = json!({ "height": half, "panels": [id] });
-            // 傾きは、もとからある境目に残す
-            if let Some(slant) = rows[i].as_object_mut().filter(|_| below).and_then(|r| r.remove("slant")) {
-                row["slant"] = slant;
+            // 傾きと空白は、もとからある境目に残す
+            for key in BELOW {
+                if let Some(value) = rows[i].as_object_mut().filter(|_| below).and_then(|r| r.remove(key)) {
+                    row[key] = value;
+                }
             }
             rows.as_array_mut()?.insert(i + usize::from(below), row);
         }
@@ -126,19 +134,31 @@ impl Sheet {
                 } else {
                     row.remove("widths");
                 }
-                if let Some(lean) = row.get_mut("lean").and_then(Value::as_array_mut) {
+                for key in ["lean", "gap_between"] {
+                    let Some(list) = row.get_mut(key).and_then(Value::as_array_mut) else { continue };
                     // 大きさを渡した相手との境目
                     let gone = at.saturating_sub(1);
-                    if gone < lean.len() {
-                        lean.remove(gone);
+                    if gone < list.len() {
+                        list.remove(gone);
                     }
-                    if lean.is_empty() {
-                        row.remove("lean");
+                    if list.is_empty() {
+                        row.remove(key);
                     }
                 }
             } else {
                 let rows = rows.as_array_mut()?;
                 if rows.len() > 1 {
+                    // 上の段が下へ広がるので、消える段の下の境目を引き継ぐ
+                    if i > 0 && i + 1 < rows.len() {
+                        for key in BELOW {
+                            let value = rows[i].get(key).cloned();
+                            let above = rows[i - 1].as_object_mut()?;
+                            match value {
+                                Some(value) => _ = above.insert(key.into(), value),
+                                None => _ = above.remove(key),
+                            }
+                        }
+                    }
                     give(rows, i, |r| &mut r["height"])?;
                 } else {
                     rows.clear();
@@ -380,6 +400,19 @@ text = "い"
         let source = apply(PAGE, &added.edits).unwrap();
         let back = read(&source).0.remove_panel(&added.id).unwrap();
         assert_eq!(rows(&source, &back).0, rows(PAGE, &[]).0);
+        // 段を足してから消しても、下の境目の傾きと空白が残る
+        let spaced = PAGE.replace("slant = 8,", "slant = 8, gap_below = 12, gap_between = [0],");
+        let sheet = read(&spaced).0;
+        for (side, gaps) in [(Edge::Left, "[3.0, 0.0]"), (Edge::Right, "[3.0, 0.0]"), (Edge::Bottom, "[]")] {
+            let added = sheet.add_panel("p1", side).unwrap();
+            let source = apply(&spaced, &added.edits).unwrap();
+            let (sheet, page, _) = read(&source);
+            let new = page.layout.rows.iter().find(|r| r.panels.contains(&added.id)).unwrap();
+            assert_eq!((new.gap_below, format!("{:?}", new.gap_between)), (Some(12.0), gaps.into()), "{side:?}");
+            let page = rows(&source, &sheet.remove_panel(&added.id).unwrap()).1;
+            let row = &page.layout.rows[0];
+            assert_eq!((row.slant, row.gap_below, &row.gap_between[..]), (8.0, Some(12.0), &[0.0][..]), "{side:?}");
+        }
         // 最後の1つは消せない
         let one = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }]\n[[panel]]\nid = \"p1\"\n";
         assert_eq!(read(one).0.remove_panel("p1"), None);

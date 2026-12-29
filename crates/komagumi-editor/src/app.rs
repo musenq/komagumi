@@ -1,5 +1,6 @@
 //! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
+mod borders;
 mod chase;
 mod output;
 mod pages;
@@ -19,7 +20,7 @@ use komagumi_core::adjust::{Drag, Grip, Sheet};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::Edit;
 use komagumi_core::history::{self, Neighbors, Step, Target};
-use komagumi_core::layout::{Border, Line};
+use komagumi_core::layout::{Border, Line, Place};
 use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_core::{Diagnostic, Page};
 use komagumi_render::Rendered;
@@ -82,6 +83,8 @@ struct Work {
     wanted: Option<(u32, f32)>,
     /// ページか検査結果で選んだもの（ページと対象）
     picked: Option<(u32, String)>,
+    /// 選んだコマの境界（ページとどの境界か）。`picked` と同時には選ばない
+    edge: Option<(u32, Place)>,
     /// 中央に見えている範囲（ページ上のmm）
     visible: Rect,
     /// ページ上のmmから、画面上の位置への変換
@@ -190,6 +193,7 @@ impl App {
             picture: None,
             wanted: None,
             picked: None,
+            edge: None,
             visible: Rect::ZERO,
             view: TSTransform::IDENTITY,
             fit: true,
@@ -587,7 +591,7 @@ impl Work {
         }
         let Some((sheet, base)) = &state.placed else { return };
         let from = on_page(self.view, pos);
-        let Some(grip) = sheet.grab(from, REACH / self.view.scaling, self.picked_id()) else { return };
+        let Some(grip) = sheet.grab(from, REACH / self.view.scaling, self.picked_id(), self.place()) else { return };
         self.grabbed = true;
         self.moving = Some(Moving {
             page: self.selected,
@@ -625,7 +629,8 @@ impl Work {
         let page = self.selected;
         let id = match grip {
             Grip::Balloon(id) | Grip::Tail(id) => id,
-            Grip::Image(_) | Grip::Border(_) => return self.save(ctx),
+            Grip::Image(_) => return self.save(ctx),
+            Grip::Border(border) | Grip::End(border, _) => return self.pick_border(ctx, border.place()),
         };
         let marks = self.pages.get(&page).map(|s| s.marks.as_slice()).unwrap_or_default();
         let Some(target) = marks.iter().find(|m| m.balloon() == Some(id)).map(|m| m.target.clone()) else {
@@ -660,6 +665,7 @@ impl Work {
         if saved {
             self.editing = None;
             self.picked = None;
+            self.edge = None;
         }
         saved
     }
@@ -722,6 +728,7 @@ impl Work {
         self.notice = None;
         self.told = None;
         self.moving = None;
+        self.edge = None;
         self.pending = None;
         // 見終わったページの強調は消す
         if let Some(old) = self.pages.get_mut(&self.selected) {
@@ -1037,6 +1044,8 @@ impl Work {
         let Some(editing) = &mut self.editing else {
             if let Some(id) = self.picked_id().map(str::to_owned) {
                 self.panel(ui, &id, window);
+            } else if let Some(border) = self.border() {
+                self.border_form(ui, &border);
             } else {
                 self.nothing(ui, window);
             }
@@ -1124,6 +1133,7 @@ impl Work {
             self.press(ui, ui.available_rect_before_wrap());
         }
         let id = self.picked_id().map(str::to_owned);
+        let (place, border) = (self.place(), self.border());
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => {
@@ -1185,13 +1195,19 @@ impl Work {
                 let handle = |tip: [f32; 2]| {
                     painter.circle(tip.into(), REACH * px, Color32::WHITE, egui::Stroke::new(2.0 * px, PICKED));
                 };
+                // 選んだ境界。端の印をつかむと傾く
+                if let Some(border) = &border {
+                    line(border.line, PICKED, 3.0);
+                    border.line.into_iter().for_each(handle);
+                }
                 // 絵は少し遅れて描き直されるので、枠と印を先に動かす
                 let shifted = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
                 if let Some((sheet, grip, by)) = moving {
                     match grip {
                         Grip::Balloon(id) => _ = sheet.rect(id).map(|r| frame(shift(r, by), PICKED, 3.0)),
                         Grip::Tail(id) => _ = sheet.tip(id).map(|tip| handle(shifted(tip, by))),
-                        Grip::Border(border) => line(border.line.map(|p| shifted(p, by)), PICKED, 3.0),
+                        // 上で、動かした先に出してある
+                        Grip::Border(_) | Grip::End(..) => {}
                         Grip::Image(_) => _ = picked.map(|r| frame(r, PICKED, 3.0)),
                     }
                     return;
@@ -1211,14 +1227,19 @@ impl Work {
                     None => sheet.panel_at(p) == Some(&m.target),
                 };
                 hovered = state.marks.iter().find(found);
-                grip = sheet.grab(p, REACH * px, id.as_deref()).filter(|_| !state.stale);
+                grip = sheet.grab(p, REACH * px, id.as_deref(), place).filter(|_| !state.stale);
                 match &grip {
                     _ if !idle => {}
                     Some(Grip::Border(border)) => line(border.line, PICKED, 2.0),
+                    Some(Grip::End(..)) => {}
                     _ => _ = hovered.map(|m| frame(m.rect, Color32::from_black_alpha(90), 1.0)),
                 }
             })
             .response;
+        let on_border = match &grip {
+            Some(Grip::Border(border) | Grip::End(border, _)) => Some(border.place()),
+            _ => None,
+        };
         let clicked = response.clicked().then(|| hovered.map(|m| m.target.clone()));
         if response.double_clicked() {
             self.fit = true;
@@ -1226,8 +1247,10 @@ impl Work {
             self.fit = false;
         }
         let icon = |grip: &Grip| match grip {
-            Grip::Border(Border { between: None, .. }) => CursorIcon::ResizeVertical,
-            Grip::Border(_) => CursorIcon::ResizeHorizontal,
+            Grip::Border(Border { between: None, .. }) | Grip::End(Border { between: None, .. }, _) => {
+                CursorIcon::ResizeVertical
+            }
+            Grip::Border(_) | Grip::End(..) => CursorIcon::ResizeHorizontal,
             _ => CursorIcon::Move,
         };
         if let Some((_, grip, _)) = moving {
@@ -1236,7 +1259,10 @@ impl Work {
             ui.ctx().set_cursor_icon(icon(grip));
         }
         if idle && matches!(grip, Some(Grip::Border(_))) {
-            response = response.on_hover_text_at_pointer("ドラッグすると、コマの境界を動かせます");
+            let about = "ドラッグすると、コマの境界を動かせます。クリックすると、角度と空白を変えられます";
+            response = response.on_hover_text_at_pointer(about);
+        } else if idle && matches!(grip, Some(Grip::End(..))) {
+            response = response.on_hover_text_at_pointer("ドラッグすると、境界を傾けられます");
         } else if let Some(mark) = hovered.filter(|m| idle && m.target.rsplit('/').next() != id.as_deref()) {
             // 選んだものは右に出ているので、重ねて隠さない
             let text = match &mark.text {
@@ -1257,6 +1283,7 @@ impl Work {
             self.worker.tell(Request::Look(self.selected, dpi));
         }
         match clicked {
+            Some(_) if on_border.is_some() => _ = on_border.map(|place| self.pick_border(ui.ctx(), place)),
             Some(Some(target)) if target.contains('/') => self.edit(ui.ctx(), self.selected, &target),
             Some(target) => {
                 if self.leave(ui.ctx()) {
@@ -2154,6 +2181,84 @@ mod tests {
         }
         assert!((bottom(&s) - start - 30.0).abs() < 0.5);
         assert!(page(&s.app, 1).changes.is_empty() && s.work().fit);
+    }
+
+    #[test]
+    fn fine_values_stay_when_only_looking() {
+        let work = testing::Work::new("look");
+        let gray = Rendered { width: 300, height: 100, dpi: 72.0, rgb: vec![128; 300 * 100 * 3] };
+        gray.save_png(&work.0.join("cut.png")).unwrap();
+        // 画面のつまみの刻みに合わない値
+        let source = PAGE
+            .replacen("id = \"p1\"", "id = \"p1\"\nimage = \"cut.png\"\nzoom = 1.125", 1)
+            .replacen("id = \"b1\"", "id = \"b1\"\nfont_scale = 0.42", 1)
+            .replacen("id = \"b2\"", "id = \"b2\"\nshape = \"none\"\nangle = 7.3\nfont_scale = 2.03", 1)
+            .replace("panels = [\"p1\", \"p2\"]", "panels = [\"p1\", \"p2\"], lean = [7.7], gap_between = [31.3]");
+        work.write("pages/001.toml", &source);
+        let mut s = Screen::new(&work);
+        for target in ["p1/b1", "p2/b2"] {
+            s.edit(1, target);
+            assert!(s.find("文字の倍率").is_some() && s.work().moving.is_none(), "{target}");
+        }
+        let ctx = s.ctx.clone();
+        assert!(s.app.work.as_mut().unwrap().leave(&ctx));
+        s.app.work.as_mut().unwrap().picked = Some((1, "p1".into()));
+        (0..3).for_each(|_| s.send(vec![]));
+        assert!(s.find("拡大率").is_some());
+        assert!(s.app.work.as_mut().unwrap().pick_border(&ctx, (0, Some([1, 0]))));
+        (0..3).for_each(|_| s.send(vec![]));
+        assert!(s.find("コマの境界").is_some() && s.work().moving.is_none());
+        assert_eq!(file(&work, 1), source);
+    }
+
+    #[test]
+    fn border_is_tilted_and_spaced() {
+        let work = testing::Work::new("tilt");
+        let rows = "rows = [{ height = 1, panels = [\"p1\"] }, { height = 1, panels = [\"p2\"] }]";
+        let source = PAGE.replace("rows = [{ height = 1, panels = [\"p1\", \"p2\"] }]", rows);
+        work.write("pages/001.toml", &source);
+        let mut s = Screen::new(&work);
+        let place = (0, None);
+        let border = |s: &Screen| s.work().border().unwrap();
+        // 境界を押すと選ばれ、角度と空白の欄が出る
+        let middle = [s.center("p1")[0], page(&s.app, 1).rect_of("p1").unwrap()[3] + 3.0];
+        let pos = s.at(middle);
+        s.click(pos);
+        s.send(vec![]);
+        assert_eq!((s.work().place(), border(&s).gap), (Some(place), 6.0));
+        assert!(s.find("段の境界").is_some() && s.find("角度").is_some() && s.find("空白").is_some());
+        // 端をつかむと傾く
+        s.drag(border(&s).line[0], [0.0, 5.0]);
+        s.reread(1);
+        assert_eq!((read(&work, 1).layout.rows[0].slant, border(&s).tilt), (10.0, 10.0));
+        // つまみで空白を変えても、傾きは残る。動かしている間は保存しない
+        let slide =
+            |s: &mut Screen, gap| s.app.work.as_mut().unwrap().change_border(|sheet| sheet.space_border(place, gap));
+        slide(&mut s, 20.0);
+        assert_eq!((border(&s).gap, read(&work, 1).layout.rows[0].gap_below), (20.0, None));
+        s.send(vec![]);
+        // 読み直すまでの間に動かしても、前の変更を消さない
+        slide(&mut s, 1.0);
+        s.reread(1);
+        let row = read(&work, 1).layout.rows[0].clone();
+        assert_eq!((row.slant, row.gap_below), (10.0, Some(20.0)));
+        // 同じ段を先に書き換えられていたら、上書きしない
+        slide(&mut s, 0.0);
+        let by_ai = file(&work, 1).replace("slant = 10", "slant = 4");
+        work.write("pages/001.toml", &by_ai);
+        s.send(vec![]);
+        assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::CHANGED)));
+        s.reread(1);
+        // 押すだけで元に戻せる
+        for name in ["まっすぐにする", "いつもの空白（6mm）に戻す"] {
+            s.push(name);
+            s.reread(1);
+            s.send(vec![]);
+        }
+        assert_eq!(file(&work, 1), source);
+        // ほかのものを選ぶと、境界は選ばれなくなる
+        s.edit(1, "p1/b1");
+        assert!(s.work().place().is_none() && s.work().border().is_none());
     }
 
     #[test]

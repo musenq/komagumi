@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::Edit;
-use crate::manuscript::{Direction, Edge, Page, PageSetup};
+use crate::manuscript::{Direction, Edge, Page, PageSetup, Row};
 
 pub type Point = [f32; 2];
 
@@ -89,7 +89,25 @@ pub struct Border {
     pub line: Line,
     /// 1mmぶんの、`height` か `widths` の値
     pub per_mm: f32,
+    /// 傾き（mm）。段の境界なら `slant`、コマの境界なら `lean`
+    pub tilt: f32,
+    /// 傾きを測る長さ（mm）。この長さの端から端までで、`tilt` だけずれる
+    pub span: f32,
+    /// 傾けるときに動かない点
+    pub pivot: Point,
+    /// すき間の幅（mm）
+    pub gap: f32,
 }
+
+impl Border {
+    /// どの境界か
+    pub fn place(&self) -> Place {
+        (self.row, self.between)
+    }
+}
+
+/// 境界の `row` と `between`
+pub type Place = (usize, Option<[usize; 2]>);
 
 fn cross(a: Line, b: Line) -> Point {
     let (d1, d2) = ([a[1][0] - a[0][0], a[1][1] - a[0][1]], [b[1][0] - b[0][0], b[1][1] - b[0][1]]);
@@ -105,6 +123,11 @@ fn shift(l: Line, dx: f32, dy: f32) -> Line {
 /// 上下左右の辺から、左上から時計回りの4つの頂点を求める
 fn quad(t: Line, b: Line, l: Line, r: Line) -> [Point; 4] {
     [cross(t, l), cross(t, r), cross(b, r), cross(b, l)]
+}
+
+/// 上、下、左、右の辺の長さ。傾けすぎて辺が入れ替わると、負になる
+pub fn sides([tl, tr, br, bl]: [Point; 4]) -> [f32; 4] {
+    [tr[0] - tl[0], br[0] - bl[0], bl[1] - tl[1], br[1] - tr[1]]
 }
 
 /// 断ち切りの辺は、枠線が塗り足しの内側に残らないよう少し外まで延ばす
@@ -126,7 +149,9 @@ fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeM
     let rows = &page.layout.rows;
     let last = rows.len().saturating_sub(1);
 
-    let usable = bottom - top - setup.gutter.rows * last as f32;
+    let gutter = page.layout.gutter(setup);
+    let below = |row: &Row| row.gap_below.unwrap_or(gutter.rows);
+    let usable = bottom - top - rows.iter().take(last).map(below).sum::<f32>();
     let total: f32 = rows.iter().map(|r| r.height).sum();
     let outer = setup.bleed + OVERSHOOT;
 
@@ -140,7 +165,9 @@ fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeM
 
         let n = row.panels.len();
         let widths = row.widths.clone().unwrap_or_else(|| vec![1.0; n]);
-        let free = right - left - setup.gutter.panels * (n - 1) as f32;
+        // 境界の番号も読む順で数える
+        let between = |i: usize| row.gap_between.get(i).copied().unwrap_or(gutter.panels);
+        let free = right - left - (0..n - 1).map(between).sum::<f32>();
         let sum: f32 = widths.iter().sum();
         let (row_top, row_bottom) = (upper[0][1].min(upper[1][1]), lower[0][1].max(lower[1][1]));
 
@@ -154,12 +181,11 @@ fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeM
         for (k, &j) in order.iter().enumerate() {
             x += free * widths[j] / sum;
             let end = k + 1 == n;
-            // 境界の番号も読む順で数える
-            let lean = match setup.direction {
-                _ if end => 0.0,
-                Direction::Rtl => row.lean.get(j.wrapping_sub(1)).copied().unwrap_or(0.0),
-                Direction::Ltr => row.lean.get(j).copied().unwrap_or(0.0),
+            let border = match setup.direction {
+                Direction::Rtl => j.wrapping_sub(1),
+                Direction::Ltr => j,
             };
+            let lean = if end { 0.0 } else { row.lean.get(border).copied().unwrap_or(0.0) };
             let edge: Line = [[x + lean / 2.0, row_top], [x - lean / 2.0, row_bottom]];
 
             let id = &row.panels[j];
@@ -188,31 +214,49 @@ fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeM
                 }
             }
             let clip = quad(t, b, l, r);
-            let [tl, tr, br, bl] = clip;
-            // 傾けすぎて辺が入れ替わると、形がねじれる
-            if ![tr[0] - tl[0], br[0] - bl[0], bl[1] - tl[1], br[1] - tr[1]].iter().all(|len| *len > 1.0) {
+            if !sides(clip).iter().all(|len| *len > 1.0) {
                 found.push(Diagnostic::new(
                     Rule::PanelCollapsed,
                     id,
                     "コマがつぶれています",
-                    "段の高さ、slant、lean を見直してください",
+                    "段の高さ、傾き（slant、lean）、空白（gutter、gap_below、gap_between）を見直してください",
                 ));
             }
             out.insert(id.clone(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });
 
             if let (false, Some(&right)) = (end, order.get(k + 1)) {
-                let line = shift(edge, setup.gutter.panels / 2.0, 0.0);
-                borders.push(Border { row: i, between: Some([j, right]), line, per_mm: sum / free });
+                let gap = between(border);
+                let middle = shift(edge, gap / 2.0, 0.0);
+                borders.push(Border {
+                    row: i,
+                    between: Some([j, right]),
+                    // 段の傾きに合わせて、コマのある所だけにする
+                    line: [cross(upper, middle), cross(lower, middle)],
+                    per_mm: sum / free,
+                    tilt: lean,
+                    span: row_bottom - row_top,
+                    pivot: [x + gap / 2.0, (row_top + row_bottom) / 2.0],
+                    gap,
+                });
+                side = shift(edge, gap, 0.0);
+                x += gap;
             }
-            side = shift(edge, setup.gutter.panels, 0.0);
-            x += setup.gutter.panels;
         }
         if i != last {
-            let line = shift(lower, 0.0, setup.gutter.rows / 2.0);
-            borders.push(Border { row: i, between: None, line, per_mm: total / usable });
+            let gap = below(row);
+            borders.push(Border {
+                row: i,
+                between: None,
+                line: shift(lower, 0.0, gap / 2.0),
+                per_mm: total / usable,
+                tilt: slant,
+                span: right - left,
+                pivot: [(left + right) / 2.0, y + gap / 2.0],
+                gap,
+            });
+            upper = shift(lower, 0.0, gap);
+            y += gap;
         }
-        upper = shift(lower, 0.0, setup.gutter.rows);
-        y += setup.gutter.rows;
     }
     for p in &page.panels {
         if let Some(points) = &p.polygon {
@@ -261,6 +305,42 @@ mod tests {
         let (a, b) = (&p["p1"].clip.0, &p["p2"].clip.0);
         assert!(a[3][1] > a[2][1], "左が下がる");
         assert!((b[0][1] - a[3][1] - 6.0).abs() < 0.01 && (b[1][1] - a[2][1] - 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn each_gap_can_be_set() {
+        let rows = |more: &str| {
+            format!("{{ height = 1, panels = [\"p1\", \"p2\"]{more} }}, {{ height = 1, panels = [\"p3\"] }}")
+        };
+        let gaps = |book: &str, page: &str, more: &str| {
+            let book = parse_book(&format!("schema = 1\n{book}"), "b").unwrap();
+            let panels = "[[panel]]\nid = \"p1\"\n[[panel]]\nid = \"p2\"\n[[panel]]\nid = \"p3\"\n";
+            let source = format!("schema = 1\n[layout]\n{page}\nrows = [{}]\n{panels}", rows(more));
+            let page = parse_page(&source, "p", &book).unwrap();
+            let p = panels_of(&page, &book.page, &mut vec![]);
+            let [a, b, c] = ["p1", "p2", "p3"].map(|id| p[id].frame.bounds());
+            // 外側の辺は、空白を変えても動かない
+            close([a[1], a[2], b[0], c[3]], [14.0, 169.0, 13.0, 243.0]);
+            let found: Vec<_> = borders(&page, &book.page).iter().map(|b| b.gap).collect();
+            let shown = [a[0] - b[2], c[1] - a[3]];
+            assert!((shown[0] - found[0]).abs() < 0.01 && (shown[1] - found[1]).abs() < 0.01, "{shown:?} {found:?}");
+            found
+        };
+        assert_eq!(gaps("", "", ""), [3.0, 6.0]);
+        assert_eq!(gaps("[page]\ngutter = { rows = 8, panels = 4 }", "gutter = { rows = 2 }", ""), [4.0, 2.0]);
+        assert_eq!(gaps("", "gutter = { rows = 2, panels = 1 }", ", gap_below = 15"), [1.0, 15.0]);
+        assert_eq!(gaps("", "", ", gap_below = 0, gap_between = [0]"), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn gaps_are_counted_in_reading_order() {
+        let row = "{ height = 1, panels = [\"p1\", \"p2\", \"p3\"], gap_between = [0, 10] }";
+        for (book, sign) in [("", 1.0), ("[page]\ndirection = \"ltr\"", -1.0)] {
+            let p = build(book, row, "").0;
+            let [a, b, c] = ["p1", "p2", "p3"].map(|id| p[id].frame.bounds());
+            let gap = |x: [f32; 4], y: [f32; 4]| if sign > 0.0 { x[0] - y[2] } else { y[0] - x[2] };
+            assert!(gap(a, b).abs() < 0.01 && (gap(b, c) - 10.0).abs() < 0.01, "{a:?} {b:?} {c:?}");
+        }
     }
 
     #[test]

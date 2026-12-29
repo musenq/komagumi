@@ -17,6 +17,10 @@ pub(super) enum Act {
     /// ページに直接置く、題名などの文字
     AddTitle,
     AddPanel(String, Edge),
+    /// 境界の傾きをなくす
+    Straighten(Place),
+    /// 境界の空白を、書いていないときの値に戻す
+    UsualGap(Place),
     Remove(String),
 }
 
@@ -38,6 +42,18 @@ const EDGES: [(Edge, &str); 4] = [(Edge::Top, "上"), (Edge::Bottom, "下"), (Ed
 
 fn set(id: &str, values: Vec<(&'static str, Value)>) -> Edit {
     Edit::Set { target: id.into(), values: values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect() }
+}
+
+/// 値を選ぶつまみ
+pub(super) fn slider<'a>(
+    value: &'a mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f64,
+    name: &str,
+) -> egui::Slider<'a> {
+    // 書いてある値は、刻みに合わなくても、動かすまで変えない。初めの設定では、出しただけで丸められる
+    let clamping = egui::SliderClamping::Edits;
+    egui::Slider::new(value, range).step_by(step).clamping(clamping).update_while_editing(false).text(name)
 }
 
 impl Work {
@@ -80,6 +96,8 @@ impl Work {
             Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
             Act::AddTitle => sheet.add_title(TITLE).map(|a| (a.edits, a.id)).unzip(),
             Act::AddPanel(panel, side) => sheet.add_panel(panel, *side).map(|a| (a.edits, a.id)).unzip(),
+            Act::Straighten(place) => (sheet.tilt_border(*place, 0.0).map(|e| vec![e]), None),
+            Act::UsualGap(place) => (sheet.space_border(*place, sheet.usual_gap(*place)).map(|e| vec![e]), None),
             Act::Remove(id) if base.balloons.iter().any(|b| b.id == *id) => (Some(sheet.remove_balloon(id)), None),
             Act::Remove(id) => (sheet.remove_panel(id), None),
         };
@@ -117,7 +135,7 @@ impl Work {
     }
 
     /// つまみを動かしている間、絵で確かめる。離したら保存する
-    fn preview(&mut self, edit: Edit) {
+    pub(super) fn preview(&mut self, edit: Edit) {
         let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let drag = Some(Drag { edit, by: [0.0; 2] });
         match self.moving.as_mut().filter(|m| m.held.is_none() && !m.saved) {
@@ -137,7 +155,7 @@ impl Work {
         }
     }
 
-    fn settle_preview(&mut self, ui: &egui::Ui) {
+    pub(super) fn settle_preview(&mut self, ui: &egui::Ui) {
         if self.moving.as_ref().is_some_and(|m| m.held.is_none()) && !ui.input(|i| i.pointer.any_down()) {
             self.settle();
         }
@@ -176,11 +194,7 @@ impl Work {
                 change("flip", if flip { json!(true) } else { Value::Null });
             }
             let mut value = self.previewed(id, "zoom").unwrap_or(zoom);
-            let slider = egui::Slider::new(&mut value, 1.0..=MAX_ZOOM.max(zoom))
-                .step_by(0.01)
-                .update_while_editing(false)
-                .text("拡大率");
-            zoomed = ui.add(slider).changed().then_some(value);
+            zoomed = ui.add(slider(&mut value, 1.0..=MAX_ZOOM.max(zoom), 0.01, "拡大率")).changed().then_some(value);
             ui.weak("ページの上で絵をドラッグすると、見せる位置を動かせます。拡大率が1のときは、コマからはみ出している向きにだけ動きます");
         }
 
@@ -272,11 +286,11 @@ impl Work {
             }
         });
         let mut scale = self.previewed(&id, "font_scale").unwrap_or(balloon.font_scale);
-        let slider = egui::Slider::new(&mut scale, 0.5..=balloon.font_scale.max(2.0))
-            .step_by(0.05)
-            .update_while_editing(false)
-            .text("文字の倍率");
-        let mut slid = ui.add(slider).changed().then(|| ("font_scale", komagumi_core::edit::round(scale, 2)));
+        let range = balloon.font_scale.min(0.5)..=balloon.font_scale.max(2.0);
+        let mut slid = ui
+            .add(slider(&mut scale, range, 0.05, "文字の倍率"))
+            .changed()
+            .then(|| ("font_scale", komagumi_core::edit::round(scale, 2)));
         let mut horizontal = balloon.horizontal;
         if ui.checkbox(&mut horizontal, "横書き").changed() {
             act = Some(Act::Set(id.clone(), vec![("horizontal", if horizontal { json!(true) } else { Value::Null })]));
@@ -284,12 +298,11 @@ impl Work {
         if balloon.shape == Shape::None {
             let mut angle = self.previewed(&id, "angle").unwrap_or(balloon.angle);
             let most = balloon.angle.abs().max(90.0);
-            let slider = egui::Slider::new(&mut angle, -most..=most)
-                .step_by(1.0)
-                .suffix("°")
-                .update_while_editing(false)
-                .text("傾き");
-            if ui.add(slider).on_hover_text("右に動かすと、時計回りに傾きます").changed() {
+            if ui
+                .add(slider(&mut angle, -most..=most, 1.0, "傾き").suffix("°"))
+                .on_hover_text("右に動かすと、時計回りに傾きます")
+                .changed()
+            {
                 slid = Some(("angle", komagumi_core::edit::round(angle, 0)));
             }
         }
@@ -371,6 +384,7 @@ impl Work {
         ui.weak("フキダシをクリックすると、セリフや形を直せます");
         ui.weak("コマをクリックすると、絵を入れたり、フキダシやコマを足したりできます");
         ui.weak("フキダシとコマの境界は、ドラッグで動かせます");
+        ui.weak("コマの境界をクリックすると、角度と空白を変えられます");
         ui.add_space(8.0);
         let title = ui.button("題名などの文字を足す");
         if title.on_hover_text("コマの中ではなく、ページに直接、横書きの文字を置きます").clicked()

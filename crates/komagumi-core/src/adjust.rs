@@ -1,5 +1,6 @@
 //! 画面でつかんで動かした結果を、原稿の編集命令に変える。
 
+mod borders;
 mod parts;
 
 use serde_json::{Map, Value, json};
@@ -8,7 +9,7 @@ use crate::Page;
 use crate::compose::Arrangement;
 use crate::edit::{Edit, round};
 use crate::fit::Fit;
-use crate::layout::{Border, Line, Point, Polygon, borders};
+use crate::layout::{Border, Line, Place, Point, Polygon, borders};
 use crate::manuscript::{Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
 
 pub use parts::Added;
@@ -27,6 +28,8 @@ pub enum Grip {
     /// コマの中の絵
     Image(String),
     Border(Border),
+    /// コマの境界の端。傾きを変える。`line` の何番目の点か
+    End(Border, usize),
 }
 
 /// 動かした結果
@@ -44,6 +47,8 @@ pub struct Sheet {
     /// 下から描く順
     balloons: Vec<BalloonSpot>,
     borders: Vec<Border>,
+    page: Page,
+    setup: PageSetup,
     /// 原稿に書いてある `layout.rows`
     rows: Value,
     /// 右から左へ読むか
@@ -109,6 +114,8 @@ impl Sheet {
             panels: panels.collect(),
             balloons: balloons.collect(),
             borders: borders(page, setup),
+            page: page.clone(),
+            setup: setup.clone(),
             rows: source["layout"]["rows"].clone(),
             rtl: setup.direction == Direction::Rtl,
             whole: a.page.frame.clone(),
@@ -148,11 +155,17 @@ impl Sheet {
         self.panel(panel).filter(|p| p.fit.is_some()).map(|p| p.zoom)
     }
 
-    /// `p` にあるもの。上にあるものを先に選ぶ。しっぽの先と絵は、`selected` のものだけをつかめる
+    /// `p` にあるもの。上にあるものを先に選ぶ。しっぽの先と絵は `selected` のもの、
+    /// 境界の端は `border` のものだけをつかめる
     ///
     /// `reach` は、点や線をつかめる近さ（mm）
-    pub fn grab(&self, p: Point, reach: f32, selected: Option<&str>) -> Option<Grip> {
+    pub fn grab(&self, p: Point, reach: f32, selected: Option<&str>, border: Option<Place>) -> Option<Grip> {
         let near = |a: Point| (a[0] - p[0]).hypot(a[1] - p[1]) <= reach * 1.5;
+        if let Some(b) = border.and_then(|b| self.border(b))
+            && let Some(end) = b.line.iter().position(|a| near(*a))
+        {
+            return Some(Grip::End(b.clone(), end));
+        }
         if let Some(b) = selected.and_then(|id| self.balloon(id)).filter(|b| b.tip.is_some_and(near)) {
             return Some(Grip::Tail(b.id.clone()));
         }
@@ -198,6 +211,7 @@ impl Sheet {
                 Some(set(id, [("focus", pair(fit.moved(by)))]))
             }
             Grip::Border(border) => return self.move_border(border, by),
+            Grip::End(border, end) => Some(self.turn_border(border, *end, by)?),
         };
         Some(Drag { edit: edit?, by })
     }
@@ -358,7 +372,7 @@ text = "やあ"
         let (a, sheet) = placed(SOURCE);
         let [x, y] = a.balloons[0].center;
         let from = [x + 2.0, y - 3.0];
-        let grip = sheet.grab(from, 1.0, None).unwrap();
+        let grip = sheet.grab(from, 1.0, None, None).unwrap();
         assert_eq!(grip, Grip::Balloon("b1".into()));
         let edit = sheet.drag(&grip, from, [from[0] - 12.5, from[1] + 20.0]).unwrap().edit;
         let moved = apply(SOURCE, &[edit]).unwrap();
@@ -373,8 +387,8 @@ text = "やあ"
     fn tail_is_grabbed_only_on_the_selected_balloon() {
         let (a, sheet) = placed(SOURCE);
         let tip = a.balloons[0].tip.unwrap();
-        assert_eq!(sheet.grab(tip, 1.0, None), None);
-        let grip = sheet.grab(tip, 1.0, Some("b1")).unwrap();
+        assert_eq!(sheet.grab(tip, 1.0, None, None), None);
+        let grip = sheet.grab(tip, 1.0, Some("b1"), None).unwrap();
         assert_eq!(grip, Grip::Tail("b1".into()));
         let to = [tip[0] + 15.0, tip[1] - 4.0];
         let (b, _) = placed(&apply(SOURCE, &[sheet.drag(&grip, tip, to).unwrap().edit]).unwrap());
@@ -398,7 +412,7 @@ text = "やあ"
         let (a, sheet) = placed(SOURCE);
         let line = sheet.borders.iter().find(|b| b.between.is_none()).unwrap().line;
         let from = [(line[0][0] + line[1][0]) / 2.0, (line[0][1] + line[1][1]) / 2.0];
-        let grip = sheet.grab(from, 1.0, None).unwrap();
+        let grip = sheet.grab(from, 1.0, None, None).unwrap();
         let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0] + 9.0, from[1] - 15.0]).unwrap().edit]).unwrap();
         assert!(moved.contains("# 上の段") && moved.contains("slant = 8"), "{moved}");
         let (b, _) = placed(&moved);
@@ -421,7 +435,7 @@ text = "やあ"
             let (a, sheet) = placed(&source);
             let line = sheet.borders.iter().find(|b| b.between.is_some()).unwrap().line;
             let from = [line[0][0], (line[0][1] + line[1][1]) / 2.0];
-            let grip = sheet.grab(from, 1.0, None).unwrap();
+            let grip = sheet.grab(from, 1.0, None, None).unwrap();
             let (b, _) =
                 placed(&apply(&source, &[sheet.drag(&grip, from, [from[0] + 12.0, 0.0]).unwrap().edit]).unwrap());
             let side = |a: &Arrangement| {
@@ -438,15 +452,7 @@ text = "やあ"
         let fit = Some(Fit::new([2000.0, 2400.0], &clip, focus, zoom, flip));
         let panels =
             vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom, bleed: vec![], keepout: vec![] }];
-        Sheet {
-            panels,
-            balloons: vec![],
-            borders: vec![],
-            rows: Value::Null,
-            rtl: true,
-            whole: Polygon(vec![]),
-            header: Polygon(vec![]),
-        }
+        Sheet { panels, balloons: vec![], borders: vec![], ..placed(SOURCE).1 }
     }
 
     fn written(drag: &Drag) -> Point {
@@ -458,8 +464,8 @@ text = "やあ"
     fn image_follows_the_pointer() {
         for flip in [false, true] {
             let sheet = with_image([0.5, 0.5], 2.0, flip);
-            assert_eq!(sheet.grab([60.0, 50.0], 1.0, None), None);
-            let grip = sheet.grab([60.0, 50.0], 1.0, Some("p1")).unwrap();
+            assert_eq!(sheet.grab([60.0, 50.0], 1.0, None, None), None);
+            let grip = sheet.grab([60.0, 50.0], 1.0, Some("p1"), None).unwrap();
             let seen = sheet.panels[0].fit.unwrap().to_image([60.0, 50.0]);
             let focus = written(&sheet.drag(&grip, [60.0, 50.0], [72.0, 43.0]).unwrap());
             let next = with_image(focus, 2.0, flip);

@@ -1,0 +1,88 @@
+//! 選んだコマの境界の、角度と空白を変える。
+
+use super::parts::slider;
+use super::*;
+
+/// つまみで選べる角度（度）と空白（mm）の上限
+const MAX_ANGLE: f32 = 45.0;
+const MAX_GAP: f32 = 30.0;
+
+impl Work {
+    /// 選んでいる境界。見ているページのものだけ
+    pub(super) fn place(&self) -> Option<Place> {
+        self.edge.filter(|e| e.0 == self.selected).map(|e| e.1)
+    }
+
+    pub(super) fn pick_border(&mut self, ctx: &egui::Context, place: Place) -> bool {
+        let left = self.leave(ctx);
+        if left {
+            self.edge = Some((self.selected, place));
+        }
+        left
+    }
+
+    /// 選んでいる境界の今の形。動かしている間と、読み直すまでは、動かした先の形
+    pub(super) fn border(&self) -> Option<Border> {
+        let place = self.place()?;
+        let moving = self.moving.as_ref().filter(|m| m.page == self.selected);
+        moving
+            .and_then(|m| m.sheet.border_after(&m.drag.as_ref()?.edit, place))
+            .or_else(|| self.pages.get(&self.selected)?.placed.as_ref()?.0.border(place).cloned())
+    }
+
+    /// つまみを動かしている間、絵で確かめる。段の並びをまとめて書き換えるので、古い配置からは作らない
+    pub(super) fn change_border(&mut self, edit: impl Fn(&Sheet) -> Option<Edit>) {
+        let Some(state) = self.pages.get(&self.selected).filter(|s| s.fresh() && !s.stale) else { return };
+        let edit = match &self.moving {
+            // つまみを動かし始めたときの配置を使い続け、その間の書き換えに気付けるようにする
+            Some(m) if m.held.is_none() && !m.saved => edit(&m.sheet),
+            Some(_) => None,
+            None => state.placed.as_ref().and_then(|(sheet, _)| edit(sheet)),
+        };
+        if let Some(edit) = edit {
+            self.preview(edit);
+        }
+    }
+
+    pub(super) fn border_form(&mut self, ui: &mut egui::Ui, border: &Border) {
+        let place = border.place();
+        let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
+        let usual = sheet.usual_gap(place);
+        let (name, between) = match sheet.beside(place) {
+            Some([left, right]) => ("コマの境界", format!("{left} と {right} の間")),
+            None => ("段の境界", format!("{}段目と{}段目の間", place.0 + 1, place.0 + 2)),
+        };
+        ui.label(RichText::new(name).strong());
+        ui.label(format!("{}ページ {between}", self.selected));
+        ui.add_space(6.0);
+
+        let mut angle = (border.tilt / border.span).atan().to_degrees();
+        let most = angle.abs().max(MAX_ANGLE);
+        let turned = ui.add(slider(&mut angle, -most..=most, 0.5, "角度").suffix("°"));
+        if turned.on_hover_text("右に動かすと「／」、左に動かすと「＼」の向きに傾きます").changed()
+        {
+            let tilt = angle.to_radians().tan() * border.span;
+            self.change_border(|sheet| sheet.tilt_border(place, tilt));
+        }
+        let mut gap = border.gap;
+        let spaced = ui.add(slider(&mut gap, 0.0..=border.gap.max(MAX_GAP), 0.5, "空白").suffix("mm"));
+        if spaced.on_hover_text("0にすると、コマがくっつきます").changed() {
+            self.change_border(|sheet| sheet.space_border(place, gap));
+        }
+        let mut act = None;
+        ui.horizontal_wrapped(|ui| {
+            if border.tilt != 0.0 && ui.button("まっすぐにする").clicked() {
+                act = Some(Act::Straighten(place));
+            }
+            if (border.gap - usual).abs() > 0.05 && ui.button(format!("いつもの空白（{usual}mm）に戻す")).clicked()
+            {
+                act = Some(Act::UsualGap(place));
+            }
+        });
+        ui.weak("ページの上で、線をドラッグすると位置を動かせ、端の丸い印をドラッグすると傾けられます");
+        self.settle_preview(ui);
+        if let Some(act) = act {
+            self.act(ui.ctx(), act);
+        }
+    }
+}

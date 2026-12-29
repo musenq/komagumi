@@ -24,7 +24,7 @@ direction = "rtl"        # rtl = 右から左へ読む / ltr
 border = 0.8             # 枠線の太さ
 border_color = "#000000" # 枠線の色。フキダシの線も同じ色になる
 margin = { top = 14, bottom = 14, left = 13, right = 13 }
-gutter = { rows = 6, panels = 3 }
+gutter = { rows = 6, panels = 3 } # コマの間の空白。rows = 段と段、panels = 同じ段のコマ
 background_color = "#ffffff" # 紙の色
 page_number = false      # ページ番号。true か { start = 1, position = "outer" }
 
@@ -189,12 +189,19 @@ text = """
 | `widths` | コマの幅の比。`panels` と同じ順。省略すると等分 |
 | `slant` | 下の境界の傾き（mm）。正の値で左が下がり、右が上がる。最後の段では無視 |
 | `lean` | コマの境界の傾き（mm）。正の値で「／」の向き。境界の数だけ書く |
+| `gap_below` | 次の段との間の空白（mm）。省略すると `gutter` の `rows`。最後の段では無視 |
+| `gap_between` | コマの間の空白（mm）。`lean` と同じ順に、境界の数だけ書く。省略した境界は `gutter` の `panels` |
+
+傾きは、角度ではなく、線の端から端までのずれを書く。B5の幅（余白を除いて156mm）なら、`slant = 10` で約4度。
+
+空白を0にすると、コマがくっついて線が1本になる。続けて起きる動きは `gap_between = [0]` でつなぎ、時間や場所が変わる所は `gap_below = 14` のように広げると、間が伝わる。広げたぶんは、ほかのコマが縮んで合わせる。
 
 段のほかに、`[layout]` には次の項目も書ける。
 
 | 項目 | 意味 | 省略時 |
 | --- | --- | --- |
 | `top` | 1段目の上に、余白のほかに空ける高さ（mm）。題名を置くときに使う（下の「題名」を参照） | `0` |
+| `gutter` | このページだけの空白。`{ rows = 4 }` のように、変えるほうだけ書ける | `komagumi.toml` の値 |
 | `background_color` | このページだけの紙の色。回想のページを `"#1e242c"` にするなど | `komagumi.toml` の値 |
 | `page_number` | `false` で、このページの番号を消す | `true` |
 

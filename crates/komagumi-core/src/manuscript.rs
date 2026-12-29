@@ -375,6 +375,9 @@ pub struct Layout {
     pub top: f32,
     /// このページだけの紙の色。省略すると `komagumi.toml` の `background_color`
     pub background_color: Option<Color>,
+    /// このページだけの、コマの間の空白（mm）。書かなかったほうは `komagumi.toml` の `gutter`
+    #[serde(default)]
+    pub gutter: PageGutter,
     /// このページに番号を入れるか。`komagumi.toml` の `page_number` を使うときだけ効く
     #[serde(default = "yes")]
     pub page_number: bool,
@@ -382,8 +385,27 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { rows: vec![], top: 0.0, background_color: None, page_number: true }
+        Self { rows: vec![], top: 0.0, background_color: None, gutter: PageGutter::default(), page_number: true }
     }
+}
+
+impl Layout {
+    /// このページの、境界ごとに書いていないときの空白
+    pub fn gutter(&self, setup: &PageSetup) -> Gutter {
+        Gutter {
+            rows: self.gutter.rows.unwrap_or(setup.gutter.rows),
+            panels: self.gutter.panels.unwrap_or(setup.gutter.panels),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageGutter {
+    /// 段と段の間
+    pub rows: Option<f32>,
+    /// 同じ段のコマの間
+    pub panels: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -401,6 +423,11 @@ pub struct Row {
     /// コマの間の境界の傾き（mm）。正の値で上端が右、下端が左に寄る
     #[serde(default)]
     pub lean: Vec<f32>,
+    /// この段と次の段の間の空白（mm）。0でくっつく。省略すると `gutter` の `rows`
+    pub gap_below: Option<f32>,
+    /// コマの間の空白（mm）。境界ごとに、読む順に書く。0でくっつく。書かなかった境界は `gutter` の `panels`
+    #[serde(default)]
+    pub gap_between: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -781,6 +808,15 @@ fn misplaced(message: &str) -> Option<String> {
             "{key} は、{BOOK_FILE} の [styles.名前] に書く項目です。フキダシには style = \"名前\" と書いてください"
         ));
     }
+    match key {
+        "gap_below" | "gap_between" => return Some(format!("{key} は、layout.rows の段の中に書いてください")),
+        "gutter" => {
+            return Some(format!(
+                "gutter は、[layout] か {BOOK_FILE} の [page] に書いてください。1か所だけ変えるなら、段に gap_below か gap_between と書きます"
+            ));
+        }
+        _ => {}
+    }
     ["background_color", "page_number"].contains(&key).then(|| format!("{key} は [layout] に書いてください"))
 }
 
@@ -836,6 +872,10 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     if !(0.0..usable).contains(&page.layout.top) {
         return Err(invalid(path, format!("layout.top は、0以上で{usable}mmより小さい数にしてください")));
     }
+    let gutter = page.layout.gutter(setup);
+    if ![gutter.rows, gutter.panels].iter().all(|v| v.is_finite() && *v >= 0.0) {
+        return Err(invalid(path, "layout.gutter の rows と panels は、0以上の数（mm）にしてください"));
+    }
     let mut placed = HashSet::new();
     for (i, row) in page.layout.rows.iter().enumerate() {
         let at = format!("layout.rows の{}段目", i + 1);
@@ -852,6 +892,13 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         }
         if row.lean.len() >= row.panels.len() {
             return Err(invalid(path, format!("{at}: lean はコマの境界の数（{}個）までです", row.panels.len() - 1)));
+        }
+        if row.gap_between.len() >= row.panels.len() {
+            let borders = row.panels.len() - 1;
+            return Err(invalid(path, format!("{at}: gap_between はコマの境界の数（{borders}個）までです")));
+        }
+        if !row.gap_below.iter().chain(&row.gap_between).all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(invalid(path, format!("{at}: gap_below と gap_between は0以上の数（mm）にしてください")));
         }
         for id in &row.panels {
             if !page.panels.iter().any(|p| &p.id == id) {
