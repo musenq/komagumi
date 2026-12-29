@@ -22,20 +22,59 @@
 
 ## 2. インストール
 
-今は、Rustを使って自分でビルドします。
+[ダウンロードのページ](https://github.com/musenq/komagumi/releases)から、使うPCに合うファイルをダウンロードします。
 
-1. [Rust](https://rustup.rs/)を入れます。Windowsでは、Visual StudioのC++ビルドツールも案内に従って入れます
-2. komagumiのリポジトリを手元に取得し、そのフォルダで次を実行します
+| PC | ファイル |
+| --- | --- |
+| Windows | `komagumi-（版）-windows-x64.zip` |
+| macOS（Intel、アップルシリコン） | `komagumi-（版）-macos.tar.gz` |
+| Linux（x64） | `komagumi-（版）-linux-x64.tar.gz` |
 
-   ```sh
-   cargo install --path crates/komagumi-cli
-   ```
+### Windows
 
-3. ターミナルを開き直し、版が表示されれば完了です
+1. ダウンロードしたファイルを右クリックして「すべて展開」を選びます
+2. できた `komagumi-（版）-windows-x64` フォルダの名前を `komagumi` に変え、`C:\Users\（自分の名前）` に移します。中に `komagumi.exe` があることを確かめてください
+3. スタートメニューで「環境変数」と入力し、「環境変数を編集」を開きます
+4. 上の一覧の `Path` を選んで「編集」を押し、「新規」で `C:\Users\（自分の名前）\komagumi` を足して、「OK」で閉じます
+5. PowerShellを新しく開き、次を実行します。1行目は、ダウンロードしたファイルに付く実行の制限を外すものです
 
-   ```sh
+   ```powershell
+   Unblock-File "$HOME\komagumi\komagumi.exe"
    komagumi --version
    ```
+
+`komagumi.exe` は、ダブルクリックしても使えません。いつもPowerShellから使います。
+
+### macOS
+
+1. ダウンロードしたファイルをダブルクリックして展開します
+2. ターミナルを開き、できたフォルダに移ります。`cd ` と打ってからフォルダをウィンドウに放り込むと、場所が入ります
+3. 次を実行します。1行目は、ダウンロードしたファイルに付く実行の制限を外すものです。途中でPCのパスワードを聞かれます
+
+   ```sh
+   xattr -d com.apple.quarantine komagumi
+   sudo mkdir -p /usr/local/bin
+   sudo cp komagumi /usr/local/bin/
+   komagumi --version
+   ```
+
+   1行目で `No such xattr` と出たら、制限は付いていないので、そのまま進めます
+
+### Linux
+
+ダウンロードした場所で、次を実行します。
+
+```sh
+tar -xzf komagumi-*-linux-x64.tar.gz
+sudo cp komagumi-*-linux-x64/komagumi /usr/local/bin/
+komagumi --version
+```
+
+どのPCでも、最後に `komagumi 0.1.0` のように版が表示されれば完了です。展開したフォルダには見本の絵があり、次の章で使います。
+
+### 自分でビルドする
+
+[Rust](https://rustup.rs/)があれば、komagumiのリポジトリのフォルダで `cargo install --path crates/komagumi-cli` を実行しても入れられます。
 
 ## 3. 最初の1ページを作る
 
@@ -65,7 +104,7 @@ cd my-manga
 
 ### コマを割って絵を入れる
 
-`assets/` に絵を4枚入れます。ここでは、komagumiのリポジトリの `examples/sample/assets/` にある `cut01.png` 〜 `cut04.png` をコピーします。
+`assets/` に絵を4枚入れます。ここでは、インストールのときに展開したフォルダの `sample/assets/` にある `cut01.png` 〜 `cut04.png` をコピーします（自分でビルドしたときは、リポジトリの `examples/sample/assets/` にあります）。
 
 `pages/001.toml` を開き、中身を全部消して、次のとおりに書き換えます。
 
@@ -263,7 +302,7 @@ komagumi check
 
 紙の大きさ、余白、書体は `komagumi.toml` で変えます。はじめの大きさはB5です。
 
-すべての項目と、検査で出る注意の一覧は、`komagumi format` で読めます。[同じ内容のページ](../crates/komagumi-core/src/format.md)もあります。コマンドの一覧は `komagumi --help` で表示します。
+すべての項目と、検査で出る注意の一覧は、`komagumi format` で読めます。コマンドの一覧は `komagumi --help` で表示します。
 
 原稿を書くときは、コマとフキダシの名前を重ねて描くと便利です。
 
@@ -275,7 +314,8 @@ komagumi render 1 --ids
 
 | 起きたこと | 直し方 |
 | --- | --- |
-| `komagumi` というコマンドがないと言われる | ターミナルを開き直す。だめなら、[2](#2-インストール)の `cargo install` が最後まで終わったか確かめる |
+| `komagumi` というコマンドがないと言われる | ターミナルを開き直す。だめなら、[2](#2-インストール)の手順を見直す。Windowsでは、`Path` に足した場所に `komagumi.exe` があるか確かめる |
+| 「開発元を確認できない」と止められる | [2](#2-インストール)の「実行の制限を外す」の行を実行する。komagumiには、開発元を証明する署名がまだ付いていない。Windowsの「スマート アプリ コントロール」が有効なPCでは、それでも動かないことがある |
 | 「作品（komagumi.toml）がありません」 | `cd` で作品フォルダに入るか、`-p` で作品フォルダを指定する |
 | 「pages/002.toml がありません」 | `komagumi add` でページを足す。ファイル名は `002.toml` のように3桁にする |
 | 「画像 … を読み込めません」 | ファイル名のつづりと、大文字・小文字を確かめる。画像は作品フォルダの中に置く |

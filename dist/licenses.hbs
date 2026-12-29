@@ -1,0 +1,22 @@
+komagumi に含まれるライブラリのライセンス
+==========================================
+
+komagumi 自身のライセンスは LICENSE-MIT と LICENSE-APACHE、内蔵フォントのライセンスは
+OFL-ShipporiAntique.txt と OFL-ZenKakuGothicNew.txt にあります。
+
+次のものも含みます。どちらも MIT License で使っています（条文は下の一覧と同じです）。
+
+- Rust 標準ライブラリ  Copyright (c) The Rust Project Contributors
+- musl（Linux版のみ）  Copyright (c) 2005-2020 Rich Felker, et al.
+
+{{#each licenses}}
+------------------------------------------------------------------------
+{{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

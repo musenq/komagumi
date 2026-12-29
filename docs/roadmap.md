@@ -15,7 +15,7 @@
 - [x] ページの追加（`komagumi add`）と、`komagumi.toml` の編集（`komagumi apply book`）。MCPしか使えないAIのアプリでも、1冊を最初から作れる
 - [x] 原稿形式のJSON Schema（`komagumi schema`）。読み込みに使う型から作り、見本と `format.md` の例で調べている
 - [x] [説明書](manual.md)。「最初の1ページを作る」の手順は、書いてあるとおりに進めて注意0件になることをテストで確かめている
-- [ ] Linux、Windows、macOS向けの配布
+- [ ] Linux、Windows、macOS向けの配布。タグをプッシュするとReleasesに下書きを作る仕組み（`release.yml`）を書いた。CIでの確認、Windowsでの試用、公開はこれから。署名は段階5
 
 ### 終わった作業：段階2
 

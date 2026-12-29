@@ -1,0 +1,102 @@
+# 配布するファイルを作る。
+# - v0.1.0 のようなタグをプッシュすると、GitHubのReleasesに下書きを作る。公開は人が画面で行う
+# - 手動で動かすと、ファイルを作って試すだけ（Actionsの画面から受け取れる）
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: タグと Cargo.toml の版が同じか確かめる
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "komagumi-cli").version')
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "::error::タグは $GITHUB_REF_NAME、Cargo.toml は $version です"; exit 1; }
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - run: cargo about generate --locked --fail -c dist/about.toml -m crates/komagumi-cli/Cargo.toml -o THIRD-PARTY.txt dist/licenses.hbs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notices
+          path: THIRD-PARTY.txt
+          if-no-files-found: error
+
+  build:
+    needs: notices
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # C言語の実行環境も本体に含め、ほかに何も入れずに動くようにする
+          - { os: windows-latest, platform: windows-x64, targets: x86_64-pc-windows-msvc, rustflags: "-C target-feature=+crt-static" }
+          # Intelとアップルシリコンの両方で動く1つのファイルにする
+          - { os: macos-latest, platform: macos, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          # Linuxの種類や版によらず動くよう、muslを使う
+          - { os: ubuntu-latest, platform: linux-x64, targets: x86_64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable && rustup target add ${{ matrix.targets }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: notices
+          path: target
+      - name: ビルドする
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked -p komagumi-cli --target "$target"
+          done
+          mkdir -p target/bin
+          if [[ $RUNNER_OS == macOS ]]; then
+            lipo -create -output target/bin/komagumi target/*-apple-darwin/release/komagumi
+            lipo -info target/bin/komagumi
+          else
+            cp target/${{ matrix.targets }}/release/komagumi* target/bin/ && rm -f target/bin/*.d target/bin/*.pdb
+          fi
+          ls -l target/bin
+      - name: まとめて、展開し直して動かす
+        run: dist/package.sh target/bin/komagumi${{ runner.os == 'Windows' && '.exe' || '' }} ${{ matrix.platform }} target/THIRD-PARTY.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          path: |
+            target/dist/*.zip
+            target/dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: komagumi-*
+          path: files
+          merge-multiple: true
+          skip-decompress: true
+      - name: 下書きを作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l files
+          test "$(ls files | wc -l)" -eq 3
+          gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag --title "komagumi $GITHUB_REF_NAME" \
+            --notes "使うPCに合うファイルをダウンロードして展開してください。入れ方と使い方は、中の manual.md にあります。"

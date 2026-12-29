@@ -8,9 +8,11 @@ AIと人が同じ原稿を扱えるマンガ組版ツール。イラストとセ
 
 初めて使う人は[説明書](docs/manual.md)へ。インストールから、最初の1ページ、AIへの頼み方、書き出しまでを順に説明しています。
 
-## ビルド
+## インストール
 
-[Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要です（rustupの案内に従えば入ります）。
+[Releases](https://github.com/musenq/komagumi/releases)から、Windows、macOS、Linux用のファイルをダウンロードできます。入れ方は[説明書](docs/manual.md#2-インストール)にあります。
+
+自分でビルドするには、[Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要です（rustupの案内に従えば入ります）。
 
 ```sh
 cargo install --path crates/komagumi-cli

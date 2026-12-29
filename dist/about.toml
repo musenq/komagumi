@@ -1,0 +1,10 @@
+# 配布物に入れる、ライブラリのライセンス一覧の設定（cargo-about）
+# ここにないライセンスのライブラリを足すと、配布の作成が止まる。同梱してよいか確かめてから足す
+accepted = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unicode-3.0"]
+targets = [
+  "x86_64-pc-windows-msvc",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-musl",
+]
+ignore-dev-dependencies = true
