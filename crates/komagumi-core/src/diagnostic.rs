@@ -24,6 +24,8 @@ pub enum Rule {
     TextOverflow,
     /// 書体にない文字
     MissingGlyph,
+    /// 文字がほかのフキダシの下に隠れる
+    TextHidden,
     /// 裁断で文字が切れる
     OutOfPage,
     /// 断ち切りにできない辺
@@ -62,6 +64,7 @@ impl Rule {
             | Self::PanelCollapsed
             | Self::TextOverflow
             | Self::MissingGlyph
+            | Self::TextHidden
             | Self::OutOfPage => Severity::Error,
             _ => Severity::Warning,
         }
@@ -75,6 +78,7 @@ impl Rule {
             Self::PanelCollapsed => "panel-collapsed",
             Self::TextOverflow => "text-overflow",
             Self::MissingGlyph => "missing-glyph",
+            Self::TextHidden => "text-hidden",
             Self::OutOfPage => "out-of-page",
             Self::BleedInner => "bleed-inner",
             Self::FocusStopped => "focus-stopped",
@@ -133,6 +137,7 @@ mod tests {
         for rule in [
             Rule::InvalidManuscript,
             Rule::TextOverflow,
+            Rule::TextHidden,
             Rule::TailCrossesBalloon,
             Rule::BalloonNearEdge,
             Rule::FontChanged,

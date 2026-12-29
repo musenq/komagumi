@@ -154,6 +154,8 @@ pub struct Setting<'a> {
 pub enum Wrap {
     /// 改行のない長い文だけを、読みやすい字数で折る
     Auto,
+    /// `Auto` に加え、短い文も「、」や「!」のあとで2行に分ける。細長いフキダシにしないため
+    Balloon,
     /// どの行も、この字数を超えたら折る
     At(u32),
     Never,
@@ -258,6 +260,8 @@ pub struct Block {
 
 /// これより長い、改行のない文を自動で折る（文字数）
 const LONG_LINE: f32 = 10.0;
+/// フキダシの中で、これより長い文は「、」などのあとで2行に分ける（文字数）
+const SHORT_LINE: f32 = 5.0;
 /// ルビの大きさ（親文字に対する割合）
 const RUBY: f32 = 0.5;
 /// ルビが隣のかなにかかってよい長さ（親文字に対する割合）
@@ -276,14 +280,23 @@ pub fn vertical_block(setting: &Setting, text: &str) -> Block {
         // 目標の字数と上限。自動のときは、自然な切れ目を選べるように上限をゆるめる
         let limits = match setting.wrap {
             Wrap::At(n) => Some((n.max(1) as f32, n.max(1) as f32)),
-            Wrap::Auto if !text.contains('\n') && total > LONG_LINE => {
+            Wrap::Auto | Wrap::Balloon if !text.contains('\n') && total > LONG_LINE => {
                 Some((comfortable(total), comfortable(total) + 2.0))
             }
             _ => None,
         };
         match limits {
             Some((target, max)) if total > target => {
-                lines.extend(wrap(&units, &lengths, total / (total / target).ceil(), max));
+                lines.extend(wrap(
+                    &units,
+                    &lengths,
+                    total / (total / target).ceil(),
+                    max,
+                    setting.wrap == Wrap::Auto || setting.wrap == Wrap::Balloon,
+                ));
+            }
+            None if setting.wrap == Wrap::Balloon && !text.contains('\n') && total > SHORT_LINE => {
+                lines.extend(halve(units, &lengths));
             }
             _ => lines.push(units),
         }
@@ -359,23 +372,67 @@ fn break_penalty(a: char, b: char, joint: Joint) -> f32 {
     } else if NOT_AT_END.contains(b) {
         0.0
     } else if katakana(a) && katakana(b) {
-        INSIDE_WORD
+        // 「オレンジ／ジュース」のような、続けて書いた言葉の間
+        if joint == Joint::Inside { INSIDE_WORD } else { 12.0 }
     } else if a.is_ascii() && b.is_ascii() {
         // 英単語は1まとまりなので、ここに来るのは単語の間だけ
         5.0
     } else {
         match joint {
-            Joint::Phrase => 0.0,
-            // 助詞や「〜ない」「〜です」を次の行に送らない
-            Joint::Word if ('ぁ'..='ゖ').contains(&b) => 14.0,
-            Joint::Word => 8.0,
             Joint::Inside => INSIDE_WORD,
+            Joint::Phrase if b != 'ん' => 0.0,
+            // 「聞きたかっ／た」「分なん／でしょ」のように、つまる音やはねる音で行を終えない
+            _ if "っッん".contains(a) => INSIDE_WORD,
+            // 「くれ／たから」「かった／んだ」のように、前の言葉に付く音で行を始めない
+            _ if "んたて".contains(b) => 25.0,
+            // 助詞や「〜ない」「〜です」を次の行に送らない
+            _ if ('ぁ'..='ゖ').contains(&b) => 14.0,
+            // 「三か月／分」のような、漢字の続く言葉の間
+            _ if class(a) == Class::Kanji && class(b) == Class::Kanji => 16.0,
+            _ => 8.0,
         }
     }
 }
 
+/// 1行の途中で文が終わるときの、好ましくなさ
+const STOP_INSIDE: f32 = 16.0;
+
+/// 行の終わりに来たら消す空白
+fn is_space(unit: &Unit) -> bool {
+    unit.chars().all(|c| matches!(c, ' ' | '　'))
+}
+
+fn trim_end(units: &[Unit]) -> Vec<Unit> {
+    units[..units.iter().rposition(|u| !is_space(u)).map_or(0, |i| i + 1)].to_vec()
+}
+
+/// 句読点などを除いた字数
+fn letters(units: &[Unit]) -> usize {
+    units.iter().flat_map(Unit::chars).filter(|c| !NOT_AT_START.contains(*c) && !c.is_whitespace()).count()
+}
+
+/// 短い文を「、」や「!」のあとで2行に分ける。なるべく長さをそろえ、切れ目がなければ1行のままにする
+fn halve(units: Vec<Unit>, lengths: &[f32]) -> Vec<Vec<Unit>> {
+    let total: f32 = lengths.iter().sum();
+    let split = (1..units.len())
+        .filter(|&i| {
+            let last = units[..i].iter().filter(|u| !is_space(u)).flat_map(Unit::chars).last();
+            let next = units[i].chars().next();
+            last.is_some_and(|c| "、。，！？!?…".contains(c))
+                && next.is_some_and(|c| !NOT_AT_START.contains(c) && !c.is_whitespace())
+                && letters(&units[..i]) >= 1
+                && letters(&units[i..]) >= 2
+        })
+        .map(|i| (i, lengths[..i].iter().sum::<f32>()))
+        .min_by(|a, b| a.1.max(total - a.1).total_cmp(&b.1.max(total - b.1)));
+    match split {
+        Some((i, _)) => vec![trim_end(&units[..i]), units[i..].to_vec()],
+        None => vec![units],
+    }
+}
+
 /// どの行も`max`字以内で`target`字に近づけ、行の長さがそろい、切れ目が自然になる分け方を選ぶ
-fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32) -> Vec<Vec<Unit>> {
+fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32, hang: bool) -> Vec<Vec<Unit>> {
     let n = units.len();
     let chars: Vec<char> = units.iter().flat_map(Unit::chars).collect();
     let joints = phrase::joints(&chars);
@@ -386,26 +443,49 @@ fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32) -> Vec<Vec<Unit>
             Some(*sum)
         }))
         .collect();
+    // 文の終わりで、次の文が続く所
+    let stops: Vec<bool> = (0..n)
+        .map(|i| {
+            let next = units.get(i + 1).and_then(|u| u.chars().next());
+            units[i].chars().last().is_some_and(|c| "。！？!?".contains(c))
+                && next.is_some_and(|c| !NOT_AT_START.contains(c))
+        })
+        .collect();
     // best[i] = 先頭からi個を並べたときの最小の点数と、最後の行の始まり
     let mut best = vec![(f32::MAX, 0); n + 1];
     best[0] = (0.0, 0);
     for end in 1..=n {
-        let mut line = 0.0;
-        for start in (0..end).rev() {
+        // 行の終わりの空白は、長さに数えない
+        let blank = if end < n { end - units[..end].iter().rev().take_while(|u| is_space(u)).count() } else { end };
+        // 自動のときは、行の終わりの句読点も数えない
+        let last = units[..blank].last().and_then(|u| u.chars().last());
+        let mark = if hang && last.is_some_and(|c| "、。".contains(c)) { 1.0 } else { 0.0 };
+        let (mut line, mut inside) = (0.0, 0.0);
+        for start in (0..blank).rev() {
             line += lengths[start];
+            if stops[start] && start + 1 < blank {
+                inside += STOP_INSIDE;
+            }
             // 1つで上限を超えるもの（長い英単語など）は、そのまま1行にする
-            if line > max + 0.01 && end - start > 1 {
+            if line - mark > max + 0.01 && blank - start > 1 {
                 break;
             }
-            let penalty = match (units[end - 1].chars().next_back(), units.get(end).and_then(|u| u.chars().next())) {
-                (Some(a), Some(b)) => break_penalty(a, b, joints[ends[end] - 1]),
+            let penalty = match (units[blank - 1].chars().next_back(), units.get(end)) {
+                // 次の行を空白で始めない
+                (_, Some(next)) if is_space(next) => 1000.0,
+                (Some(a), Some(next)) => {
+                    let b = next.chars().next().unwrap_or(' ');
+                    let p = break_penalty(a, b, joints[ends[end] - 1]);
+                    // 空けてある所は、区切りとみなす
+                    if blank < end && p < 1000.0 && !(a.is_ascii() && b.is_ascii()) { p.min(-4.0) } else { p }
+                }
                 _ => 0.0,
             };
-            let short = (target - line).powi(2) * if end == n { 0.5 } else { 1.0 };
+            // 最後の行は、短くてもよいが、長くはしない
+            let short = (target - line).powi(2) * if end == n && line < target { 0.5 } else { 1.0 };
             // 「う。」のように、最後に1文字だけ残さない
-            let rest = || chars[ends[start]..].iter().filter(|c| !NOT_AT_START.contains(**c)).count();
-            let orphan = if end == n && start > 0 && rest() < 2 { ORPHAN } else { 0.0 };
-            let score = best[start].0 + short + penalty + orphan;
+            let orphan = if end == n && start > 0 && letters(&units[start..]) < 2 { ORPHAN } else { 0.0 };
+            let score = best[start].0 + short + penalty + orphan + inside;
             if score < best[end].0 {
                 best[end] = (score, start);
             }
@@ -415,7 +495,7 @@ fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32) -> Vec<Vec<Unit>
     let mut end = n;
     while end > 0 {
         let start = best[end].1;
-        out.push(units[start..end].to_vec());
+        out.push(if end < n { trim_end(&units[start..end]) } else { units[start..end].to_vec() });
         end = start;
     }
     out.reverse();
@@ -764,6 +844,52 @@ pub(crate) mod tests {
         assert_eq!(wrapped("残りのページも仕上げてしまおう。", 8), ["残りのページも", "仕上げて", "しまおう。"]);
         // ルビの付いた言葉は、ルビのない文と同じように折る
         assert_eq!(block("もう一回だけ挑戦《ちょうせん》させてもらえませんか").line_texts[1], "挑戦させて");
+    }
+
+    fn in_balloon(text: &str) -> String {
+        let fonts = fonts();
+        vertical_block(&Setting { wrap: Wrap::Balloon, ..setting(&fonts) }, text).line_texts.join("/")
+    }
+
+    #[test]
+    fn short_lines_in_balloons_are_split_at_marks() {
+        for expected in ["えっ、/うそ!", "今日は、/よく跳べたね", "決めた!/次は八段!", "ま、/毎朝……?", "でも……/いや"]
+        {
+            assert_eq!(in_balloon(&expected.replace('/', "")), expected);
+        }
+        // 切れ目がないとき、短すぎるとき、1文字だけ残るとき、改行を書いたとき
+        for one in ["三か月も!?", "はい、はい", "……うるさい", "やめようよ、ね", "まったく想像できない"]
+        {
+            assert_eq!(in_balloon(one), one);
+        }
+        assert_eq!(in_balloon("えっ、うそ!\nなに"), "えっ、うそ!/なに");
+        // ナレーションは1行のまま
+        assert_eq!(block("放課後、中庭。").line_texts.len(), 1);
+    }
+
+    #[test]
+    fn lines_do_not_start_with_a_space() {
+        assert_eq!(in_balloon("決めた! 次は八段!"), "決めた!/次は八段!");
+        assert_eq!(in_balloon("わかった! じゃあ、また明日ね〜!"), "わかった!/じゃあ、また/明日ね〜!");
+        assert_eq!(
+            in_balloon("よし!　それなら、もう一回だけやってみよう"),
+            "よし!/それなら、/もう一回だけ/やってみよう"
+        );
+        // 折らない行の空白は残す
+        assert_eq!(block("よし! いけ").line_texts, ["よし! いけ"]);
+    }
+
+    #[test]
+    fn endings_stay_with_their_words() {
+        for expected in [
+            "ねえ、ずっと/聞きたかった/んだけど",
+            "そのコツが、/三か月分/なんでしょ?",
+            "でもさ、それって/翠が教えて/くれたからだよ",
+            "運動のあとの/オレンジジュースって、/なんでこんなに/おいしいの!?",
+            "明日の七時、/校門に集合。/一分でも遅れたら/先に行く",
+        ] {
+            assert_eq!(in_balloon(&expected.replace('/', "")), expected);
+        }
     }
 
     #[test]

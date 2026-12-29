@@ -498,6 +498,11 @@ impl Solid {
     }
 }
 
+/// 上に描く形が、下のフキダシの文字を隠すか。描き文字は、わざと一部を隠すことが多いので数えない
+fn hides(over: &[Polygon], under: &Solid) -> bool {
+    under.body.is_some() && under.lines.iter().any(|l| over.iter().any(|o| o.overlaps(l)))
+}
+
 /// しっぽが通る所。考えごとの泡は、泡と泡の間もつなげて考える
 fn tail_way(b: &PlacedBalloon, center: Point, tip: Option<Point>) -> Vec<Polygon> {
     /// 泡をつなぐ帯の、幅の半分（mm）
@@ -540,22 +545,32 @@ fn crossed(a: &Arrangement, index: usize, center: Point, tip: Option<Point>) -> 
 fn crossing(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
     let b = &a.balloons[index];
     let (own, solid) = (tail_way(b, b.center, b.tip), Solid::new(b, b.center));
-    let across = a.balloons.iter().enumerate().find(|(j, o)| {
+    let parts = tail_parts(b, b.center, b.tip);
+    let hidden = |j: usize, other: &Solid| j < index && hides(&parts, other);
+    let mut across = a.balloons.iter().enumerate().filter(|(j, o)| {
         let other = Solid::new(o, o.center);
         // フキダシどうしが重なっているなら、そちらの注意で直せる
         let apart = if *j < index { !other.clashes(&solid) } else { !solid.clashes(&other) };
         *j != index && apart && cut(a, (index, &own), (*j, &other))
     });
-    let Some((j, other)) = across else { return };
+    // 文字を隠している相手がいれば、先に知らせる
+    let Some(first) = across.next() else { return };
+    let unreadable = |(j, o): &(usize, &PlacedBalloon)| hidden(*j, &Solid::new(o, o.center));
+    let (j, other) = std::iter::once(first).chain(across).find(unreadable).unwrap_or(first);
+    let (rule, message) = if unreadable(&(j, other)) {
+        (Rule::TextHidden, format!("しっぽが「{}」の文字を隠しています", other.target()))
+    } else {
+        (Rule::TailCrossesBalloon, format!("しっぽが「{}」にかかっています", other.target()))
+    };
     let hits = |i: usize| {
         let b = &a.balloons[i];
         tail_hits(b, b.center, b.tip, keepouts).len()
     };
     out.push(
         Diagnostic::new(
-            Rule::TailCrossesBalloon,
+            rule,
             b.target(),
-            format!("しっぽが「{}」にかかっています", other.target()),
+            message,
             "どちらかの at を動かすか、tail_to の向きを変えて、しっぽが横切らないようにしてください",
         )
         .fix(move_clear(a, index, keepouts, hits(index), 0))
@@ -566,7 +581,20 @@ fn crossing(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<D
 fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
     let b = &a.balloons[index];
     let solid = Solid::new(b, b.center);
-    let Some(under) = a.balloons[..index].iter().find(|o| Solid::new(o, o.center).clashes(&solid)) else { return };
+    let unders = || a.balloons[..index].iter().map(|o| (o, Solid::new(o, o.center)));
+    if let Some((under, _)) = unders().find(|(_, o)| hides(solid.body.as_slice(), o)) {
+        out.push(
+            Diagnostic::new(
+                Rule::TextHidden,
+                b.target(),
+                format!("「{}」の文字を隠しています", under.target()),
+                "どちらかの at を動かすか、改行、font_scale、size で小さくしてください",
+            )
+            .fix(move_away(a, index, keepouts)),
+        );
+        return;
+    }
+    let Some((under, _)) = unders().find(|(_, o)| o.clashes(&solid)) else { return };
     out.push(
         Diagnostic::new(
             Rule::BalloonOverlap,
@@ -651,15 +679,28 @@ fn order(a: &Arrangement, direction: Direction, out: &mut Vec<Diagnostic>) {
             (ahead <= -0.5 && down < 0.5) || (down <= -0.5 && ahead < 0.5)
         });
         if let Some(earlier) = before {
+            // 話す人の並びが逆なら、フキダシだけを動かすとしっぽが交わる
+            let facing = |b: &PlacedBalloon| b.toward.map(|[l, _, r, _]| (l + r) / 2.0);
+            let swapped = match (facing(earlier), facing(later)) {
+                (Some(e), Some(l)) if direction == Direction::Rtl => e < l,
+                (Some(e), Some(l)) => e > l,
+                _ => false,
+            };
             out.push(
                 Diagnostic::new(
                     Rule::ReadingOrder,
                     later.target(),
                     format!("原稿では「{}」のあとなのに、先に読まれる位置にあります", earlier.id),
                     format!(
-                        "先に読ませたいなら原稿の順を入れ替え、そうでなければ「{}」より{}か下に動かしてください",
+                        "先に読ませたいなら原稿の順を入れ替え、そうでなければ「{}」より{}か下に動かしてください{}",
                         earlier.id,
-                        if direction == Direction::Rtl { "左" } else { "右" }
+                        if direction == Direction::Rtl { "左" } else { "右" },
+                        if swapped {
+                            "。先に話す人が、絵ではあとに読む側にいます。コマに flip = true と書いて絵を左右反転し、\
+                             フキダシの左右も入れ替える方法もあります"
+                        } else {
+                            ""
+                        }
                     ),
                 )
                 .fix(Edit::Move {

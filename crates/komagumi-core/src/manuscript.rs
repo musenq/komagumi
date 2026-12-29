@@ -195,6 +195,9 @@ pub struct Panel {
     #[serde(default = "one")]
     #[schemars(range(min = 1.0))]
     pub zoom: f32,
+    /// 画像を左右反転する。`focus` と `keepout` は、反転する前の画像の位置のまま書く
+    #[serde(default)]
+    pub flip: bool,
     /// 見せたい範囲。切れたり隠れたりしたときに注意が出る。`label` はしっぽの相手としても使える
     #[serde(default)]
     pub keepout: Vec<Keepout>,

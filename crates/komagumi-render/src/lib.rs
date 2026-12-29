@@ -174,7 +174,7 @@ fn load(path: &Path) -> Result<RgbaImage, String> {
 }
 
 fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, fit: &Fit, to_px: Transform) {
-    let Fit { image: [iw, ih], scale: mm, corner: [l, t], start: [sx, sy], view: [vw, vh] } = *fit;
+    let Fit { image: [iw, ih], scale: mm, corner: [l, t], start: [sx, sy], view: [vw, vh], flip } = *fit;
 
     // 必要な範囲だけを切り出し、仕上がりのピクセル数へ直接縮める
     let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
@@ -184,7 +184,12 @@ fn place(pixmap: &mut Pixmap, image: &RgbaImage, clip: &Polygon, fit: &Fit, to_p
     // 端に隙間が出ないよう、1px大きめに描いて切り抜く
     let (tw, th) = ((cw as f32 * k).ceil() as u32 + 1, (ch as f32 * k).ceil() as u32 + 1);
     let filter = if k < 1.0 { imageops::FilterType::Lanczos3 } else { imageops::FilterType::CatmullRom };
-    let mut part = imageops::resize(&*imageops::crop_imm(image, x0, y0, cw, ch), tw, th, filter);
+    // 範囲は反転したあとの画像で測ってあるので、元の画像では左右が逆になる
+    let left = if flip { image.width().saturating_sub(x0 + cw) } else { x0 };
+    let mut part = imageops::resize(&*imageops::crop_imm(image, left, y0, cw, ch), tw, th, filter);
+    if flip {
+        imageops::flip_horizontal_in_place(&mut part);
+    }
     for p in part.pixels_mut() {
         let a = u16::from(p[3]);
         for c in 0..3 {

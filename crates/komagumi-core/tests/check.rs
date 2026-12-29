@@ -269,6 +269,49 @@ fn balloons_that_touch() {
 }
 
 #[test]
+fn hidden_text_is_an_error() {
+    let two = |a: &str, at: [f32; 2], b: &str| {
+        page(
+            "",
+            &(balloon("b1", [0.5, 0.4], &format!("{a}\ntext = \"全部変える\""))
+                + &balloon("b2", at, &format!("{b}\ntext = \"毎朝か\""))),
+        )
+    };
+    let work = Work::new("hidden");
+    let d = work.fixed(Rule::TextHidden, &two("", [0.5, 0.48], ""));
+    assert!(d.severity == Severity::Error && d.target == "p1/b2" && d.message.contains("p1/b1"), "{d:?}");
+    // 縁だけの重なりと、描き文字の一部を隠すのは、わざとのことがある
+    work.fixed(Rule::BalloonOverlap, &two("", [0.5, 0.51], ""));
+    work.fixed(Rule::BalloonOverlap, &two("shape = \"none\"", [0.5, 0.45], ""));
+    // しっぽで隠れても読めない
+    let tail = "tail_to = [0.8, 0.41]";
+    let d = work.fixed(Rule::TextHidden, &two("", [0.2, 0.41], tail));
+    assert!(d.message.contains("しっぽ"), "{d:?}");
+}
+
+#[test]
+fn a_flipped_image_keeps_its_keepouts() {
+    let work = Work::new("flip").image(3000, 3000);
+    let two = |flip: bool| {
+        let panel = format!(
+            "image = \"a.png\"\nflip = {flip}\nkeepout = [{{ label = \"左\", rect = [0.25, 0.4, 0.1, 0.1] }}, \
+             {{ label = \"右\", rect = [0.65, 0.4, 0.1, 0.1] }}]"
+        );
+        let say = |id, at, to| balloon(id, at, &format!("tail_to = \"{to}\"\ntext = \"はい\""));
+        // 絵の左にいる人が先に話す
+        page(&panel, &(say("b1", [0.85, 0.25], "左") + &say("b2", [0.15, 0.25], "右")))
+    };
+    // そのままではしっぽが絵の反対側へ伸び、反転すると、書いた位置を変えなくても隣の人を指す
+    let project = work.project();
+    let tips = |flip| {
+        let a = arrange(&project, &project.parse_page(1, &two(flip)).unwrap()).unwrap();
+        a.balloons.iter().map(|b| (b.tip.unwrap()[0] - b.center[0]).abs()).collect::<Vec<_>>()
+    };
+    assert!(tips(true).iter().zip(tips(false)).all(|(near, far)| near + 20.0 < far));
+    assert_eq!(work.check(&two(true)), []);
+}
+
+#[test]
 fn a_tail_across_another_balloon() {
     let two = |tail: &str, rest: &str, at: [f32; 2]| {
         let long = balloon("b1", [0.8, 0.3], &format!("{tail}\ntext = \"はい\""));
@@ -282,7 +325,8 @@ fn a_tail_across_another_balloon() {
     let d = work.fixed(Rule::TailCrossesBalloon, &below);
     assert!(d.target == "p1/b1" && d.message.contains("p1/b2") && d.fixes.len() == 2, "{d:?}");
     let [_, above] = two(across, "", [0.5, 0.3]);
-    assert!(work.check(&above).iter().any(|d| d.rule == Rule::TailCrossesBalloon));
+    // しっぽが上に描かれると、文字まで隠れる
+    assert!(work.check(&above).iter().any(|d| d.rule == Rule::TextHidden));
     // 考えごとの泡も同じ
     let cloud = format!("shape = \"cloud\"\n{across}");
     assert!(work.check(&two(&cloud, "", [0.5, 0.3])[0]).iter().any(|d| d.rule == Rule::TailCrossesBalloon));
@@ -324,6 +368,7 @@ fn reading_order() {
     }
     let d = work.fixed(Rule::ReadingOrder, &two([0.3, 0.3], [0.8, 0.3]));
     assert_eq!(d.target, "p1/b2");
+    assert!(!d.hint.contains("flip"));
     work.fixed(Rule::ReadingOrder, &two([0.5, 0.7], [0.5, 0.2]));
     // 左から読む作品では逆になる
     work.book = "schema = 1\n[page]\ndirection = \"ltr\"\n";

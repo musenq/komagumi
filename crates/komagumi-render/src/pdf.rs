@@ -103,7 +103,9 @@ impl Pdf {
                         continue;
                     };
                     surface.push_clip_path(&clip, &FillRule::NonZero);
-                    surface.push_transform(&Transform::from_translate(x, y));
+                    // 反転するときの (x, y) は、絵の右上になる
+                    let turn = if fit.flip { -1.0 } else { 1.0 };
+                    surface.push_transform(&Transform::from_row(turn, 0.0, 0.0, 1.0, x, y));
                     surface.draw_image(image.clone(), size);
                     surface.pop();
                     surface.pop();

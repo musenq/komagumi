@@ -119,7 +119,7 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
                     format!("画像 {} は作品フォルダの外にあります", relative.display()),
                     "画像を作品フォルダの中にコピーして、そこからの相対パスを書いてください",
                 )),
-                Ok(size) => image = Some((path, Fit::new(size, &shape.clip, p.focus, p.zoom))),
+                Ok(size) => image = Some((path, Fit::new(size, &shape.clip, p.focus, p.zoom, p.flip))),
                 Err(e) => diagnostics.push(Diagnostic::new(
                     Rule::ImageUnreadable,
                     &p.id,
@@ -147,7 +147,9 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             vertical_block(&Setting { fonts: &fonts.list, base, kanji, kana, size, line_height, wrap }, &b.text)
         };
         let mut text = set(match b.wrap {
-            None => Wrap::Auto,
+            // ナレーションと描き文字は、短ければ1行のほうが読みやすい
+            None if matches!(b.shape, Shape::Box | Shape::None) => Wrap::Auto,
+            None => Wrap::Balloon,
             Some(0) => Wrap::Never,
             Some(n) => Wrap::At(n),
         });

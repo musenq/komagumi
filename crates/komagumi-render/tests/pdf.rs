@@ -130,7 +130,7 @@ fn images_land_in_the_same_place() {
         .unwrap();
     let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\", \"p2\"], lean = [20] }]\n\
                   [[panel]]\nid = \"p1\"\nimage = \"a.jpg\"\nfocus = [0.3, 0.6]\nzoom = 1.5\nbleed = [\"top\", \"right\"]\n\
-                  [[panel]]\nid = \"p2\"\nimage = \"b.png\"\n";
+                  [[panel]]\nid = \"p2\"\nimage = \"b.png\"\nflip = true\nzoom = 1.2\nfocus = [0.2, 0.5]\n";
     let scene = compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
     let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
     pdf.add_page(&scene).unwrap();
