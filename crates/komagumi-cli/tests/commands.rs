@@ -142,6 +142,26 @@ fn writing_out_records_the_fonts() {
 }
 
 #[test]
+fn printing_warns_about_rough_line_art() {
+    let work = Work::new("print");
+    let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample/assets/cut01.png");
+    std::fs::copy(art, work.0.join("assets/cut01.png")).unwrap();
+    replace(&work.page(), "# image", "image");
+    for (args, printing) in [
+        (&["render"][..], false),
+        (&["export"], false),
+        (&["render", "--bleed"], true),
+        (&["render", "--dpi", "350"], true),
+        (&["export", "--bleed"], true),
+    ] {
+        let out = work.run(args);
+        // 注意だけなので、書き出しは成功する
+        assert!(out.status.success(), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).contains("印刷すると"), printing, "{args:?}");
+    }
+}
+
+#[test]
 fn pages_can_be_seen_side_by_side() {
     let work = Work::new("overview");
     assert!(work.run(&["add"]).status.success() && work.run(&["overview"]).status.success());

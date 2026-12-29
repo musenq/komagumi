@@ -13,7 +13,7 @@ use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
 use komagumi_render::pdf::{self, Pdf};
-use komagumi_render::{Area, Options, Rendered, render};
+use komagumi_render::{Area, Options, Rendered, print, render};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -157,8 +157,11 @@ pub fn export(root: &Path, options: Export) -> anyhow::Result<Exported> {
     let mut pages = Vec::new();
     for page in numbers {
         let source = project.page_source(page)?;
-        let scene = compose(&project, &project.parse_page(page, &source)?)?;
+        let mut scene = compose(&project, &project.parse_page(page, &source)?)?;
         pdf.add_page(&scene)?;
+        if bleed {
+            print::check(&mut scene);
+        }
         fonts.add(&scene.fonts);
         pages.push(PageReport { page, version: Some(version(&source)), diagnostics: scene.diagnostics });
     }

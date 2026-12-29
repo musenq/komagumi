@@ -2,6 +2,7 @@
 
 mod glyph;
 pub mod pdf;
+pub mod print;
 
 use std::path::Path;
 
@@ -146,20 +147,27 @@ impl Rendered {
         Ok(out)
     }
 
-    /// 印刷ソフトで実寸になるよう、解像度の情報を付けて保存する
+    /// 印刷ソフトで実寸になるよう、解像度の情報を付けて保存する。色を使っていなければグレースケールにする
     pub fn save_png(&self, path: &Path) -> Result<(), Error> {
         let fail = |message: String| Error::Save { path: path.display().to_string(), message };
         let file = std::fs::File::create(path).map_err(|e| fail(e.to_string()))?;
         let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
-        encoder.set_color(png::ColorType::Rgb);
+        let pixels = self.rgb.as_chunks::<3>().0;
+        let gray: Option<Vec<u8>> = pixels.iter().map(|&[r, g, b]| (r == g && g == b).then_some(r)).collect();
+        encoder.set_color(if gray.is_some() { png::ColorType::Grayscale } else { png::ColorType::Rgb });
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
         let ppm = (self.dpi / 0.0254).round() as u32;
         encoder.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
         let mut writer = encoder.write_header().map_err(|e| fail(e.to_string()))?;
-        writer.write_image_data(&self.rgb).map_err(|e| fail(e.to_string()))?;
+        writer.write_image_data(gray.as_ref().unwrap_or(&self.rgb)).map_err(|e| fail(e.to_string()))?;
         writer.finish().map_err(|e| fail(e.to_string()))
     }
+}
+
+/// 色を使っていない画像の明るさ。色があれば `None`
+fn gray(image: &RgbaImage) -> Option<Vec<u8>> {
+    image.pixels().map(|p| (p[0] == p[1] && p[1] == p[2]).then_some(p[0])).collect()
 }
 
 fn load(path: &Path) -> Result<RgbaImage, String> {

@@ -10,14 +10,14 @@ use komagumi_core::scene::{Glyph, Gray, Item, Segment};
 use krilla::Document;
 use krilla::color::luma;
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
-use krilla::image::Image;
+use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use krilla::metadata::{Metadata, TextDirection};
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, FillRule, LineJoin, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 
-use crate::{Error, Rendered, glyph, load};
+use crate::{Error, Rendered, glyph, gray, load};
 
 /// 1mmの長さ（ポイント）
 const PT: f32 = 72.0 / 25.4;
@@ -35,6 +35,9 @@ pub struct Options {
 
 /// 並べて見比べても、違いがまず分からない画質
 const JPEG_QUALITY: u8 = 90;
+
+/// 白黒の絵をJPEGにするのは、大きさがこの割合より小さくなるときだけ。線のまわりのにじみを防ぐ
+const WORTH: f32 = 0.6;
 
 /// PDFを組み立てる。ページを1つずつ渡すので、全ページのシーンを同時に持たなくてよい
 pub struct Pdf {
@@ -203,6 +206,9 @@ fn image(path: &Path, lossless: bool) -> Result<Image, String> {
     }
     let pixels = load(path)?;
     let (w, h) = pixels.dimensions();
+    if let Some(luma) = gray(&pixels) {
+        return mono(luma, &pixels, lossless);
+    }
     // JPEGは透明を持てない。線画のように、元のファイルより大きくなる絵もそのままにする
     if !lossless && pixels.pixels().all(|p| p[3] == 255) {
         let rgb = pixels.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
@@ -212,6 +218,67 @@ fn image(path: &Path, lossless: bool) -> Result<Image, String> {
         }
     }
     Ok(Image::from_rgba8(pixels.into_raw(), w, h))
+}
+
+/// 白黒の絵は、グレースケールで入れる。印刷のときに、黒が4色の重ね刷りになるのを防ぐ
+fn mono(luma: Vec<u8>, pixels: &image::RgbaImage, lossless: bool) -> Result<Image, String> {
+    let size = pixels.dimensions();
+    let alpha = pixels.pixels().any(|p| p[3] != 255).then(|| pixels.pixels().map(|p| p[3]).collect());
+    if !lossless && alpha.is_none() {
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+            .encode(&luma, size.0, size.1, image::ExtendedColorType::L8)
+            .map_err(|e| e.to_string())?;
+        if (jpeg.len() as f32) < packed(&luma, size)? as f32 * WORTH {
+            return Image::from_jpeg(jpeg.into(), true);
+        }
+    }
+    Image::from_custom(Mono { luma: luma.into(), alpha, size }, true)
+}
+
+/// PDFに劣化なしで入れたときの、おおよその大きさ
+fn packed(luma: &[u8], (w, h): (u32, u32)) -> Result<usize, String> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_filter(png::Filter::NoFilter);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(luma).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(out.len())
+}
+
+#[derive(Clone, Hash)]
+struct Mono {
+    luma: Arc<[u8]>,
+    alpha: Option<Arc<[u8]>>,
+    size: (u32, u32),
+}
+
+impl CustomImage for Mono {
+    fn color_channel(&self) -> &[u8] {
+        &self.luma
+    }
+
+    fn alpha_channel(&self) -> Option<&[u8]> {
+        self.alpha.as_deref()
+    }
+
+    fn bits_per_component(&self) -> BitsPerComponent {
+        BitsPerComponent::Eight
+    }
+
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn icc_profile(&self) -> Option<&[u8]> {
+        None
+    }
+
+    fn color_space(&self) -> ImageColorspace {
+        ImageColorspace::Luma
+    }
 }
 
 fn turned(jpeg: &[u8]) -> bool {

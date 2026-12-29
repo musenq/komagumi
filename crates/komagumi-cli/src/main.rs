@@ -16,7 +16,7 @@ use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{PageView, show};
 use komagumi_core::{Diagnostic, Project, arrange, lock, schema};
-use komagumi_render::{Area, Options, render};
+use komagumi_render::{Area, Options, print, render};
 use serde::de::DeserializeOwned;
 
 use work::{Export, UsedFonts};
@@ -62,7 +62,7 @@ enum Command {
         /// 塗り足しまで含めて書き出す（印刷用）
         #[arg(long)]
         bleed: bool,
-        /// 絵を劣化させずに入れる。省略すると、小さくなる絵を高画質のJPEGにする
+        /// 絵を劣化させずに入れる。省略すると、小さくなる絵（おもにカラー）を高画質のJPEGにする
         #[arg(long)]
         lossless: bool,
     },
@@ -263,7 +263,10 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
             None if bleed => Area::Bleed,
             None => Area::Trim,
         };
-        let scene = scene(a, ids)?;
+        let mut scene = scene(a, ids)?;
+        if panel.is_none() && (bleed || dpi >= print::MIN_DPI) {
+            print::check(&mut scene);
+        }
         let result = render(&scene, Options { dpi, area })?;
         let path = output.clone().unwrap_or_else(|| {
             // 確認用の表示で、仕上がりの画像を上書きしない

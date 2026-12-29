@@ -177,3 +177,56 @@ fn large_images_are_made_smaller() {
     assert!(jpeg(&small) && !jpeg(&full) && !jpeg(&line));
     assert!(small.len() * 2 < full.len(), "{} / {}", small.len(), full.len());
 }
+
+/// 白黒の絵は、PNGでもPDFでもグレースケールになる。色が少しでもあればカラーのまま
+#[test]
+fn black_and_white_art_is_written_in_gray() {
+    let mut project = sample();
+    project.root = std::env::temp_dir().join(format!("komagumi-gray-{}", std::process::id()));
+    std::fs::create_dir_all(&project.root).unwrap();
+    // 網点のある線画、なめらかな濃淡、透明のある絵、1か所だけ色のある絵
+    let dots = |x: u32, y: u32| if x % 6 < 3 && y % 6 < 3 || x % 90 < 4 { 0 } else { 255 };
+    let at = |name: &str| project.root.join(name);
+    image::RgbImage::from_fn(900, 1200, |x, y| image::Rgb([dots(x, y); 3])).save(at("line.png")).unwrap();
+    let smooth = |x: u32, y: u32| (x / 5) as u8 + (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) as u8 % 12;
+    image::RgbImage::from_fn(900, 1200, |x, y| image::Rgb([smooth(x, y); 3])).save(at("soft.png")).unwrap();
+    image::RgbaImage::from_fn(900, 1200, |x, y| {
+        let v = dots(x, y);
+        image::Rgba([v, v, v, (y / 5) as u8])
+    })
+    .save(at("clear.png"))
+    .unwrap();
+    image::RgbImage::from_fn(900, 1200, |x, y| {
+        if x.abs_diff(450) + y.abs_diff(600) < 40 { image::Rgb([200, 0, 0]) } else { image::Rgb([dots(x, y); 3]) }
+    })
+    .save(at("spot.png"))
+    .unwrap();
+
+    let has = |pdf: &[u8], word: &str| pdf.windows(word.len()).any(|w| w == word.as_bytes());
+    for (name, is_gray, jpeg) in
+        [("line.png", true, false), ("soft.png", true, true), ("clear.png", true, false), ("spot.png", false, false)]
+    {
+        let source = format!(
+            "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
+             image = \"{name}\"\n"
+        );
+        let mut scene = compose(&project, &project.parse_page(1, &source).unwrap()).unwrap();
+        let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+        pdf.add_page(&scene).unwrap();
+        let pdf = pdf.finish().unwrap();
+        assert_eq!((has(&pdf, "/DeviceRGB"), has(&pdf, "/DCTDecode") && is_gray), (!is_gray, jpeg), "{name}");
+        let png = render(&scene, Options { dpi: 100.0, area: Area::Trim }).unwrap();
+        png.save_png(&at("out.png")).unwrap();
+        let color = image::ImageReader::open(at("out.png")).unwrap().decode().unwrap().color();
+        assert_eq!(color.has_color(), !is_gray, "{name}");
+        assert_eq!(image::open(at("out.png")).unwrap().into_rgb8().into_raw(), png.rgb, "{name}");
+
+        // 印刷の注意は、白黒の絵だけ。普通の注意と二重に出さない
+        komagumi_render::print::check(&mut scene);
+        let notes: Vec<_> = scene.diagnostics.iter().map(|d| d.message.contains("印刷")).collect();
+        assert_eq!(notes, [is_gray], "{name}");
+        let worst = difference(&pdf, &[scene]);
+        assert!(worst < SAME, "{name}: 明るさが最大{worst}違います");
+    }
+    std::fs::remove_dir_all(&project.root).unwrap();
+}

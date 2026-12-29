@@ -207,7 +207,7 @@ text = "もっと奥に"
 | `focus-stopped` | 画像の端で止まった `focus` | 注意 |
 | `keepout-cut` | コマやページの端で切れた `keepout` | 注意 |
 | `covers-keepout` | フキダシが1割より多く隠したか、しっぽが中央にかかった `keepout` | 注意 |
-| `low-resolution` | 仕上がりで200dpiに満たない画像 | 注意 |
+| `low-resolution` | 仕上がりで200dpiに満たない画像。印刷用に書き出すとき（`--bleed` か350dpi以上）は、350dpiに満たない白黒の画像も | 注意 |
 | `reading-order` | 同じコマの中で、書いた順と読む順が逆のフキダシ | 注意 |
 | `text-too-small` | 12級より小さい文字 | 注意 |
 | `tail-target` | コマの外か、フキダシの中を指すしっぽ | 注意 |
