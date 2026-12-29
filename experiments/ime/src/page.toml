@@ -1,0 +1,25 @@
+schema = 1
+
+[layout]
+rows = [
+  { height = 120, panels = ["p1"] },
+  { height = 100, panels = ["p2"] },
+]
+
+[[panel]]
+id = "p1"
+
+[[panel]]
+id = "p2"
+
+[[balloon]]
+id = "b1"
+panel = "p1"
+at = [0.7, 0.45]
+text = "ここに打ちます"
+
+[[balloon]]
+id = "b2"
+panel = "p2"
+at = [0.35, 0.5]
+text = "もう1つの\nフキダシ"

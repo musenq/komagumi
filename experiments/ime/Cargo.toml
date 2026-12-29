@@ -1,0 +1,22 @@
+# 編集画面を作る前の試作。eguiで日本語を正しく入力できるかを確かめる。
+# 本体のライブラリ、ライセンス、CIに影響しないよう、ワークスペースから分けてある
+[package]
+name = "komagumi-ime-trial"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+komagumi-core = { path = "../../crates/komagumi-core" }
+komagumi-render = { path = "../../crates/komagumi-render" }
+serde_json = "1"
+
+[profile.release]
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 3
