@@ -57,6 +57,16 @@ outline_color = "#ffffff"
 
 色は `"#384250"` のように、`#` と16進数6桁で書く。カラーの絵には、真っ黒より濃い灰色の枠線がなじむことがある。その場合は `[page]` に `border_color = "#384250"` と書く。フキダシの線だけを別の色にするなら `balloon_border_color` も書く。白黒で印刷する作品では、色を付けない。
 
+`color` に2つの色を書くと、文字のかたまりの上の端から下の端へ、色が移る。扉ページの題名や決めゴマに使う。
+
+```toml
+[styles.sfx-hot]
+font = "gothic"
+size = 60
+color = ["#ffd94a", "#e8352b"]   # 上が黄色、下が赤
+outline = 0.8
+```
+
 明るい絵の上の淡い色の文字は、フチを二重にするか、影を付けると読みやすい。
 
 ```toml
@@ -80,8 +90,10 @@ letter_spacing = 0.1             # 字間に足す長さ（文字の大きさに
 font = "gothic"
 size = 30
 fill_color = "#d8f2ea"
-corner_radius = 6
+corner_radius = 20               # 高さの半分より大きければ、両端が丸い帯になる
+padding = [9, 2.5]               # 文字の左右に9mm、上下に2.5mm空ける
 border_color = "#5fae98"
+balloon_shadow = { offset = [0.8, 0.8], opacity = 0.25 }
 
 [styles.narration]               # 線のない、半透明のナレーション
 font = "antique"
@@ -90,6 +102,11 @@ fill_color = "#fff3c4"
 fill_opacity = 0.8
 border_width = 0
 corner_radius = 2
+
+[styles.monologue]               # 二重の線で強調する、大事なモノローグ
+font = "antique"
+size = 20
+double_border = 1.0
 ```
 
 | 項目 | 意味 | 省略時 |
@@ -99,6 +116,9 @@ corner_radius = 2
 | `border_color` | 線の色 | `[page]` の `balloon_border_color` |
 | `border_width` | 線の太さ（mm）。`0` で線なし | `0.5` |
 | `corner_radius` | 角の丸みの半径（mm）。`shape = "box"` だけで使う。大きくすると、両端が丸い帯になる | `0` |
+| `padding` | 文字と線の間の余白 `[横, 縦]`（mm）。`size` を書かない `shape = "box"` だけで使う。文字を変えても、同じ余白で大きさが決まり直す | 文字の大きさから自動 |
+| `double_border` | 線の内側にもう1本の線を引く。値は線と線の間（mm）で、`1.0` くらいが目安。`flash` のほかの、どの形でも使える | `0`（引かない） |
+| `balloon_shadow` | フキダシや帯の影。書き方は `shadow` と同じ。`shadow` は文字の影、こちらは形の影 | なし |
 
 `shape = "none"`（文字だけ）では、どれも使わない。
 
@@ -199,14 +219,15 @@ text = """
 | 項目 | 意味 | 省略時 |
 | --- | --- | --- |
 | `id` | ページ内で重複しない名前 | 必須 |
-| `panel` | 基準にするコマ。`page` と書くとページ全体（題名など） | 必須 |
+| `panel` | 基準にするコマ。`header` と書くと1段目のコマより上（題名など）、`page` と書くとページ全体 | 必須 |
 | `at` | 中心の位置。コマの左上が0,0、右下が1,1（`keepout` の `rect` は画像に対する割合なので、値は一致しない。下の「位置の決め方」を参照）。`bleed` で広げた部分は含めないので、そこに置くときは0未満や1より大きい値を書く | 必須 |
 | `text` | セリフ。改行した所で行が変わる。1行6〜8字くらいが読みやすい。ルビも書ける（下を参照） | 必須 |
-| `shape` | `ellipse`（楕円）/ `burst`（叫びのトゲ）/ `cloud`（考えごとの雲。しっぽは泡になる）/ `box`（ナレーションの四角）/ `none`（文字だけ） | `ellipse` |
+| `shape` | `ellipse`（楕円）/ `burst`（叫びのトゲ）/ `cloud`（考えごとの雲。しっぽは泡になる）/ `wavy`（ゆれた線。脱力や震え声）/ `flash`（放射状の線で囲むウニフラッシュ。強い驚き）/ `box`（ナレーションの四角）/ `none`（文字だけ） | `ellipse` |
 | `style` | `komagumi.toml` の書体スタイル。文字の色、フキダシの塗りと線、角の丸みもここで決まる | `normal` |
 | `size` | 大きさ `[幅, 高さ]`（mm） | 文字量から自動 |
 | `tail_to` | しっぽの先。同じコマの `keepout` の `label` か、`at` と同じ基準の位置 `[横, 縦]` | しっぽなし |
 | `tail_gap` | しっぽの先と `keepout` の間（mm）。`tail_to` に `label` を書いたときだけ効く | 相手の大きさから自動 |
+| `connect_to` | つなぐ相手のフキダシのID。2つを1つの形にする（下の「つなぐ」を参照） | つながない |
 | `font_scale` | 文字の倍率 | `1` |
 | `wrap` | 1行の字数の上限。`0` で自動の改行をやめる | 自動 |
 | `horizontal` | `true` で横書きにする。行は中央にそろう | `false` |
@@ -236,7 +257,7 @@ text = "ドーン!!"
 
 ### 題名
 
-`layout.top` で1段目の上を空け、`panel = "page"` の文字を置く。`at` はページ全体に対する割合になる。
+`layout.top` で1段目の上を空け、`panel = "header"` の文字を置く。`header` は、紙の上の端から1段目のコマまで、左右の余白を除いた範囲。`at = [0.5, 0.5]` と書けば、`top` や判型を変えても、いつも空きの真ん中に来る。
 
 ```toml
 [layout]
@@ -245,15 +266,17 @@ rows = [{ height = 1, panels = ["p1"] }]
 
 [[balloon]]
 id = "title"
-panel = "page"
-shape = "none"           # 枠で囲むなら box
+panel = "header"
+shape = "box"            # 帯にのせる。文字だけなら none
 style = "title"          # komagumi.toml に作る
 horizontal = true
-at = [0.50, 0.055]
+at = [0.5, 0.5]
 text = "放課後のクリームソーダ"
 ```
 
-上の余白が14mmなら、`top = 12` で26mm空く。文字は紙の端から3mm以上離す。
+上の余白が14mmなら、`top = 12` で高さは26mmになる。文字は紙の端から3mm以上離す。帯の大きさは `size` ではなく、スタイルの `padding` で決めると、題名を変えても崩れない。
+
+紙の好きな所に置くときは `panel = "page"` と書く。`at` はページ全体に対する割合になる。
 
 ### しっぽ
 
@@ -288,6 +311,31 @@ text = "もっと奥に"
 - フキダシが顔に近いときは、しっぽが自動で短くなり、先が `rect` の縁に少しだけかかることもある。間を自分で決めるなら `tail_gap = 1` のように書く
 - 1つのコマに2人いるときは、`label` を別の名前にする
 - 画像の外にいる人を指すときなどは、`tail_to = [0.50, 0.75]` のように位置で書く
+
+### つなぐ
+
+同じ人が続けて話すときは、2つめのフキダシに `connect_to` を書くと、雪だるまのように1つにつながる。間の取り方と、読む順がはっきりする。
+
+```toml
+[[balloon]]
+id = "b3"
+panel = "p2"
+at = [0.78, 0.25]
+tail_to = "顔"
+text = "ねえ、聞いた?"
+
+[[balloon]]
+id = "b4"
+panel = "p2"
+at = [0.58, 0.48]        # 左下へ少しずらし、端が触れるくらいに置く
+connect_to = "b3"
+text = "駅前に新しいお店ができたの"
+```
+
+- 離れていれば細い帯でつなぎ、重なっていればそのまま1つの形になる。重なりの注意は、文字どうしが重なったときだけ出る
+- しっぽは、どちらか1つに付ける
+- 塗りと線は、先に書いたほうのスタイルになる。文字の書体と色は、それぞれのスタイルのまま
+- 3つ以上もつなげる（`b5` に `connect_to = "b4"`）。`flash` と `none` はつなげない
 
 ### 改行
 
@@ -326,7 +374,7 @@ text = "もっと奥に"
 3. 顔や手が隠れていたら `at` を動かす。人物が切れていたら `focus` と `zoom` を変える
 4. ページが2つ以上あれば、`komagumi overview` で全ページを見開きの形に並べ、流れを見る。`overview 2 3` のように絞ると大きく写る。`--first-side right` か `left` で、1ページ目を置く側を変えて見られる
 5. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
-6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる
+6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる。`--format psd` は、絵、枠線、フキダシ、文字のレイヤーが分かれたPSDで、CLIP STUDIO PAINTなどで仕上げの加筆ができる（文字も絵になる）
 
 重なり、紙の端、コマの境の注意は、わざとそうしたのなら残してよい。
 
@@ -344,13 +392,13 @@ text = "もっと奥に"
 | `bleed-inner` | ページの外側に面していない `bleed` | 注意 |
 | `focus-stopped` | 画像の端で止まった `focus` | 注意 |
 | `keepout-cut` | コマやページの端で切れた `keepout` | 注意 |
-| `covers-keepout` | フキダシが1割より多く隠したか、しっぽが中央にかかった `keepout` | 注意 |
+| `covers-keepout` | フキダシが1割より多く隠したか、しっぽが中央にかかった `keepout`。つないだ所の帯が隠したものも | 注意 |
 | `low-resolution` | 仕上がりで200dpiに満たない画像。印刷用に書き出すとき（`--bleed` か350dpi以上）は、350dpiに満たない白黒の画像も | 注意 |
 | `reading-order` | 同じコマの中で、書いた順と読む順が逆のフキダシ | 注意 |
 | `text-too-small` | 12級より小さい文字 | 注意 |
 | `tail-target` | コマの外か、フキダシの中を指すしっぽ | 注意 |
 | `balloon-overlap` | 重なったり触れたりしているフキダシ、文字の隠れた描き文字、ページ番号にかかったもの | 注意 |
-| `tail-crosses-balloon` | 別のフキダシや、下にある描き文字にかかったしっぽ | 注意 |
+| `tail-crosses-balloon` | 別のフキダシや、下にある描き文字にかかったしっぽと、つないだ所の帯 | 注意 |
 | `balloon-near-edge` | ページの端から3mm以内にあるフキダシの形 | 注意 |
 | `text-across-panel` | コマの外にはみ出した描き文字（`shape = "none"`）と、コマの枠にかかった題名 | 注意 |
 | `font-changed` | `fonts.lock` の記録と違うフォント。このままでよければ `komagumi lock` | 注意 |

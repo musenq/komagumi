@@ -29,7 +29,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::work;
+use crate::work::{self, Kind, PageReport};
 
 const INSTRUCTIONS: &str = "\
 マンガの原稿（TOML）を組版するツール。開いている作品フォルダ1つだけを扱う。
@@ -41,8 +41,8 @@ const INSTRUCTIONS: &str = "\
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
-判型、書体スタイル、色、フキダシの塗りと線、文字の影、ページ番号を変えるときは get_book と apply_book_edits を使う。
-仕上がりは export で書き出す。1冊のPDFのほか、format で1ページずつの画像にもできる。
+判型、書体スタイル、色、フキダシの塗りと線と余白、影、ページ番号を変えるときは get_book と apply_book_edits を使う。
+仕上がりは export で書き出す。1冊のPDFのほか、format で1ページずつの画像や、レイヤーの分かれたPSDにもできる。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
 const FORMAT_URI: &str = "komagumi://format";
@@ -224,15 +224,18 @@ enum Output {
     Jpeg,
     /// 1ページずつのWebP（劣化なし）
     Webp,
+    /// 1ページずつのPSD（レイヤー分け）
+    Psd,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportArgs {
-    /// pdf、png、jpeg、webp のどれか。省略すると pdf
+    /// pdf、png、jpeg、webp、psd のどれか。省略すると pdf。psd は、絵、枠線、フキダシ、文字のレイヤーが分かれ、
+    /// お絵描きソフトで仕上げの加筆ができる（文字も絵になる）
     #[serde(default)]
     format: Output,
-    /// 画像の解像度（10〜1200）。省略すると150。Webに載せるなら150、印刷用なら350以上が目安。PDFには使わない
+    /// 画像の解像度（10〜1200）。省略すると150、psd では350。Webに載せるなら150、印刷用なら350以上が目安。PDFには使わない
     #[serde(default)]
     dpi: Option<f32>,
     /// ページ番号。省略すると全ページ
@@ -662,8 +665,8 @@ impl Server {
     }
 
     #[tool(
-        description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に png、jpeg、webp を書くと\
-            1ページずつの画像（out/001.png など）になる。前に書き出したものは置き換える",
+        description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に png、jpeg、webp、psd を書くと\
+            1ページずつの画像（out/001.png など）になる。psd はレイヤーが分かれ、お絵描きソフトで加筆できる。前に書き出したものは置き換える",
         annotations(
             title = "書き出す",
             read_only_hint = false,
@@ -675,34 +678,37 @@ impl Server {
     async fn export(&self, Parameters(args): Parameters<ExportArgs>) -> CallToolResult {
         self.run(move |root| {
             let ExportArgs { format, dpi, pages, bleed, lossless } = args;
-            let format = match format {
+            let kind = match format {
                 Output::Pdf => None,
                 Output::Png => Some(Format::Png),
                 Output::Jpeg => Some(Format::Jpeg),
                 Output::Webp => Some(Format::Webp),
+                Output::Psd => Some(Format::Psd),
             };
-            let (mut result, complete) = if let Some(format) = format {
-                let dpi = dpi.unwrap_or(150.0);
+            let kind = if let Some(format) = kind {
+                let dpi = dpi.unwrap_or(format.usual_dpi());
                 if !(10.0..=1200.0).contains(&dpi) {
                     bail!("dpi は10〜1200の数にしてください。何も書き出していません");
                 }
                 if lossless {
                     bail!("lossless はPDFだけで使えます。画像を劣化させたくないときは、png か webp にしてください");
                 }
-                let (files, pages) = work::export_images(root, pages, format, dpi, bleed)?;
-                let files: Vec<_> = files.iter().map(|f| work::location(root, f)).collect();
-                let complete = pages.iter().all(|p| work::complete(&p.diagnostics));
-                (json!({ "files": files, "complete": complete, "pages": pages }), complete)
+                Kind::Pages { format, dpi }
             } else {
                 if dpi.is_some() {
-                    bail!("dpi は画像だけで使えます。format に png、jpeg、webp のどれかを書いてください");
+                    bail!("dpi は画像だけで使えます。format に png、jpeg、webp、psd のどれかを書いてください");
                 }
-                let done = work::export(root, work::Export { pages, output: None, bleed, lossless })?;
-                let mut result = work::location(root, &done.path);
-                result["complete"] = done.complete.into();
-                result["pages"] = serde_json::to_value(done.pages)?;
-                (result, done.complete)
+                Kind::Pdf { lossless }
             };
+            let done = work::export(root, pages, kind, bleed, None)?;
+            let complete = done.complete();
+            let mut files = done.files.iter().map(|f| work::location(root, f));
+            let mut result = match kind {
+                Kind::Pdf { .. } => files.next().unwrap_or_default(),
+                Kind::Pages { .. } => json!({ "files": files.collect::<Vec<_>>() }),
+            };
+            result["complete"] = complete.into();
+            result["pages"] = serde_json::to_value(done.pages.into_iter().map(PageReport::from).collect::<Vec<_>>())?;
             if !complete {
                 result["note"] = "読めない画像があり、欠けたまま書き出しました。diagnostics を見てください".into();
             }

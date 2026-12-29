@@ -11,6 +11,8 @@ use crate::making;
 pub(super) enum Act {
     /// 項目を1つずつ書き換える
     Set(String, Vec<(&'static str, Value)>),
+    /// 形を変える。つなげない形なら、つないだ相手から離す
+    Reshape(String, Shape),
     AddBalloon(String),
     /// ページに直接置く、題名などの文字
     AddTitle,
@@ -22,11 +24,13 @@ pub(super) enum Act {
 const TEXT: &str = "セリフ";
 const TITLE: &str = "題名";
 
-const SHAPES: [(Shape, &str); 5] = [
+const SHAPES: [(Shape, &str); 7] = [
     (Shape::Ellipse, "楕円"),
     (Shape::Box, "四角（ナレーション）"),
     (Shape::Burst, "トゲ（叫び）"),
     (Shape::Cloud, "雲（考えごと）"),
+    (Shape::Wavy, "ゆれた線（脱力、震え声）"),
+    (Shape::Flash, "フラッシュ（強い驚き）"),
     (Shape::None, "文字だけ"),
 ];
 
@@ -60,12 +64,23 @@ impl Work {
         let base = base.clone();
         let (edits, added) = match &act {
             Act::Set(id, values) => (Some(vec![set(id, values.clone())]), None),
+            Act::Reshape(id, shape) => {
+                let mut values = vec![("shape", json!(shape.name()))];
+                if *shape == Shape::None {
+                    // 文字だけのものには、しっぽがない
+                    values.push(("tail_to", Value::Null));
+                } else if base.balloons.iter().any(|b| b.id == *id && b.angle != 0.0) {
+                    // 傾けられるのは、文字だけのとき
+                    values.push(("angle", Value::Null));
+                }
+                let mut edits = if shape.joins() { vec![] } else { sheet.separate(id) };
+                edits.push(set(id, values));
+                (Some(edits), None)
+            }
             Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
             Act::AddTitle => sheet.add_title(TITLE).map(|a| (a.edits, a.id)).unzip(),
             Act::AddPanel(panel, side) => sheet.add_panel(panel, *side).map(|a| (a.edits, a.id)).unzip(),
-            Act::Remove(id) if base.balloons.iter().any(|b| b.id == *id) => {
-                (Some(vec![Edit::Remove { target: id.clone() }]), None)
-            }
+            Act::Remove(id) if base.balloons.iter().any(|b| b.id == *id) => (Some(sheet.remove_balloon(id)), None),
             Act::Remove(id) => (sheet.remove_panel(id), None),
         };
         let Some(edits) = edits else {
@@ -244,15 +259,7 @@ impl Work {
         egui::ComboBox::from_id_salt("shape").selected_text(format!("形：{}", name(balloon.shape))).show_ui(ui, |ui| {
             for (shape, name) in SHAPES {
                 if ui.selectable_label(shape == balloon.shape, name).clicked() && shape != balloon.shape {
-                    let mut values = vec![("shape", json!(shape.name()))];
-                    if shape == Shape::None {
-                        // 文字だけのものには、しっぽがない
-                        values.push(("tail_to", Value::Null));
-                    } else if balloon.angle != 0.0 {
-                        // 傾けられるのは、文字だけのとき
-                        values.push(("angle", Value::Null));
-                    }
-                    act = Some(Act::Set(id.clone(), values));
+                    act = Some(Act::Reshape(id.clone(), shape));
                 }
             }
         });
@@ -287,6 +294,9 @@ impl Work {
             }
         }
         self.tail(ui);
+        if let Some(to) = self.partner(ui, &id, balloon.connect_to.as_deref()) {
+            act = Some(Act::Set(id.clone(), vec![("connect_to", to)]));
+        }
         ui.add_space(6.0);
         if ui.button("フキダシを消す").on_hover_text("「元に戻す」で戻せます").clicked() {
             act = Some(Act::Remove(id.clone()));
@@ -298,6 +308,38 @@ impl Work {
         if let Some(act) = act {
             self.act(ui.ctx(), act);
         }
+    }
+
+    /// つなぐ相手を選ぶ。変えたら、`connect_to` の値を返す
+    fn partner(&self, ui: &mut egui::Ui, id: &str, now: Option<&str>) -> Option<Value> {
+        let (sheet, page) = self.pages.get(&self.selected)?.placed.as_ref()?;
+        // 形のないフキダシは、つなげない
+        page.balloons.iter().find(|b| b.id == id).filter(|b| b.shape.joins())?;
+        let partners = sheet.partners(id);
+        if partners.is_empty() && now.is_none() {
+            return None;
+        }
+        let name = |id: &str| {
+            let text = page.balloons.iter().find(|b| b.id == id).map_or("", |b| b.text.trim());
+            let line = text.lines().next().unwrap_or_default();
+            format!("{id}「{line}」")
+        };
+        let mut chosen = None;
+        ui.add_space(6.0);
+        let shown = now.map_or("なし".into(), name);
+        let menu = egui::ComboBox::from_id_salt("connect").selected_text(format!("つなぐ相手：{shown}"));
+        let menu = menu.show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), "なし").clicked() && now.is_some() {
+                chosen = Some(Value::Null);
+            }
+            for partner in partners {
+                if ui.selectable_label(now == Some(partner), name(partner)).clicked() && now != Some(partner) {
+                    chosen = Some(json!(partner));
+                }
+            }
+        });
+        menu.response.on_hover_text("同じ人が続けて話すとき、2つのフキダシを1つの形につなぎます");
+        chosen
     }
 
     /// 選んだフキダシのしっぽを、付けるか消す

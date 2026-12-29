@@ -401,6 +401,7 @@ fn pages_are_exported_as_images() {
         ("jpeg", "jpg", b"\xFF\xD8\xFF"),
         ("jpg", "jpg", b"\xFF\xD8\xFF"),
         ("webp", "webp", b"RIFF"),
+        ("psd", "psd", b"8BPS"),
     ] {
         let done = c.ok("export", json!({ "format": format, "dpi": 100 }));
         assert_eq!((&done["complete"], done["files"].as_array().unwrap().len()), (&json!(true), 2), "{done}");

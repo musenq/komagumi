@@ -7,7 +7,7 @@ use std::sync::Arc;
 use komagumi_core::Scene;
 use komagumi_core::compose::outline;
 use komagumi_core::overlay::rectangle;
-use komagumi_core::scene::{Color, Glyph, Item, Segment, Shadow};
+use komagumi_core::scene::{Color, Glyph, Gradient, Item, Segment, Shadow};
 use krilla::Document;
 use krilla::color::{luma, rgb};
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
@@ -15,7 +15,7 @@ use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use krilla::metadata::{Metadata, TextDirection};
 use krilla::num::NormalizedF32;
 use krilla::page::PageSettings;
-use krilla::paint::{Fill, FillRule, LineJoin, Stroke};
+use krilla::paint::{Fill, FillRule, LineJoin, LinearGradient, SpreadMethod, Stop, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 
@@ -119,24 +119,37 @@ impl Pdf {
                     surface.pop();
                     surface.pop();
                 }
-                // 透ける塗りでは、線を塗りで隠せないので、図形の外側だけに引く
-                Item::Shapes { paths, stroke, fill: Some(fill), opacity } if *opacity < 1.0 => {
+                // 透ける塗りでは、線と影を塗りで隠せないので、図形の外側だけに描く
+                Item::Shapes { paths, stroke, fill: Some(fill), opacity, shadow, .. } if *opacity < 1.0 => {
                     let Some(whole) = path_of(&paths.concat()) else { continue };
                     let whole = [whole];
-                    if let Some((width, color)) = stroke {
+                    let edge = stroke.map(|(width, color)| pen(color, width * 2.0, LineJoin::Round));
+                    if edge.is_some() || shadow.is_some() {
                         // 紙を覆う四角から図形を抜いた形で、1つずつ切り抜く
                         let around = rectangle([-1e4, -1e4, 1e4, 1e4]);
                         let holes: Vec<_> =
                             paths.iter().filter_map(|p| path_of(&[around.as_slice(), p].concat())).collect();
                         holes.iter().for_each(|p| surface.push_clip_path(p, &FillRule::EvenOdd));
-                        draw(&mut surface, &whole, None, Some(pen(*color, width * 2.0, LineJoin::Round)));
+                        if let Some(shadow) = shadow {
+                            cast(&mut surface, &whole, stroke.map(|(width, _)| width), *shadow);
+                        }
+                        if edge.is_some() {
+                            draw(&mut surface, &whole, None, edge);
+                        }
                         holes.iter().for_each(|_| surface.pop());
                     }
-                    let fill = Fill { opacity: normal(*opacity), rule: FillRule::NonZero, ..ink(*fill) };
-                    draw(&mut surface, &whole, Some(fill), None);
+                    if *opacity > 0.0 {
+                        let fill = Fill { opacity: normal(*opacity), rule: FillRule::NonZero, ..ink(*fill) };
+                        draw(&mut surface, &whole, Some(fill), None);
+                    }
                 }
-                Item::Shapes { paths, stroke, fill, .. } => {
+                Item::Shapes { paths, stroke, fill, shadow, .. } => {
                     let paths: Vec<_> = paths.iter().filter_map(|p| path_of(p)).collect();
+                    if let Some(shadow) = shadow {
+                        // 線だけの図形では、線の半分が外に出る
+                        let half = if fill.is_some() { 1.0 } else { 0.5 };
+                        cast(&mut surface, &paths, stroke.map(|(width, _)| width * half), *shadow);
+                    }
                     if let Some((width, color)) = stroke {
                         // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
                         let (width, join) =
@@ -147,32 +160,23 @@ impl Pdf {
                         draw(&mut surface, &paths, Some(ink(*color)), None);
                     }
                 }
-                Item::Glyphs { glyphs, text, color, outlines, shadow } => {
+                Item::Glyphs { glyphs, text, color, gradient, outlines, shadow, .. } => {
                     let paths: Vec<_> = if outlines.is_empty() && shadow.is_none() {
                         vec![]
                     } else {
                         glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect()
                     };
-                    let edge = |(width, color): (f32, Color)| Some(pen(color, width * 2.0, LineJoin::Round));
-                    if let Some(Shadow { offset: [x, y], color, opacity }) = *shadow {
-                        // 重なった所が濃くならないよう、まとめてから透かす
-                        surface.push_transform(&Transform::from_translate(x, y));
-                        surface.push_opacity(normal(opacity));
-                        if let Some((width, _)) = outlines.first() {
-                            draw(&mut surface, &paths, None, edge((*width, color)));
-                        }
-                        draw(&mut surface, &paths, Some(ink(color)), None);
-                        surface.pop();
-                        surface.pop();
+                    if let Some(shadow) = shadow {
+                        cast(&mut surface, &paths, outlines.first().map(|o| o.0), *shadow);
                     }
-                    for outline in outlines {
-                        draw(&mut surface, &paths, None, edge(*outline));
+                    for (width, color) in outlines {
+                        draw(&mut surface, &paths, None, Some(pen(*color, width * 2.0, LineJoin::Round)));
                     }
                     surface.set_stroke(None);
                     surface.set_fill(Some(ink(*color)));
                     for run in glyphs.chunk_by(|a, b| a.font == b.font && a.matrix == b.matrix) {
                         if let Some(font) = self.fonts.get(&scene.fonts.list[run[0].font].name) {
-                            draw_text(&mut surface, font, run, text);
+                            draw_text(&mut surface, font, run, text, gradient.as_ref().map(|g| (*color, g)));
                         }
                     }
                 }
@@ -190,7 +194,7 @@ impl Pdf {
 }
 
 /// 同じ書体で、同じ向きと大きさの字形を続けて描く
-fn draw_text(surface: &mut Surface, font: &Font, run: &[Glyph], text: &str) {
+fn draw_text(surface: &mut Surface, font: &Font, run: &[Glyph], text: &str, colors: Option<(Color, &Gradient)>) {
     let [xx, yx, xy, yy] = run[0].matrix;
     let origin = run[0].origin;
     let det = xx * yy - xy * yx;
@@ -214,9 +218,47 @@ fn draw_text(surface: &mut Surface, font: &Font, run: &[Glyph], text: &str) {
         })
         .collect();
     // krillaの座標はyが下向きなので、2列目の符号を変える
-    surface.push_transform(&Transform::from_row(xx, yx, -xy, -yy, origin[0], origin[1]));
+    let to_page = Transform::from_row(xx, yx, -xy, -yy, origin[0], origin[1]);
+    if let Some((color, gradient)) = colors {
+        // 色の移る向きは、ページ上の位置で決めてある
+        surface.set_fill(Some(blend(color, gradient, to_page.invert().unwrap_or_default())));
+    }
+    surface.push_transform(&to_page);
     surface.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font.clone(), text, 1.0, false);
     surface.pop();
+}
+
+/// 影を描く。重なった所が濃くならないよう、まとめてから透かす。`edge` は、縁の外に見える線の太さ
+fn cast(
+    surface: &mut Surface,
+    paths: &[krilla::geom::Path],
+    edge: Option<f32>,
+    Shadow { offset: [x, y], color, opacity }: Shadow,
+) {
+    surface.push_transform(&Transform::from_translate(x, y));
+    surface.push_opacity(normal(opacity));
+    if let Some(width) = edge {
+        draw(surface, paths, None, Some(pen(color, width * 2.0, LineJoin::Round)));
+    }
+    draw(surface, paths, Some(ink(color)), None);
+    surface.pop();
+    surface.pop();
+}
+
+/// `color` から移っていく色。`transform` は、ページ上の位置から、今の座標への変換
+fn blend(color: Color, gradient: &Gradient, transform: Transform) -> Fill {
+    let [[x1, y1], [x2, y2]] = gradient.line;
+    let gray = [color, gradient.to].iter().all(|c| c.0[0] == c.0[1] && c.0[1] == c.0[2]);
+    // 端と端は、同じ種類の色で書く
+    let stop = |offset: f32, Color([r, g, b]): Color| Stop {
+        offset: normal(offset),
+        color: if gray { luma::Color::new(r).into() } else { rgb::Color::new(r, g, b).into() },
+        opacity: NormalizedF32::ONE,
+    };
+    let stops = vec![stop(0.0, color), stop(1.0, gradient.to)];
+    let paint =
+        LinearGradient { x1, y1, x2, y2, transform, spread_method: SpreadMethod::Pad, stops, anti_alias: false };
+    Fill { paint: paint.into(), ..Fill::default() }
 }
 
 fn draw(surface: &mut Surface, paths: &[krilla::geom::Path], fill: Option<Fill>, stroke: Option<Stroke>) {

@@ -58,7 +58,7 @@ pub struct ImageView {
 #[derive(Debug, Serialize)]
 pub struct BalloonView {
     pub id: String,
-    /// 基準にするコマ。ページ全体なら `page`
+    /// 基準にするコマ。ページ全体なら `page`、コマの上なら `header`
     pub panel: String,
     pub shape: &'static str,
     /// 原稿に書かれた位置（`panel` に対する割合）
@@ -70,6 +70,9 @@ pub struct BalloonView {
     pub text_rect: [f64; 4],
     /// しっぽの先
     pub tail_tip: Option<[f64; 2]>,
+    /// つなぐ相手
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_to: Option<String>,
     /// 文字の大きさ（級）
     pub font_size: f64,
     /// 折ったあとの行。ルビの読みは含まない
@@ -128,12 +131,13 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
         .map(|(b, source)| BalloonView {
             id: b.id.clone(),
             panel: b.panel.clone(),
-            shape: b.shape.name(),
+            shape: b.shape().name(),
             at: source.at.map(|v| round(v, 4)),
             center: point(b.center),
             size: point(b.radius.map(|r| r * 2.0)),
             text_rect: rect(b.text_rect(), 2),
             tail_tip: b.tip.map(point),
+            connect_to: b.connect_to.clone(),
             font_size: round(b.font_size / Q, 1),
             lines: b.text.line_texts.clone(),
         })

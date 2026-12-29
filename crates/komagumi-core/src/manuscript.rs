@@ -14,6 +14,8 @@ pub const SCHEMA: u32 = 1;
 pub const BOOK_FILE: &str = "komagumi.toml";
 /// フキダシの `panel` に書くと、コマではなくページ全体を基準にする。同じIDのコマがあれば、コマのほうになる
 pub const WHOLE_PAGE: &str = "page";
+/// フキダシの `panel` に書くと、1段目のコマより上（紙の上の端から、余白と `layout.top` を足した所まで）を基準にする
+pub const HEADER: &str = "header";
 
 /// `komagumi.toml`：作品全体の設定
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -210,9 +212,9 @@ pub struct Style {
     /// 行送り（文字の大きさに対する倍率）
     #[serde(default = "default_line_height")]
     pub line_height: f32,
-    /// 文字の色。`"#384250"` のように書く
-    #[serde(default = "black")]
-    pub color: Color,
+    /// 文字の色。`"#384250"` のように書く。`["#ff9a3c", "#ff5277"]` のように2つ書くと、上から下へ色が移る
+    #[serde(default)]
+    pub color: TextColor,
     /// 文字のまわりのフチの太さ（mm）
     #[serde(default)]
     pub outline: f32,
@@ -231,7 +233,7 @@ pub struct Style {
     #[serde(default)]
     #[schemars(range(min = -0.5, max = 3.0))]
     pub letter_spacing: f32,
-    /// フキダシの中の色。`shape = "none"` では使わない。下の4つも同じ
+    /// フキダシの中の色。`shape = "none"` では使わない。下の7つも同じ
     #[serde(default = "white")]
     pub fill_color: Color,
     /// フキダシの中の色の濃さ（0〜1）。小さいほど、下の絵が透ける
@@ -246,6 +248,13 @@ pub struct Style {
     /// 角の丸みの半径（mm）。`shape = "box"` だけで使う。大きくすると、両端が丸い帯になる
     #[serde(default)]
     pub corner_radius: f32,
+    /// 文字と線の間の余白 [横, 縦]（mm）。フキダシの `size` を省略した `shape = "box"` だけで使う。省略すると文字の大きさから決める
+    pub padding: Option<[f32; 2]>,
+    /// 線の内側に、もう1本の線を引く。値は線と線の間（mm）。1くらいが目安。0で引かない
+    #[serde(default)]
+    pub double_border: f32,
+    /// フキダシの影。書き方は `shadow` と同じ
+    pub balloon_shadow: Option<Shadow>,
     /// 漢字だけ書体や大きさを変える
     pub kanji: Option<FacePart>,
     /// かなと約物だけ書体や大きさを変える
@@ -259,7 +268,7 @@ impl Style {
             font: font.into(),
             size,
             line_height: default_line_height(),
-            color: Color::BLACK,
+            color: TextColor::default(),
             outline: 0.0,
             outline_color: Color::WHITE,
             outer_outline: 0.0,
@@ -271,9 +280,37 @@ impl Style {
             border_color: None,
             border_width: balloon_border(),
             corner_radius: 0.0,
+            padding: None,
+            double_border: 0.0,
+            balloon_shadow: None,
             kanji: None,
             kana: None,
         }
+    }
+}
+
+/// 文字の色
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "color は \"#384250\" のように、# と16進数6桁で書いてください。上から下へ色を変えるなら [\"#ff9a3c\", \"#ff5277\"] のように2つ書きます"
+)]
+pub enum TextColor {
+    /// 1色
+    Plain(Color),
+    /// 上の端と下の端の色
+    Gradient([Color; 2]),
+}
+
+impl Default for TextColor {
+    fn default() -> Self {
+        Self::Plain(Color::BLACK)
+    }
+}
+
+impl From<Color> for TextColor {
+    fn from(color: Color) -> Self {
+        Self::Plain(color)
     }
 }
 
@@ -431,7 +468,7 @@ impl Edge {
 pub struct Balloon {
     /// ページ内で重複しない名前
     pub id: String,
-    /// 位置の基準にするコマのID。`page` と書くとページ全体（題名などに使う）
+    /// 位置の基準にするコマのID。`header` と書くと1段目のコマより上（題名など）、`page` と書くとページ全体
     pub panel: String,
     /// フキダシの形
     #[serde(default)]
@@ -449,6 +486,8 @@ pub struct Balloon {
     /// フキダシが近くて描けないときは、自動で詰める
     #[schemars(range(min = 0.0, max = 30.0))]
     pub tail_gap: Option<f32>,
+    /// つなぐ相手のフキダシのID。同じ人が続けて話すときに、2つを1つの形にする。塗りと線は、先に書いたほうのスタイルになる
+    pub connect_to: Option<String>,
     /// 文字の倍率
     #[serde(default = "one")]
     pub font_scale: f32,
@@ -487,6 +526,10 @@ pub enum Shape {
     Burst,
     /// 考えごとの雲
     Cloud,
+    /// ゆれた線。脱力や震え声
+    Wavy,
+    /// 放射状の線で囲む、ウニフラッシュ。強い驚き
+    Flash,
     /// 文字だけ
     None,
 }
@@ -499,8 +542,15 @@ impl Shape {
             Self::Box => "box",
             Self::Burst => "burst",
             Self::Cloud => "cloud",
+            Self::Wavy => "wavy",
+            Self::Flash => "flash",
             Self::None => "none",
         }
+    }
+
+    /// ほかのフキダシとつなげる形か
+    pub fn joins(self) -> bool {
+        !matches!(self, Self::Flash | Self::None)
     }
 }
 
@@ -656,22 +706,23 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         if !(s.outline.is_finite() && s.outline >= 0.0) {
             return Err(invalid(path, format!("styles.{name}: outline は0以上の数（mm）にしてください")));
         }
-        let widths = [s.outer_outline, s.border_width, s.corner_radius];
+        let [across, down] = s.padding.unwrap_or_default();
+        let widths = [s.outer_outline, s.border_width, s.corner_radius, s.double_border, across, down];
         if !widths.iter().all(|v| v.is_finite() && *v >= 0.0) {
             return Err(invalid(
                 path,
-                format!("styles.{name}: outer_outline、border_width、corner_radius は0以上の数（mm）にしてください"),
+                format!(
+                    "styles.{name}: outer_outline、border_width、corner_radius、double_border、padding は0以上の数（mm）にしてください"
+                ),
             ));
         }
-        let shades = [Some(s.fill_opacity), s.shadow.map(|s| s.opacity)];
+        let shadows = [s.shadow, s.balloon_shadow];
+        let shades = [Some(s.fill_opacity), s.shadow.map(|s| s.opacity), s.balloon_shadow.map(|s| s.opacity)];
         if !shades.iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
-            return Err(invalid(
-                path,
-                format!("styles.{name}: fill_opacity と shadow の opacity は0〜1の数にしてください"),
-            ));
+            return Err(invalid(path, format!("styles.{name}: fill_opacity と影の opacity は0〜1の数にしてください")));
         }
-        if s.shadow.is_some_and(|s| !s.offset.iter().all(|v| v.is_finite())) {
-            return Err(invalid(path, format!("styles.{name}: shadow の offset は数（mm）を2つ書いてください")));
+        if shadows.iter().flatten().any(|s| !s.offset.iter().all(|v| v.is_finite())) {
+            return Err(invalid(path, format!("styles.{name}: 影の offset は数（mm）を2つ書いてください")));
         }
         if !(-0.5..=3.0).contains(&s.letter_spacing) {
             return Err(invalid(path, format!("styles.{name}: letter_spacing は-0.5〜3の数にしてください")));
@@ -700,7 +751,12 @@ fn known_styles(book: &Book) -> String {
 
 /// ページの原稿に書かれた、別の所に書く項目の案内
 fn misplaced(message: &str) -> Option<String> {
-    const STYLE: [&str; 14] = [
+    if message.contains("unknown variant `double`") {
+        return Some(format!(
+            "二重の線は形ではなく、{BOOK_FILE} の [styles.名前] に double_border = 1.0 と書きます。どの形でも使えます"
+        ));
+    }
+    const STYLE: [&str; 17] = [
         "color",
         "outline",
         "outline_color",
@@ -713,6 +769,9 @@ fn misplaced(message: &str) -> Option<String> {
         "border_color",
         "border_width",
         "corner_radius",
+        "padding",
+        "double_border",
+        "balloon_shadow",
         "line_height",
         "font",
     ];
@@ -723,6 +782,35 @@ fn misplaced(message: &str) -> Option<String> {
         ));
     }
     ["background_color", "page_number"].contains(&key).then(|| format!("{key} は [layout] に書いてください"))
+}
+
+/// `b` を `to` につなげない理由
+fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
+    let find = |id: &str| balloons.iter().find(|o| o.id == id);
+    let Some(other) = find(to) else {
+        return Some(format!("connect_to の指すフキダシ「{to}」がありません。connect_to を消すか、書き直してください"));
+    };
+    if let Some(wrong) = [b, other].into_iter().find(|o| !o.shape.joins()) {
+        return Some(format!(
+            "「{}」は shape = \"{}\" なので、connect_to でつなげません。shape を変えるか、connect_to を消してください",
+            wrong.id,
+            wrong.shape.name()
+        ));
+    }
+    // 相手をたどって、自分に戻ってこないか
+    let mut next = Some(other);
+    for _ in 0..balloons.len() {
+        match next {
+            Some(o) if o.id == b.id => {
+                return Some(format!(
+                    "connect_to が「{to}」との間で輪になっています。続けて話すほうにだけ書いてください"
+                ));
+            }
+            Some(o) => next = o.connect_to.as_deref().and_then(find),
+            None => break,
+        }
+    }
+    None
 }
 
 pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
@@ -799,11 +887,20 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     }
     for b in &page.balloons {
         let panel = page.panels.iter().find(|p| p.id == b.panel);
-        if panel.is_none() && b.panel != WHOLE_PAGE {
+        if panel.is_none() && b.panel == HEADER && setup.margin.top + page.layout.top <= 0.0 {
             return Err(invalid(
                 path,
                 format!(
-                    "フキダシ「{}」: コマ「{}」がありません。ページ全体を基準にするなら \"{WHOLE_PAGE}\" と書いてください",
+                    "フキダシ「{}」: コマの上に空きがありません。[layout] に top = 13 のように書いて空けてください",
+                    b.id
+                ),
+            ));
+        }
+        if panel.is_none() && ![WHOLE_PAGE, HEADER].contains(&b.panel.as_str()) {
+            return Err(invalid(
+                path,
+                format!(
+                    "フキダシ「{}」: コマ「{}」がありません。コマの上を基準にするなら \"{HEADER}\"、ページ全体なら \"{WHOLE_PAGE}\" と書いてください",
                     b.id, b.panel
                 ),
             ));
@@ -816,6 +913,9 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 format!("フキダシ「{}」: angle は shape = \"none\"（文字だけ）のときだけ使えます", b.id),
             ));
+        }
+        if let Some(problem) = b.connect_to.as_ref().and_then(|to| unjoinable(&page.balloons, b, to)) {
+            return Err(invalid(path, format!("フキダシ「{}」: {problem}", b.id)));
         }
         if let Some(TailTo::Keepout(label)) = &b.tail_to {
             let known: Vec<_> = panel.iter().flat_map(|p| &p.keepout).map(|k| k.label.as_str()).collect();
@@ -935,6 +1035,9 @@ mod tests {
             ("fill_opacity = 1.5", "fill_opacity"),
             ("shadow = { opacity = 2 }", "opacity"),
             ("letter_spacing = -1", "letter_spacing"),
+            ("padding = [3, -1]", "padding"),
+            ("double_border = -1", "double_border"),
+            ("balloon_shadow = { opacity = 2 }", "opacity"),
         ] {
             assert!(read(wrong).unwrap_err().to_string().contains(word), "{wrong}");
         }
@@ -944,6 +1047,43 @@ mod tests {
         ));
         assert!(e.contains("styles.名前") && e.contains("style = "), "{e}");
         assert!(error(&format!("background_color = \"#000\"\n{ONE}")).contains("[layout]"));
+    }
+
+    #[test]
+    fn text_can_change_its_color_from_top_to_bottom() {
+        let read = |color: &str| {
+            let book = format!("schema = 1\n[styles.x]\nfont = \"gothic\"\nsize = 20\ncolor = {color}\n");
+            parse_book(&book, "b").map(|b| b.styles["x"].color)
+        };
+        assert_eq!(read("\"#fff\"").unwrap(), TextColor::Plain(Color::WHITE));
+        assert_eq!(read("[\"#fff\", \"#000\"]").unwrap(), TextColor::Gradient([Color::WHITE, Color::BLACK]));
+        for wrong in ["\"red\"", "[\"#fff\"]", "[\"#fff\", \"red\"]", "3"] {
+            assert!(read(wrong).unwrap_err().to_string().contains("#ff9a3c"), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn balloons_can_be_joined() {
+        let page = |links: [&str; 3], shape: &str| {
+            let balloon = |(i, to): (usize, &str)| {
+                let to = if to.is_empty() { String::new() } else { format!("connect_to = \"{to}\"\n") };
+                format!("[[balloon]]\nid = \"b{i}\"\npanel = \"p1\"\nat = [0, 0]\ntext = \"a\"\n{to}")
+            };
+            let all: String = links.into_iter().enumerate().map(balloon).collect();
+            format!("{ONE}{all}shape = \"{shape}\"\n")
+        };
+        for links in [["", "b0", "b1"], ["b1", "b2", ""], ["", "b0", "b0"]] {
+            parse_page(&page(links, "box"), "p", &book()).unwrap();
+        }
+        assert!(error(&page(["", "b7", ""], "box")).contains("「b7」がありません"));
+        for links in [["b0", "", ""], ["b1", "b0", ""], ["b1", "b2", "b0"]] {
+            assert!(error(&page(links, "box")).contains("輪になって"), "{links:?}");
+        }
+        for shape in ["none", "flash"] {
+            assert!(error(&page(["b2", "", ""], shape)).contains(shape));
+        }
+        // 二重の線は形ではないので、書く場所を教える
+        assert!(error(&page(["", "", ""], "double")).contains("double_border"));
     }
 
     #[test]

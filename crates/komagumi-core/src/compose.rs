@@ -2,13 +2,15 @@
 
 use std::path::PathBuf;
 
-use crate::balloon::{Form, Toward};
+use crate::balloon::{Form, Spot, Toward};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point, Polygon};
-use crate::manuscript::{FacePart, NumberPosition, NumberSetup, Shape, Side, Style, TailTo, WHOLE_PAGE, inside};
-use crate::scene::{Color, Glyph, Item, Scene, Segment, Shadow};
+use crate::manuscript::{
+    FacePart, HEADER, NumberPosition, NumberSetup, Shape, Side, Style, TailTo, TextColor, WHOLE_PAGE, inside,
+};
+use crate::scene::{Color, Glyph, Gradient, Item, Part, Scene, Segment, Shadow, flatten};
 use crate::text::{Block, Face, Setting, Wrap, typeset};
 use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
 
@@ -17,6 +19,10 @@ pub const Q: f32 = 0.25;
 /// ページ番号の大きさ（級）と、絵の上でも読めるようにするフチ（mm）
 const NUMBER_SIZE: f32 = 12.0;
 const NUMBER_OUTLINE: f32 = 0.5;
+/// 二重にした線の、内側の線の太さ（外側の線に対する割合）
+const INNER_LINE: f32 = 0.6;
+/// フラッシュの線の太さ（フキダシの線の太さに対する割合）
+const RAY: f32 = 1.3;
 
 /// 置き終わったコマ
 pub struct PlacedPanel {
@@ -32,6 +38,8 @@ pub struct PlacedPanel {
 #[derive(Debug, Clone)]
 pub struct Ink {
     pub color: Color,
+    /// 下の端の色。1色なら空
+    pub to: Option<Color>,
     /// フチの、文字の縁からの太さと色。外側から順
     pub outlines: Vec<(f32, Color)>,
     pub shadow: Option<Shadow>,
@@ -42,7 +50,11 @@ impl Ink {
         let (inner, outer) = (style.outline, style.outer_outline);
         let outer = (outer > 0.0).then_some((inner + outer, style.outer_outline_color));
         let inner = (inner > 0.0).then_some((inner, style.outline_color));
-        Self { color: style.color, outlines: outer.into_iter().chain(inner).collect(), shadow: style.shadow }
+        let (color, to) = match style.color {
+            TextColor::Plain(color) => (color, None),
+            TextColor::Gradient([color, to]) => (color, Some(to)),
+        };
+        Self { color, to, outlines: outer.into_iter().chain(inner).collect(), shadow: style.shadow }
     }
 }
 
@@ -53,6 +65,27 @@ pub struct Skin {
     pub opacity: f32,
     /// 線の太さと色
     pub border: Option<(f32, Color)>,
+    /// 内側の線までの間。1本だけなら0
+    pub double: f32,
+    pub shadow: Option<Shadow>,
+}
+
+impl Skin {
+    /// 縁から、内側の線の内側までの幅。線が1本なら0
+    fn inset(style: &Style) -> f32 {
+        if style.double_border > 0.0 { style.double_border + style.border_width * INNER_LINE } else { 0.0 }
+    }
+
+    fn new(style: &Style, line: Color) -> Self {
+        let border = (style.border_width > 0.0).then(|| (style.border_width, style.border_color.unwrap_or(line)));
+        Self {
+            fill: style.fill_color,
+            opacity: style.fill_opacity,
+            border,
+            double: style.double_border,
+            shadow: style.balloon_shadow,
+        }
+    }
 }
 
 /// 置き終わったページ番号
@@ -75,9 +108,7 @@ impl PlacedNumber {
 pub struct PlacedBalloon {
     pub id: String,
     pub panel: String,
-    pub shape: Shape,
-    /// 四角の、角の丸み
-    pub corner: f32,
+    pub form: Form,
     pub center: Point,
     /// 幅と高さの半分
     pub radius: Point,
@@ -90,6 +121,8 @@ pub struct PlacedBalloon {
     pub tip: Option<Point>,
     /// しっぽの先を名前で書いたときの相手
     pub toward: Option<Toward>,
+    /// つなぐ相手のID
+    pub connect_to: Option<String>,
 }
 
 impl PlacedBalloon {
@@ -98,8 +131,12 @@ impl PlacedBalloon {
         format!("{}/{}", self.panel, self.id)
     }
 
-    pub fn form(&self) -> Form {
-        Form { shape: self.shape, corner: self.corner }
+    pub fn shape(&self) -> Shape {
+        self.form.shape
+    }
+
+    pub(crate) fn spot(&self) -> Spot {
+        Spot { form: self.form, center: self.center, radius: self.radius }
     }
 
     /// 文字の範囲 [左, 上, 右, 下]
@@ -126,6 +163,8 @@ pub struct Arrangement {
     pub background: Color,
     /// 紙の仕上がりの形。`panel = "page"` のフキダシの基準
     pub(crate) page: PanelShape,
+    /// 1段目のコマより上。`panel = "header"` のフキダシの基準
+    pub(crate) header: PanelShape,
     pub panels: Vec<PlacedPanel>,
     pub balloons: Vec<PlacedBalloon>,
     /// ページ番号
@@ -139,9 +178,36 @@ impl Arrangement {
         self.panels.iter().find(|p| p.id == id)
     }
 
-    /// フキダシの基準にする形。コマのIDか、ページ全体
+    /// フキダシの基準にする形。コマのIDか、ページ全体、コマの上
     pub fn base(&self, panel: &str) -> Option<&PanelShape> {
-        self.panel(panel).map(|p| &p.shape).or_else(|| (panel == WHOLE_PAGE).then_some(&self.page))
+        self.panel(panel).map(|p| &p.shape).or(match panel {
+            WHOLE_PAGE => Some(&self.page),
+            HEADER => Some(&self.header),
+            _ => None,
+        })
+    }
+
+    /// `index` 番目と1つの形につながるフキダシ。自分も含めて、書いた順
+    pub(crate) fn joined(&self, index: usize) -> Vec<usize> {
+        let linked = |a: usize, b: usize| {
+            let (a, b) = (&self.balloons[a], &self.balloons[b]);
+            a.connect_to.as_ref() == Some(&b.id) || b.connect_to.as_ref() == Some(&a.id)
+        };
+        let mut found = vec![index];
+        let mut at = 0;
+        while let Some(&i) = found.get(at) {
+            let new: Vec<_> = (0..self.balloons.len()).filter(|j| !found.contains(j) && linked(i, *j)).collect();
+            found.extend(new);
+            at += 1;
+        }
+        found.sort_unstable();
+        found
+    }
+
+    /// `b` と、つなぐ相手の間の帯
+    pub(crate) fn neck(&self, b: &PlacedBalloon, by: f32) -> Option<Vec<Segment>> {
+        let to = self.balloons.iter().find(|o| Some(&o.id) == b.connect_to.as_ref())?;
+        balloon::neck(b.spot(), to.spot(), by)
     }
 
     /// コマ1つを拡大して見るときの範囲 [左, 上, 右, 下]。はみ出したフキダシも入れ、ページの外は除く
@@ -203,14 +269,23 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
     }
 
     let [w, h] = setup.size;
-    let whole = Polygon(vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
-    let whole = PanelShape { clip: whole.clone(), frame: whole };
+    let area = |[l, t, r, b]: [f32; 4]| {
+        let shape = Polygon(vec![[l, t], [r, t], [r, b], [l, b]]);
+        PanelShape { clip: shape.clone(), frame: shape }
+    };
+    let whole = area([0.0, 0.0, w, h]);
+    let margin = setup.margin;
+    let header = area([margin.left, 0.0, w - margin.right, margin.top + page.layout.top]);
     let line = setup.balloon_border_color.unwrap_or(setup.border_color);
     let background = page.layout.background_color.unwrap_or(setup.background_color);
     let mut balloons = Vec::new();
     for b in &page.balloons {
         let panel = panels.iter().find(|p| p.id == b.panel);
-        let Some(base) = panel.map(|p| &p.shape).or_else(|| (b.panel == WHOLE_PAGE).then_some(&whole)) else {
+        let Some(base) = panel.map(|p| &p.shape).or(match b.panel.as_str() {
+            WHOLE_PAGE => Some(&whole),
+            HEADER => Some(&header),
+            _ => None,
+        }) else {
             continue;
         };
         let style = &project.book.styles[&b.style];
@@ -222,7 +297,9 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             let fonts = &fonts.list;
             typeset(&Setting { fonts, base, kanji, kana, size, line_height, wrap, horizontal, spacing }, &b.text)
         };
-        let form = Form { shape: b.shape, corner: style.corner_radius };
+        // フラッシュと文字だけの形には、二重にする線がない
+        let inset = if b.shape.joins() { Skin::inset(style) } else { 0.0 };
+        let form = Form { shape: b.shape, corner: style.corner_radius, padding: style.padding, inset };
         let mut text = set(match b.wrap {
             // ナレーションと描き文字は、短ければ1行のほうが読みやすい
             None if matches!(b.shape, Shape::Box | Shape::None) => Wrap::Auto,
@@ -261,20 +338,16 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         balloons.push(PlacedBalloon {
             id: b.id.clone(),
             panel: b.panel.clone(),
-            shape: b.shape,
-            corner: style.corner_radius,
+            form,
             center,
             radius,
             font_size: size,
             text,
             ink: Ink::new(style),
-            skin: Skin {
-                fill: style.fill_color,
-                opacity: style.fill_opacity,
-                border: (style.border_width > 0.0).then(|| (style.border_width, style.border_color.unwrap_or(line))),
-            },
+            skin: Skin::new(style, line),
             tip,
             toward,
+            connect_to: b.connect_to.clone(),
         });
     }
 
@@ -292,6 +365,7 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         border_color: setup.border_color,
         background,
         page: whole,
+        header,
         panels,
         balloons,
         number,
@@ -319,7 +393,7 @@ fn number(
     let style = match &how.style {
         Some(name) => styles[name].clone(),
         None => Style {
-            color: background.contrast(),
+            color: background.contrast().into(),
             // 紙と同じ色なので、断ち切りの絵の上でだけ見える
             outline: NUMBER_OUTLINE,
             outline_color: background,
@@ -395,28 +469,99 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     }
     let borders: Vec<_> = a.panels.iter().filter(|p| p.border).map(|p| outline(&p.shape.clip.0)).collect();
     if a.border > 0.0 && !borders.is_empty() {
-        items.push(Item::Shapes { paths: borders, stroke: Some((a.border, a.border_color)), fill: None, opacity: 1.0 });
+        items.push(Item::Shapes {
+            part: Part::Border,
+            paths: borders,
+            stroke: Some((a.border, a.border_color)),
+            fill: None,
+            opacity: 1.0,
+            shadow: None,
+        });
     }
     items.extend(marks.under);
-    for b in a.balloons {
-        if let Some(body) = balloon::body(b.form(), b.center, b.radius) {
-            let tail = b.tip.and_then(|tip| balloon::tail(b.form(), b.center, b.radius, tip));
-            let paths = std::iter::once(body).chain(tail.into_iter().flatten()).collect();
-            let Skin { fill, opacity, border } = b.skin;
-            items.push(Item::Shapes { paths, stroke: border, fill: Some(fill), opacity });
+    for (i, b) in a.balloons.iter().enumerate() {
+        let joined = a.joined(i);
+        // つないだものは、文字が隠れないよう、先に書いたほうの所で形をまとめて描く
+        if joined[0] == i {
+            bodies(&mut items, &a, &joined);
         }
-        items.push(letters(b.center, b.text, b.ink));
+        items.push(letters(Part::Balloon(b.id.clone()), b.center, &b.text, &b.ink));
     }
-    items.extend(a.number.map(|n| letters(n.center, n.text, n.ink)));
+    items.extend(a.number.as_ref().map(|n| letters(Part::Number, n.center, &n.text, &n.ink)));
     items.extend(marks.over);
     let Arrangement { size, bleed, background, fonts, diagnostics, .. } = a;
     Ok(Scene { size, bleed, background, items, fonts, diagnostics })
 }
 
+/// 1つにつながるフキダシの形と線。塗りと線は、先頭のものに合わせる
+fn bodies(items: &mut Vec<Item>, a: &Arrangement, joined: &[usize]) {
+    let all: Vec<_> = joined.iter().map(|i| &a.balloons[*i]).collect();
+    let part = Part::Balloon(all.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join("+"));
+    let first = all[0];
+    let Skin { fill, opacity, border, double, shadow } = first.skin;
+    let body = |b: &&PlacedBalloon| balloon::body(b.form, b.center, b.radius);
+    let tail = |b: &&PlacedBalloon| b.tip.and_then(|tip| balloon::tail(b.form, b.center, b.radius, tip));
+    let shapes = |paths, stroke, opacity, shadow| Item::Shapes {
+        part: part.clone(),
+        paths,
+        stroke,
+        fill: Some(fill),
+        opacity,
+        shadow,
+    };
+    let tails: Vec<_> = all.iter().filter_map(tail).flatten().collect();
+    if first.shape() == Shape::Flash {
+        // 線で囲まないので、しっぽだけに線を引き、根元を地と放射状の線で隠す
+        let rays = balloon::rays(first.form, first.center, first.radius, border.map_or(0.0, |b| b.0 * RAY));
+        let covered: Vec<_> = tails.iter().map(|t| flatten(t)).collect();
+        let open = |ray: &Vec<Segment>| {
+            let [_, Segment::Line(a), _, Segment::Line(b), _] = ray[..] else { return true };
+            !covered.iter().any(|t| t.contains([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]))
+        };
+        let rays: Vec<_> = rays.into_iter().filter(open).collect();
+        if !tails.is_empty() {
+            items.push(shapes(tails, border, opacity, shadow));
+        }
+        items.push(shapes(body(&first).into_iter().collect(), None, opacity, shadow));
+        if let Some((_, color)) = border.filter(|_| !rays.is_empty()) {
+            items.push(Item::plain(part, rays, color));
+        }
+        return;
+    }
+    let necks = |by: f32| all.iter().filter_map(|b| a.neck(b, by)).collect::<Vec<_>>();
+    let paths: Vec<_> = all.iter().filter_map(body).chain(necks(0.0)).chain(tails).collect();
+    if paths.is_empty() {
+        return;
+    }
+    items.push(shapes(paths, border, opacity, shadow));
+    if let Some((width, color)) = border.filter(|_| double > 0.0) {
+        let width = width * INNER_LINE;
+        let by = double + width;
+        let inner = |b: &&PlacedBalloon| balloon::inner_body(b.form, b.center, b.radius, by);
+        // 塗りの濃さを0にすると、つながった形の外側の線だけが残る
+        let paths = all.iter().filter_map(inner).chain(necks(by)).collect();
+        items.push(shapes(paths, Some((width, color)), 0.0, None));
+    }
+}
+
 /// `center` を中心に置いた文字
-fn letters([x, y]: Point, text: Block, ink: Ink) -> Item {
-    let glyphs = text.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + x, g.origin[1] + y], ..*g }).collect();
-    Item::Glyphs { glyphs, text: text.text, color: ink.color, outlines: ink.outlines, shadow: ink.shadow }
+fn letters(part: Part, [x, y]: Point, text: &Block, ink: &Ink) -> Item {
+    let moved = |p: Point| [p[0] + x, p[1] + y];
+    let glyphs = text.glyphs.iter().map(|g| Glyph { origin: moved(g.origin), ..*g }).collect();
+    // 回した文字では、色の移る向きも一緒に回す
+    let gradient = ink.to.filter(|_| !text.lines.is_empty()).map(|to| {
+        let (top, bottom) = text.lines.iter().fold((f32::MAX, f32::MIN), |(t, b), l| (t.min(l[1]), b.max(l[3])));
+        Gradient { to, line: [top, bottom].map(|y| moved(text.place([0.0, y]))) }
+    });
+    Item::Glyphs {
+        part,
+        glyphs,
+        text: text.text.clone(),
+        color: ink.color,
+        gradient,
+        outlines: ink.outlines.clone(),
+        shadow: ink.shadow,
+    }
 }
 
 pub fn outline(points: &[Point]) -> Vec<Segment> {

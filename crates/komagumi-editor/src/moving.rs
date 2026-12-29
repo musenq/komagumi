@@ -5,7 +5,7 @@ use std::path::Path;
 use komagumi_core::adjust::{Drag, Grip, Sheet};
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request, version};
 use komagumi_core::layout::Point;
-use komagumi_core::manuscript::WHOLE_PAGE;
+use komagumi_core::manuscript::{HEADER, WHOLE_PAGE};
 use komagumi_core::{Page, Project};
 
 /// 動かしているもの。離して保存したあとも、読み直すまでは残す
@@ -68,6 +68,7 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                     (Some(b), "font_scale") => b.font_scale.to_string(),
                     (Some(b), "size" | "wrap") => format!("{:?}", (b.size, b.wrap)),
                     (Some(b), "horizontal") => b.horizontal.to_string(),
+                    (Some(b), "connect_to") => format!("{:?}", b.connect_to),
                     (Some(b), _) => {
                         // ページに直接置いた文字には、基準のコマがない
                         let polygon = panel(&b.panel).map(|p| &p.polygon);
@@ -97,7 +98,7 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                 return None;
             }
             if let Some(inside) = text.as_ref().and_then(|b| b.get("panel")?.as_str()) {
-                panel(inside).map(drop).or((inside == WHOLE_PAGE).then_some(()))?;
+                panel(inside).map(drop).or([WHOLE_PAGE, HEADER].contains(&inside).then_some(()))?;
             }
             String::new()
         }

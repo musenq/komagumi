@@ -13,12 +13,32 @@ pub struct Form {
     pub shape: Shape,
     /// 四角の、角の丸みの半径（mm）
     pub corner: f32,
+    /// 四角の、文字と線の間の余白 [横, 縦]（mm）。大きさを文字から決めるときに使う
+    pub padding: Option<[f32; 2]>,
+    /// 内側にもう1本引く線のために、文字を離す幅（mm）
+    pub inset: f32,
 }
 
 impl From<Shape> for Form {
     fn from(shape: Shape) -> Self {
-        Self { shape, corner: 0.0 }
+        Self { shape, corner: 0.0, padding: None, inset: 0.0 }
     }
+}
+
+impl Form {
+    /// 縁から `inset` だけ内側の形と、その幅と高さの半分
+    fn inside(self, r: Point) -> (Self, Point) {
+        let corner = (self.corner - self.inset).max(0.0);
+        (Self { corner, inset: 0.0, ..self }, r.map(|v| (v - self.inset).max(0.1)))
+    }
+}
+
+/// 置いた形。中心と、幅と高さの半分
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub form: Form,
+    pub center: Point,
+    pub radius: Point,
 }
 
 /// 中心からの幅と高さの半分が `r` の四角に入る、角の丸み
@@ -42,14 +62,22 @@ const EDGE: f32 = 0.1;
 const SHORTEST: f32 = 1.0;
 /// ひと目でしっぽに見える長さ（mm）
 const CLEAR: f32 = 2.5;
+/// 泡のしっぽが、ひと目で泡に見える長さ（mm）
+const CLEAR_BUBBLES: f32 = 4.5;
 /// 雲のふくらみまで含めた大きさに対する、内側の楕円の割合
 const CLOUD_INNER: f32 = 0.82;
+/// ゆれた線の山までの大きさに対する、内側の楕円の割合
+const WAVY_INNER: f32 = 0.87;
+/// フラッシュの線の先までの大きさに対する、内側の楕円の割合
+const FLASH_INNER: f32 = 0.7;
 
 /// 文字を収める内側の範囲（中心からの幅と高さの半分）
 fn inner(shape: Shape, [rx, ry]: Point) -> Point {
     let k = match shape {
         Shape::Burst => BURST_INNER,
         Shape::Cloud => CLOUD_INNER,
+        Shape::Wavy => WAVY_INNER,
+        Shape::Flash => FLASH_INNER,
         Shape::Ellipse | Shape::Box | Shape::None => 1.0,
     };
     [rx * k, ry * k]
@@ -57,16 +85,26 @@ fn inner(shape: Shape, [rx, ry]: Point) -> Point {
 
 /// 文字を囲む大きさ（中心からの幅と高さの半分）を求める
 pub fn auto_radius(form: Form, block: &Block, size: f32) -> Point {
+    let bare = Form { corner: (form.corner - form.inset).max(0.0), inset: 0.0, ..form };
+    bare_radius(bare, block, size).map(|v| v + form.inset)
+}
+
+fn bare_radius(form: Form, block: &Block, size: f32) -> Point {
     let (w, h) = (block.width / 2.0, block.height / 2.0);
     let shape = form.shape;
     match shape {
         Shape::None => [w, h],
+        Shape::Box if let Some([across, down]) = form.padding => {
+            // 書いてあるとおりに空ける。丸い角に文字がかかるときだけ、かからない所まで広げる
+            let grown = |i: i32| [w + across + 0.1 * i as f32, h + down + 0.1 * i as f32];
+            (0..400).map(grown).find(|r| fullness(form, *r, block) <= 0.9999).unwrap_or(grown(400))
+        }
         Shape::Box => {
             // 角が丸いときは、角の文字が欠けない所まで広げる
             let grown = |i: i32| [w, h].map(|v| v + size * 0.6 * 1.05f32.powi(i));
             (0..80).map(grown).find(|r| fullness(form, *r, block) <= 0.99).unwrap_or(grown(80))
         }
-        Shape::Ellipse | Shape::Burst | Shape::Cloud => {
+        Shape::Ellipse | Shape::Burst | Shape::Cloud | Shape::Wavy | Shape::Flash => {
             // 縦横比は文字のかたまりに合わせ、細くなりすぎないようにする
             let r = [(w + size * 0.5).max((h + size * 0.5) * 0.5), (h + size * 0.5).max((w + size * 0.5) * 0.5)];
             let k = corners(block).map(|[x, y]| (x / r[0]).hypot(y / r[1])).fold(0.0, f32::max);
@@ -82,12 +120,13 @@ fn corners(block: &Block) -> impl Iterator<Item = Point> + '_ {
 
 /// 文字がフキダシの内側をどれだけ使っているか。1を超えるとはみ出している
 pub fn fullness(form: Form, r: Point, block: &Block) -> f32 {
+    let (form, r) = form.inside(r);
     let r = inner(form.shape, r);
     corners(block)
         .map(|[x, y]| match form.shape {
             Shape::None => 0.0,
             Shape::Box => box_reach([x, y], r, form.corner),
-            Shape::Ellipse | Shape::Burst | Shape::Cloud => (x / r[0]).hypot(y / r[1]),
+            _ => (x / r[0]).hypot(y / r[1]),
         })
         .fold(0.0, f32::max)
 }
@@ -113,7 +152,30 @@ pub fn body(form: Form, [cx, cy]: Point, [rx, ry]: Point) -> Option<Vec<Segment>
         Shape::Ellipse => Some(ellipse([cx, cy], [rx, ry])),
         Shape::Burst => Some(burst([cx, cy], [rx, ry])),
         Shape::Cloud => Some(cloud([cx, cy], [rx, ry])),
+        Shape::Wavy => Some(wavy([cx, cy], [rx, ry])),
+        Shape::Flash => Some(flash([cx, cy], [rx, ry])),
     }
+}
+
+/// 本体の線の内側に引く、もう1本の線の形。`by`（mm）だけ内側に置く。フラッシュには線がない
+pub fn inner_body(form: Form, center: Point, r: Point, by: f32) -> Option<Vec<Segment>> {
+    let small = r.map(|v| v - by);
+    if form.shape == Shape::Flash || small.iter().any(|v| *v <= 0.5) {
+        return None;
+    }
+    if form.shape == Shape::Box {
+        return body(Form { corner: (form.corner - by).max(0.0), ..form }, center, small);
+    }
+    // 山や谷の数が変わらないよう、本体の形をそのまま縮める
+    let near = |p: Point| [0, 1].map(|i| center[i] + (p[i] - center[i]) * small[i] / r[i]);
+    let shrunk = body(form, center, r)?.into_iter().map(|s| match s {
+        Segment::Move(p) => Segment::Move(near(p)),
+        Segment::Line(p) => Segment::Line(near(p)),
+        Segment::Quad(a, p) => Segment::Quad(near(a), near(p)),
+        Segment::Cubic(a, b, p) => Segment::Cubic(near(a), near(b), near(p)),
+        Segment::Close => Segment::Close,
+    });
+    Some(shrunk.collect())
 }
 
 /// 円を4本の3次ベジェで近似するときの定数
@@ -220,6 +282,124 @@ fn cloud([cx, cy]: Point, r: Point) -> Vec<Segment> {
     out
 }
 
+/// ゆれた線。ふくらみの大きさと間隔を少しずつ変える
+fn wavy([cx, cy]: Point, r: Point) -> Vec<Segment> {
+    const SPACE: [f32; 5] = [1.0, 1.2, 0.85, 1.1, 0.9];
+    /// 曲線を引く点の、縁に対する割合。曲線はこの点までは届かず、0.9〜1の間でゆれる
+    const CREST: [f32; 3] = [1.055, 1.03, 1.045];
+    const VALLEY: f32 = 0.86;
+    let n = count(r, 11.0, 8, 26);
+    let weights: Vec<f32> = (0..n * 2).map(|i| SPACE[i % SPACE.len()]).collect();
+    let points: Vec<Point> = divide(r, &weights)
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let k = if i % 2 == 0 { CREST[i / 2 % CREST.len()] } else { VALLEY };
+            [cx + r[0] * k * a.cos(), cy + r[1] * k * a.sin()]
+        })
+        .collect();
+    // 隣の点との真ん中を通る、なめらかな曲線
+    let middle = |i: usize| {
+        let (a, b) = (points[i % points.len()], points[(i + 1) % points.len()]);
+        [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
+    };
+    let curves = (0..points.len()).map(|i| Segment::Quad(points[(i + 1) % points.len()], middle(i + 1)));
+    std::iter::once(Segment::Move(middle(0))).chain(curves).chain([Segment::Close]).collect()
+}
+
+/// フラッシュの線の向き。上から時計回り
+fn flash_angles(r: Point) -> Vec<f32> {
+    const SPACE: [f32; 7] = [1.0, 1.3, 0.8, 1.15, 0.9, 1.25, 0.75];
+    let n = count(r, 1.35, 60, 240);
+    divide(r, &(0..n).map(|i| SPACE[i % SPACE.len()]).collect::<Vec<_>>())
+}
+
+/// フラッシュの地。縁を細かいギザギザにして、線の間から絵が見えるようにする
+fn flash([cx, cy]: Point, r: Point) -> Vec<Segment> {
+    const REACH: [f32; 5] = [0.96, 0.9, 0.99, 0.93, 0.95];
+    let angles = flash_angles(r);
+    let on = |k: f32, a: f32| [cx + r[0] * k * a.cos(), cy + r[1] * k * a.sin()];
+    let mut out = Vec::new();
+    for (i, &a) in angles.iter().enumerate() {
+        let next = angles.get(i + 1).copied().unwrap_or(angles[0] + TAU);
+        out.push(if i == 0 { Segment::Move(on(0.88, a)) } else { Segment::Line(on(0.88, a)) });
+        out.push(Segment::Line(on(REACH[i % REACH.len()], (a + next) / 2.0)));
+    }
+    out.push(Segment::Close);
+    out
+}
+
+/// フラッシュの、両端のとがった線。`width` は一番太い所の太さ（mm）
+pub fn rays(form: Form, [cx, cy]: Point, r: Point, width: f32) -> Vec<Vec<Segment>> {
+    const START: [f32; 5] = [0.79, 0.73, 0.82, 0.75, 0.77];
+    const END: [f32; 7] = [0.98, 0.92, 1.0, 0.95, 0.99, 0.9, 0.97];
+    if form.shape != Shape::Flash || width <= 0.0 {
+        return vec![];
+    }
+    let ray = |(i, a): (usize, f32)| {
+        let on = |k: f32| [cx + r[0] * k * a.cos(), cy + r[1] * k * a.sin()];
+        let (from, to) = (on(START[i % START.len()]), on(END[i % END.len()]));
+        let d = [to[0] - from[0], to[1] - from[1]];
+        let half = width / 2.0 / d[0].hypot(d[1]).max(0.01);
+        // 外側の近くを一番太くする
+        let thick = [0, 1].map(|i| from[i] + d[i] * 0.7);
+        let side = |s: f32| [thick[0] - d[1] * half * s, thick[1] + d[0] * half * s];
+        vec![
+            Segment::Move(from),
+            Segment::Line(side(-1.0)),
+            Segment::Line(to),
+            Segment::Line(side(1.0)),
+            Segment::Close,
+        ]
+    };
+    flash_angles(r).into_iter().enumerate().map(ray).collect()
+}
+
+/// 2つのフキダシをつなぐ、真ん中の細い帯。根元は両方の本体の中に隠す。`by`（mm）だけ細くする。
+/// 深く重なっていれば、帯がなくても1つにつながる
+pub fn neck(a: Spot, b: Spot, by: f32) -> Option<Vec<Segment>> {
+    use Segment::*;
+    /// 根元を置く、縁までの割合
+    const ROOT: f32 = 0.6;
+    let d = [b.center[0] - a.center[0], b.center[1] - a.center[1]];
+    let len = d[0].hypot(d[1]);
+    let root = |s: Spot, d: Point| edge(s.form, d, s.radius) * ROOT * inner(s.form.shape, [1.0, 1.0])[0];
+    let (from, to) = (root(a, d), 1.0 - root(b, d.map(|v| -v)));
+    if len < 0.1 || from >= to {
+        return None;
+    }
+    let room = |s: Spot| s.radius[0].min(s.radius[1]) * inner(s.form.shape, [1.0, 1.0])[0];
+    let half = (room(a).min(room(b)) * 0.42).clamp(1.0, 7.0) - by;
+    if half < 0.3 {
+        return None;
+    }
+    let n = [-d[1] / len, d[0] / len];
+    let at = |t: f32, s: f32| [0, 1].map(|i| a.center[i] + d[i] * t + n[i] * s);
+    // 根元は太くする。角のある形では、本体から出ない太さにとどめる
+    let wide = |s: Spot, t: f32| {
+        let hidden = |w: &f32| {
+            [-w, *w].iter().all(|w| {
+                let p = at(t, *w);
+                let from = [p[0] - s.center[0], p[1] - s.center[1]];
+                edge(s.form, from, s.radius) * inner(s.form.shape, [1.0, 1.0])[0] >= 1.0
+            })
+        };
+        (0..12).map(|i| half * (1.5 - 0.1 * i as f32)).find(hidden).unwrap_or(half * 0.3)
+    };
+    let (start, end) = (wide(a, from), wide(b, to));
+    // 真ん中は細くする。3次ベジェの真ん中は、端の値の4分の1と、制御点の値の4分の3になる
+    let waist = ((half * 0.7 - (start + end) / 8.0) / 0.75).max(half * 0.3);
+    let along = |k: f32| from + (to - from) * k;
+    // 本体と同じ時計回り
+    Some(vec![
+        Move(at(from, -start)),
+        Cubic(at(along(0.35), -waist), at(along(0.65), -waist), at(to, -end)),
+        Line(at(to, end)),
+        Cubic(at(along(0.65), waist), at(along(0.35), waist), at(from, start)),
+        Close,
+    ])
+}
+
 /// しっぽの先を決める相手
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Toward {
@@ -246,7 +426,8 @@ pub fn tip_before(form: Form, center: Point, r: Point, toward: Toward, clip: &Po
         let d = [x - center[0], y - center[1]];
         d[0].hypot(d[1]) * (1.0 - edge(form, d, r))
     };
-    let clear = drawn.iter().find(|tip| gap.is_some() || length(**tip) >= CLEAR).or(drawn.last());
+    let enough = if form.shape == Shape::Cloud { CLEAR_BUBBLES } else { CLEAR };
+    let clear = drawn.iter().find(|tip| gap.is_some() || length(**tip) >= enough).or(drawn.last());
     clear.copied().or_else(|| stop_before(center, rect, 1.0, clip)).unwrap_or(aim(rect))
 }
 
@@ -285,7 +466,7 @@ fn stop_before([cx, cy]: Point, rect: [f32; 4], gap: f32, clip: &Polygon) -> Opt
 fn edge(form: Form, d: Point, r: Point) -> f32 {
     match form.shape {
         Shape::Box | Shape::None => box_edge(d, r, form.corner),
-        Shape::Ellipse | Shape::Burst | Shape::Cloud => 1.0 / (d[0] / r[0]).hypot(d[1] / r[1]),
+        _ => 1.0 / (d[0] / r[0]).hypot(d[1] / r[1]),
     }
 }
 
@@ -306,15 +487,33 @@ pub fn tail(form: Form, [cx, cy]: Point, r: Point, tip: Point) -> Option<Vec<Vec
         return None;
     }
     if shape == Shape::Cloud {
-        // 考えごとは、話す人に向かって小さくなる泡にする
+        // 考えごとは、話す人に向かって小さくなる泡にする。縁から先まで、少しずつ間を空けて並べる
+        const SIZES: [f32; 3] = [1.0, 0.68, 0.45];
+        /// これより小さい泡は、髪や背景にまぎれる（mm）
+        const SMALLEST: f32 = 1.2;
+        /// 線の外に、はっきり見える間と、詰めたときの間（mm）
+        const SPACE: [f32; 2] = [1.4, 0.4];
         let gap = len * (1.0 - edge);
-        let largest = (rx.min(ry) * 0.2).clamp(0.8, 3.5).min(gap * 0.19);
-        let bubble = |t: f32, k: f32| {
-            let t = edge + (1.0 - edge) * t;
-            let r = largest * k;
-            ellipse([cx + d[0] * t, cy + d[1] * t], [r * 1.15, r])
+        let fit = |n: usize, space: f32| (gap - space * n as f32) / (SIZES[..n].iter().sum::<f32>() * 2.0);
+        // 短いときは、数を減らして1つずつを大きくする。それでも小さければ、間を詰める
+        let n = [3, 2].into_iter().find(|n| fit(*n, SPACE[0]) >= SMALLEST);
+        let (n, room) = match n {
+            Some(n) => (n, fit(n, SPACE[0])),
+            None if gap >= 2.5 => (2, fit(2, SPACE[1])),
+            None => (1, gap * 0.45),
         };
-        return Some(vec![bubble(0.25, 1.0), bubble(0.62, 0.65), bubble(0.92, 0.4)]);
+        let largest = (rx.min(ry) * 0.2).clamp(SMALLEST, 3.5).min(room);
+        // 余った長さは、間に等しく分ける
+        let space = (gap - SIZES[..n].iter().sum::<f32>() * 2.0 * largest) / n as f32;
+        let mut at = len * edge;
+        let bubbles = SIZES[..n].iter().map(|k| {
+            let r = largest * k;
+            let t = (at + space + r) / len;
+            at += space + r * 2.0;
+            // 並ぶ向きには、はみ出さない
+            ellipse([cx + d[0] * t, cy + d[1] * t], [r * 1.12, r])
+        });
+        return Some(bubbles.collect());
     }
     let half = (rx.min(ry) * 0.24).clamp(1.2, 4.5);
     let n = [-d[1] / len * half, d[0] / len * half];
@@ -356,7 +555,7 @@ mod tests {
     use crate::text::tests::{fonts, setting};
     use crate::text::{Setting, Wrap, typeset};
 
-    const ROUND: [Shape; 3] = [Shape::Ellipse, Shape::Burst, Shape::Cloud];
+    const ROUND: [Shape; 5] = [Shape::Ellipse, Shape::Burst, Shape::Cloud, Shape::Wavy, Shape::Flash];
 
     #[test]
     fn automatic_size_always_holds_the_text() {
@@ -370,7 +569,7 @@ mod tests {
             "｜麺《めん》が\nのびる",
         ] {
             let b = typeset(&setting, text);
-            for shape in [Shape::Ellipse, Shape::Box, Shape::Burst, Shape::Cloud] {
+            for shape in ROUND.into_iter().chain([Shape::Box]) {
                 let r = auto_radius(shape.into(), &b, 5.0);
                 assert!(contains(shape.into(), r, &b), "{text} {shape:?}");
                 // 余白（文字の6割）を超えて縮めると、はみ出しと判定される
@@ -440,7 +639,7 @@ mod tests {
         for text in ["あ", "放課後の\nクリーム\nソーダと\n入道雲", "ながいながいだいめい"] {
             for (horizontal, corner) in [(true, 3.0), (true, 50.0), (false, 50.0)] {
                 let b = typeset(&Setting { wrap: Wrap::Never, horizontal, ..setting(&fonts) }, text);
-                let form = Form { shape: Shape::Box, corner };
+                let form = Form { corner, ..Shape::Box.into() };
                 let r = auto_radius(form, &b, 5.0);
                 let outline = flatten(&body(form, [0.0, 0.0], r).unwrap());
                 assert!(corners(&b).all(|p| outline.contains(p)), "{text} {corner}");
@@ -453,6 +652,80 @@ mod tests {
                     assert!(outline.contains(root), "{text} {corner} {i}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn padding_is_kept_as_written() {
+        let fonts = fonts();
+        let across = Setting { wrap: Wrap::Never, horizontal: true, ..setting(&fonts) };
+        for text in ["おわり", "放課後のクリームソーダ"] {
+            let b = typeset(&across, text);
+            for (padding, corner) in [([9.0, 2.5], 50.0), ([2.0, 2.0], 0.0), ([0.0, 0.0], 0.0)] {
+                let form = Form { corner, padding: Some(padding), ..Shape::Box.into() };
+                let r = auto_radius(form, &b, 5.0);
+                assert!((r[0] - b.width / 2.0 - padding[0]).abs() < 0.11, "{text} {padding:?} {r:?}");
+                assert!((r[1] - b.height / 2.0 - padding[1]).abs() < 0.11, "{text} {padding:?} {r:?}");
+                assert!(contains(form, r, &b));
+            }
+            // 丸い角に文字がかかるときは、広げる
+            let form = Form { corner: 50.0, padding: Some([0.0, 0.0]), ..Shape::Box.into() };
+            assert!(contains(form, auto_radius(form, &b, 5.0), &b));
+        }
+    }
+
+    #[test]
+    fn a_second_line_stays_between_the_edge_and_the_text() {
+        let fonts = fonts();
+        let b = typeset(&setting(&fonts), "ずっと\n忘れない");
+        for shape in ROUND.into_iter().chain([Shape::Box]).filter(|s| *s != Shape::Flash) {
+            for corner in [0.0, 4.0] {
+                let form = Form { corner, inset: 1.5, ..shape.into() };
+                let r = auto_radius(form, &b, 5.0);
+                assert!(contains(form, r, &b) && r[0] > auto_radius(shape.into(), &b, 5.0)[0], "{shape:?}");
+                let line = flatten(&inner_body(form, [0.0, 0.0], r, 1.5).unwrap());
+                let edge = flatten(&body(form, [0.0, 0.0], r).unwrap());
+                assert!(corners(&b).all(|p| line.contains(p)), "{shape:?} {corner}");
+                assert!(line.0.iter().all(|p| edge.contains(*p)), "{shape:?} {corner}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_neck_joins_two_bodies() {
+        for shape in [Shape::Ellipse, Shape::Box, Shape::Cloud, Shape::Wavy, Shape::Burst] {
+            for to in [[0.0, 34.0], [28.0, 5.0], [-30.0, 30.0], [60.0, -80.0]] {
+                let spot = |center| Spot { form: shape.into(), center, radius: [12.0, 15.0] };
+                let (a, b) = (spot([0.0, 0.0]), spot(to));
+                let bodies = [a, b].map(|s| flatten(&body(s.form, s.center, s.radius).unwrap()));
+                let path = neck(a, b, 0.0).unwrap();
+                let joint = flatten(&path);
+                // 両端は本体の中に隠れ、2つの中心の間が、とぎれずに埋まる
+                let ends = [&path[0], &path[1], &path[2], &path[3]].map(|s| match *s {
+                    Segment::Move(p) | Segment::Line(p) | Segment::Cubic(_, _, p) => p,
+                    _ => unreachable!(),
+                });
+                for (p, body) in ends.iter().zip([0, 1, 1, 0]) {
+                    assert!(bodies[body].contains(*p), "{shape:?} {to:?} {p:?}");
+                }
+                for i in 0..=50 {
+                    let p = to.map(|v| v * i as f32 / 50.0);
+                    assert!(joint.contains(p) || bodies.iter().any(|b| b.contains(p)), "{shape:?} {to:?} {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn thought_bubbles_are_large_enough_to_see() {
+        for (gap, count) in [(3.0, 2), (5.0, 2), (7.0, 2), (12.0, 3), (40.0, 3)] {
+            let tip = 10.0 + gap;
+            let parts = tail(Shape::Cloud.into(), [0.0, 0.0], [10.0, 14.0], [tip, 0.0]).unwrap();
+            let spans: Vec<_> = parts.iter().map(|p| flatten(p).bounds()).map(|[l, _, r, _]| [l, r]).collect();
+            assert_eq!(spans.len(), count, "{gap}");
+            assert!(spans.iter().all(|[l, r]| r - l >= 0.95), "{gap} {spans:?}");
+            assert!(spans[0][0] >= 9.6 && spans[count - 1][1] <= tip + 0.3, "{gap} {spans:?}");
+            assert!(spans.windows(2).all(|w| w[0][1] <= w[1][0] + 0.2), "{gap} {spans:?}");
         }
     }
 

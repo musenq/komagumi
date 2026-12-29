@@ -16,10 +16,10 @@ use komagumi_core::manuscript::{BOOK_FILE, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{BalloonView, PageView, show};
 use komagumi_core::{Diagnostic, Project, arrange, lock, schema, starter};
-use komagumi_render::Format;
+use komagumi_render::{Format, save};
 use serde::de::DeserializeOwned;
 
-use work::{Drawing, Export, UsedFonts};
+use work::{Drawing, Kind, UsedFonts};
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
 #[derive(Parser)]
@@ -39,7 +39,7 @@ enum Command {
         /// 作るフォルダ
         dir: PathBuf,
     },
-    /// ページを画像（PNG、JPEG、WebP）に書き出す
+    /// ページを画像（PNG、JPEG、WebP、レイヤーの分かれたPSD）に書き出す
     Render(RenderArgs),
     /// 全ページを見開きの形に並べて、1枚の画像にする（流れの確認用）
     Overview {
@@ -161,12 +161,12 @@ struct RenderArgs {
     /// 書き出し先のファイル（1ページのときだけ）。省略すると out/001.png など
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// 画像の形式。省略すると --output の拡張子か、PNG。webp は劣化なし
+    /// 画像の形式。省略すると --output の拡張子か、PNG。webp は劣化なし、psd は絵、枠線、フキダシ、文字のレイヤー分け
     #[arg(long, value_enum)]
     format: Option<ImageFormat>,
-    /// 解像度。確認用は150、印刷用は350〜600が目安
-    #[arg(long, default_value_t = 150.0, value_parser = dpi)]
-    dpi: f32,
+    /// 解像度。確認用は150、印刷用は350〜600が目安。省略すると150、psd では350
+    #[arg(long, value_parser = dpi)]
+    dpi: Option<f32>,
     /// 塗り足しまで含めて書き出す（印刷用）
     #[arg(long, conflicts_with = "panel")]
     bleed: bool,
@@ -187,6 +187,7 @@ enum ImageFormat {
     #[value(alias = "jpg")]
     Jpeg,
     Webp,
+    Psd,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -215,7 +216,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::New { dir } => new(&dir).map(|()| true),
         Command::Render(args) => render_pages(root, args),
         Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
-        Command::Export { pages, output, bleed, lossless } => export(root, Export { pages, output, bleed, lossless }),
+        Command::Export { pages, output, bleed, lossless } => export(root, pages, output, bleed, lossless),
         Command::Check { pages, json } => check(root, pages, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Move { page, to } => {
@@ -274,8 +275,10 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
         Some(ImageFormat::Png) => Format::Png,
         Some(ImageFormat::Jpeg) => Format::Jpeg,
         Some(ImageFormat::Webp) => Format::Webp,
+        Some(ImageFormat::Psd) => Format::Psd,
         None => output.as_deref().and_then(Format::of).unwrap_or(Format::Png),
     };
+    let dpi = dpi.unwrap_or(format.usual_dpi());
     let (project, pages) = work::open(root, pages)?;
     work::remember(root, &pages);
     if pages.len() > 1 && (output.is_some() || panel.is_some()) {
@@ -285,7 +288,7 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
     let mut fonts = UsedFonts::default();
     let how = Drawing { dpi, bleed, panel, guides: Guides { ids, grid } };
     for n in pages {
-        let (result, diagnostics) = work::draw(&project, &project.page(n)?, &how, &mut fonts)?;
+        let (scene, options) = how.plan(&project, &project.page(n)?, &mut fonts)?;
         let path = output.clone().unwrap_or_else(|| {
             // 確認用の表示で、仕上がりの画像を上書きしない
             let panel = how.panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
@@ -293,10 +296,10 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
             root.join("out").join(format!("{n:03}{panel}{guides}.{}", format.extension()))
         });
         work::create_parent(&path)?;
-        result.save(&path, format)?;
-        println!("{}（{}×{}px）", path.display(), result.width, result.height);
-        print_diagnostics(n, &diagnostics);
-        ok &= work::complete(&diagnostics);
+        let [width, height] = save(&scene, options, &path, format)?;
+        println!("{}（{width}×{height}px）", path.display());
+        print_diagnostics(n, &scene.diagnostics);
+        ok &= work::complete(&scene.diagnostics);
     }
     fonts.record(root, false)?;
     Ok(ok)
@@ -328,13 +331,13 @@ fn overview(
     Ok(ok)
 }
 
-fn export(root: &Path, options: Export) -> anyhow::Result<bool> {
-    let result = work::export(root, options)?;
+fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool, lossless: bool) -> anyhow::Result<bool> {
+    let result = work::export(root, pages, Kind::Pdf { lossless }, bleed, output)?;
     for p in &result.pages {
         print_diagnostics(p.page, &p.diagnostics);
     }
-    println!("{}（{}ページ）", result.path.display(), result.pages.len());
-    Ok(result.complete)
+    result.files.iter().for_each(|f| println!("{}（{}ページ）", f.display(), result.pages.len()));
+    Ok(result.complete())
 }
 
 fn check(root: &Path, pages: Vec<u32>, as_json: bool) -> anyhow::Result<bool> {

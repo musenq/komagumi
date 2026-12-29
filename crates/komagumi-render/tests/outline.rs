@@ -2,7 +2,7 @@
 
 use komagumi_core::Scene;
 use komagumi_core::font::Fonts;
-use komagumi_core::scene::{Color, Glyph, Item, Segment};
+use komagumi_core::scene::{Color, Glyph, Item, Part, Segment};
 use komagumi_core::text::{Face, Setting, Wrap, typeset};
 use komagumi_render::{Area, Options, render};
 
@@ -32,11 +32,13 @@ fn white_pixels(outline: f32) -> usize {
         Segment::Close,
     ];
     let items = vec![
-        Item::Shapes { paths: vec![black], stroke: None, fill: Some(Color::BLACK), opacity: 1.0 },
+        Item::plain(Part::Guide, vec![black], Color::BLACK),
         Item::Glyphs {
+            part: Part::Guide,
             glyphs,
             text: block.text,
             color: Color::BLACK,
+            gradient: None,
             outlines: Some((outline, Color::WHITE)).filter(|o| o.0 > 0.0).into_iter().collect(),
             shadow: None,
         },

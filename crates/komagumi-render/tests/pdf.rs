@@ -6,7 +6,7 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf as Reader;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use komagumi_core::manuscript::{PageNumber, Style};
+use komagumi_core::manuscript::{PageNumber, Style, TextColor};
 use komagumi_core::scene::{Color, Item, Shadow};
 use komagumi_core::{Project, Scene, compose};
 use komagumi_render::pdf::{Options as PdfOptions, Pdf};
@@ -114,7 +114,7 @@ fn colored_and_turned_text_looks_the_same() {
     project.book.page.border_color = Color([0x38, 0x42, 0x50]);
     let mut style = project.book.styles["normal"].clone();
     // 赤の明るさで比べるので、赤だけが違う色にする
-    (style.color, style.outline, style.outline_color) = (Color([0, 200, 200]), 1.0, Color([255, 200, 200]));
+    (style.color, style.outline, style.outline_color) = (Color([0, 200, 200]).into(), 1.0, Color([255, 200, 200]));
     project.book.styles.insert("cold".into(), style);
     let scene = |angle: f32, horizontal: bool| {
         let source = format!(
@@ -145,7 +145,7 @@ fn decorated_pages_look_the_same() {
     let shadow = Some(Shadow { offset: [3.0, 3.0], color: red(0), opacity: 0.5 });
     let pill =
         Style { fill_color: red(250), fill_opacity: 0.6, corner_radius: 9.0, border_width: 2.0, ..style.clone() };
-    let sfx = Style { outline: 1.0, outer_outline: 2.0, letter_spacing: 0.3, color: red(255), shadow, ..style };
+    let sfx = Style { outline: 1.0, outer_outline: 2.0, letter_spacing: 0.3, color: red(255).into(), shadow, ..style };
     project.book.styles.extend([("pill".to_string(), pill), ("sfx".to_string(), sfx)]);
     let scene = |shapes: &str| {
         let source = format!(
@@ -176,6 +176,51 @@ fn decorated_pages_look_the_same() {
     let body: Vec<u8> = (0..tail.height).map(|y| light(x, y)).skip_while(|v| *v != 210).collect();
     assert!(body.len() > 100 && body.iter().filter(|v| **v == 210).count() > 100, "{body:?}");
     assert!(body.iter().all(|v| *v <= 211), "透ける塗りが二重になっています");
+}
+
+/// 2色の文字、フキダシの影、二重の線、つないだフキダシ、ゆれた線、フラッシュ
+#[test]
+fn newer_looks_are_the_same() {
+    let mut project = sample();
+    let red = |v: u8| Color([v, 128, 128]);
+    project.book.page.background_color = red(150);
+    let style = project.book.styles["normal"].clone();
+    let balloon_shadow = Some(Shadow { offset: [4.0, 4.0], color: red(0), opacity: 0.6 });
+    let base = Style { border_width: 1.5, double_border: 2.0, balloon_shadow, ..style.clone() };
+    let clear = Style { fill_color: red(250), fill_opacity: 0.5, ..base.clone() };
+    let sfx = Style { color: TextColor::Gradient([red(0), red(255)]), ..style };
+    let styles = [("solid", base), ("clear", clear), ("sfx", sfx)];
+    project.book.styles.extend(styles.map(|(name, style)| (name.to_string(), style)));
+    let scene = |angle: f32, more: &str| {
+        let source = format!(
+            "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
+             [[balloon]]\nid = \"s\"\npanel = \"p1\"\nat = [0.5, 0.25]\nstyle = \"sfx\"\nshape = \"none\"\n\
+             font_scale = 6\nangle = {angle}\ntext = \"■■\\n■■\"\n{more}"
+        );
+        compose(&project, &project.parse_page(1, &source).unwrap()).unwrap()
+    };
+    let shape = |id: &str, shape: &str, style: &str, at: [f32; 2], more: &str| {
+        format!(
+            "[[balloon]]\nid = \"{id}\"\npanel = \"p1\"\nat = {at:?}\nstyle = \"{style}\"\nshape = \"{shape}\"\n\
+             size = [40, 40]\ntext = \"はい\"\n{more}\n"
+        )
+    };
+    let all = [
+        shape("a", "ellipse", "solid", [0.8, 0.55], "tail_to = [0.9, 0.95]"),
+        shape("b", "wavy", "solid", [0.5, 0.65], "connect_to = \"a\""),
+        shape("c", "ellipse", "clear", [0.2, 0.5], ""),
+        shape("d", "box", "clear", [0.2, 0.8], "connect_to = \"c\"\ntail_to = [0.45, 0.95]"),
+        shape("e", "flash", "solid", [0.7, 0.88], ""),
+    ]
+    .concat();
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+    pdf.add_page(&scene(30.0, &all)).unwrap();
+    let pdf = pdf.finish().unwrap();
+    let worst = difference(&pdf, &[scene(30.0, &all)]);
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+    // 色の移る向きと、つなぎ目の違いに気づけること
+    assert!(difference(&pdf, &[scene(-150.0, &all)]) > SAME);
+    assert!(difference(&pdf, &[scene(30.0, &all.replace("connect_to = \"c\"", ""))]) > SAME);
 }
 
 #[test]

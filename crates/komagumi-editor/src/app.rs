@@ -1,6 +1,7 @@
 //! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
 mod chase;
+mod output;
 mod pages;
 mod parts;
 
@@ -120,6 +121,10 @@ struct Work {
     notice: Option<String>,
     /// できたことの知らせ
     told: Option<String>,
+    /// 書き出しの窓。開いていなければ空
+    exporting: Option<output::Progress>,
+    /// 書き出し方
+    choice: output::Choice,
     /// 保存できないまま閉じようとした
     closing: bool,
 }
@@ -206,6 +211,8 @@ impl App {
             chase: chase::Chase::new(follow),
             notice: None,
             told: None,
+            exporting: None,
+            choice: output::Choice::default(),
             closing: false,
         });
     }
@@ -213,7 +220,7 @@ impl App {
     /// `window` は、フォルダを選ぶ窓を重ねる相手
     pub fn show(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
         let mut dropped: Vec<_> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
-        if self.making.is_some() {
+        if self.making.is_some() || self.work.as_ref().is_some_and(|w| w.exporting.is_some()) {
             dropped.clear();
         }
         if let Some(work) = self.work.as_mut().filter(|_| dropped.iter().any(|f| making::is_image(f))) {
@@ -249,7 +256,9 @@ impl App {
         }
         match &mut self.work {
             Some(work) => {
-                work.show(ui, &mut self.ime, window, self.making.is_some());
+                let covered = self.making.is_some() || work.exporting.is_some();
+                work.show(ui, &mut self.ime, window, covered);
+                work.show_export(ui.ctx(), window);
                 work.close(ui.ctx());
             }
             None => {
@@ -788,6 +797,10 @@ impl Work {
         if ui.add_enabled(!self.fit, egui::Button::new("全体を表示")).clicked() {
             self.fit = true;
         }
+        let export = ui.add_enabled(!book.pages.is_empty(), egui::Button::new("書き出す…"));
+        if export.on_hover_text("PDFや画像のファイルにします").clicked() {
+            self.ask_export(ui.ctx());
+        }
         let Neighbors { undo, redo } = self.neighbors.clone();
         for (name, note, step) in [("元に戻す", undo, Step::Undo), ("やり直す", redo, Step::Redo)] {
             // 書きかけは、保存してから戻す
@@ -1191,8 +1204,8 @@ impl Work {
                     handle(tip);
                 }
                 let pointer = ui.ctx().pointer_latest_pos().map(|p| on_page(*view, p));
-                // 窓の外や、ほかの欄の上にあるときは使わない
-                let Some(p) = pointer.filter(|p| ui.clip_rect().contains((*p).into())) else { return };
+                // 窓の外や、ほかの欄、手前の窓の上にあるときは使わない
+                let Some(p) = pointer.filter(|p| !covered && ui.clip_rect().contains((*p).into())) else { return };
                 let found = |m: &&Mark| match sheet.balloon_at(p) {
                     Some(id) => m.balloon() == Some(id),
                     None => sheet.panel_at(p) == Some(&m.target),
@@ -1445,6 +1458,82 @@ mod tests {
 
     fn page(app: &App, number: u32) -> &PageState {
         &app.work.as_ref().unwrap().pages[&number]
+    }
+
+    #[test]
+    fn balloons_are_joined_and_separated() {
+        let work = testing::Work::new("joining");
+        let mut s = Screen::new(&work);
+        let file = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
+        s.edit(1, "p2/b2");
+        s.push("つなぐ相手：なし");
+        s.push("b1「おはよう」");
+        s.reread(1);
+        assert!(file().contains("connect_to = \"b1\""));
+        s.send(vec![]);
+        assert!(s.find("つなぐ相手：b1「おはよう」").is_some(), "{:?}", s.texts);
+        // つなげない形にすると、離れる
+        s.push("形：楕円");
+        s.push("フラッシュ（強い驚き）");
+        s.reread(1);
+        assert!(file().contains("shape = \"flash\"") && !file().contains("connect_to"), "{}", file());
+        // 相手を消しても、残りは読めるままになる
+        work.write("pages/001.toml", &(PAGE.to_owned() + "connect_to = \"b1\"\n"));
+        s.until(|a| page(a, 1).placed.as_ref().is_some_and(|p| p.1.balloons[1].connect_to.is_some()));
+        s.edit(1, "p1/b1");
+        s.push("フキダシを消す");
+        s.reread(1);
+        assert_eq!(s.texts_of(1), ["こんにちは"]);
+        assert!(!file().contains("connect_to") && !page(&s.app, 1).stale);
+    }
+
+    #[test]
+    fn work_is_exported_from_the_window() {
+        let work = testing::Work::new("export");
+        let mut s = Screen::new(&work);
+        let finish = |s: &mut Screen| {
+            s.push("書き出す");
+            s.until(|a| matches!(a.work.as_ref().unwrap().exporting, Some(output::Progress::Done(_))));
+            s.send(vec![]);
+        };
+        // 書きかけのセリフも入るよう、保存してから窓を開く
+        s.edit(1, "p1/b1");
+        s.write("、また");
+        s.push("書き出す…");
+        s.send(vec![]);
+        assert!(std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap().contains("、また"));
+        finish(&mut s);
+        assert!(s.find("book.pdf を書き出しました").is_some(), "{:?}", s.texts);
+        assert!(std::fs::read(work.0.join("out/book.pdf")).unwrap().starts_with(b"%PDF"));
+        s.push("閉じる");
+        assert!(s.work().exporting.is_none());
+
+        // 前に書き出したものを置き換えるときは、先に知らせる
+        s.push("書き出す…");
+        s.send(vec![]);
+        s.send(vec![]);
+        assert!(s.find("今ある book.pdf を置き換えます").is_some(), "{:?}", s.texts);
+        s.push("PNG");
+        finish(&mut s);
+        assert!(s.find("2個の画像を書き出しました").is_some(), "{:?}", s.texts);
+        assert!(work.0.join("out/001.png").exists() && work.0.join("out/002.png").exists());
+        s.push("閉じる");
+
+        // 見ているページだけを、レイヤーを分けて
+        s.push("書き出す…");
+        s.push("PSD（レイヤー分け）");
+        s.push("見ているページだけ（1ページ目）");
+        finish(&mut s);
+        assert!(std::fs::read(work.0.join("out/001.psd")).unwrap().starts_with(b"8BPS"));
+        assert!(!work.0.join("out/002.psd").exists());
+        s.push("閉じる");
+
+        // 書けないときは、理由を出す
+        std::fs::remove_file(work.0.join("out/001.psd")).unwrap();
+        std::fs::create_dir(work.0.join("out/001.psd")).unwrap();
+        s.push("書き出す…");
+        finish(&mut s);
+        assert!(s.texts.iter().any(|t| t.0.starts_with("書き出せませんでした")), "{:?}", s.texts);
     }
 
     #[test]
@@ -1925,14 +2014,14 @@ mod tests {
         s.added();
         assert_eq!(s.editing().id, "t1");
         let title = |work: &testing::Work| read(work, 1).balloons.into_iter().find(|b| b.id == "t1").unwrap();
-        assert_eq!((title(&work).panel.as_str(), title(&work).horizontal), ("page", true));
+        assert_eq!((title(&work).panel.as_str(), title(&work).horizontal), ("header", true));
         s.send(vec![]);
         s.push("横書き");
         s.reread(1);
         assert!(!title(&work).horizontal);
         // コマの中のフキダシと同じように動かせる
         let from = title(&work).at;
-        s.drag(s.center("page/t1"), [0.0, 40.0]);
+        s.drag(s.center("header/t1"), [0.0, 40.0]);
         s.reread(1);
         assert!(title(&work).at[1] > from[1] + 0.1 && s.work().notice.is_none(), "{:?}", s.work().notice);
         // 形を付けると、回した角度は消える

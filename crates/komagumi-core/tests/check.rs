@@ -212,6 +212,76 @@ fn a_title_stands_above_the_panels() {
 }
 
 #[test]
+fn a_header_title_stays_in_the_middle_of_the_space_above() {
+    let work = Work::new("header");
+    let source = |top: f32, rest: &str| {
+        titled(top, &format!("shape = \"none\"\nat = [0.5, 0.5]\n{rest}")).replace("\"page\"", "\"header\"")
+    };
+    let project = work.project();
+    for top in [0.0, 6.0, 20.0] {
+        let page = project.parse_page(1, &source(top, "")).unwrap();
+        let a = arrange(&project, &page).unwrap();
+        assert_eq!(a.diagnostics, []);
+        // 余白は、上が14mm、左右が13mm
+        assert_eq!(a.balloons[0].center, [91.0, (14.0 + top) / 2.0]);
+    }
+    // 上へ寄せすぎても、直し方のとおりにすれば収まる
+    work.fixed(Rule::OutOfPage, &source(10.0, "").replace("at = [0.5, 0.5]", "at = [0.5, 0.1]"));
+    // 空きがなければ、置けない
+    let none = Work { book: "schema = 1\n[page]\nmargin = { top = 0 }\n", root: work.root.clone() };
+    let e = none.project().parse_page(1, &source(0.0, "")).unwrap_err().to_string();
+    std::mem::forget(none);
+    assert!(e.contains("top = "), "{e}");
+}
+
+#[test]
+fn joined_balloons_are_one_shape() {
+    let work = Work::new("joined");
+    let two = |at: [f32; 2], rest: &str| {
+        let first = balloon("b1", [0.6, 0.4], "tail_to = [0.75, 0.75]\ntext = \"ねえ、\\n聞いた?\"");
+        page("", &(first + &balloon("b2", at, &format!("text = \"お店が\\nできたの\"\n{rest}"))))
+    };
+    let joined = "connect_to = \"b1\"";
+    // 形どうしは重なっていてよい。文字が重なったときだけ知らせる
+    work.fixed(Rule::BalloonOverlap, &two([0.48, 0.47], ""));
+    for at in [[0.48, 0.47], [0.3, 0.6], [0.6, 0.6]] {
+        assert_eq!(work.check(&two(at, joined)), [], "{at:?}");
+    }
+    let d = work.fixed(Rule::BalloonOverlap, &two([0.57, 0.42], joined));
+    assert!(d.message.contains("文字が重なって"), "{d:?}");
+
+    // 形は1つにまとめ、そのあとに2つの文字を描く
+    let project = work.project();
+    let draw = |source: &str| compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
+    let kinds = |scene: &Scene| -> Vec<String> {
+        let kind = |i: &Item| match i {
+            Item::Shapes { part, paths, .. } => format!("{part:?} {}", paths.len()),
+            Item::Glyphs { part, .. } => format!("{part:?}"),
+            Item::Image { .. } => String::new(),
+        };
+        scene.items.iter().map(kind).collect()
+    };
+    let drawn = kinds(&draw(&two([0.3, 0.6], joined)));
+    // 本体が2つ、つなぎ目、しっぽ
+    assert_eq!(drawn, ["Border 1", "Balloon(\"b1+b2\") 4", "Balloon(\"b1\")", "Balloon(\"b2\")"]);
+}
+
+#[test]
+fn a_neck_must_not_hide_others() {
+    let work = Work::new("neck").image(3000, 4404);
+    let three = |panel: &str, middle: &str| {
+        let first = balloon("b1", [0.5, 0.15], "text = \"ねえ\"");
+        let last = balloon("b3", [0.5, 0.85], "connect_to = \"b1\"\ntext = \"ねえ\"");
+        page(panel, &(first + middle + &last))
+    };
+    let d = work.fixed(Rule::TailCrossesBalloon, &three("", &balloon("b2", [0.5, 0.5], "text = \"なに\"")));
+    assert_eq!(d.target, "p1/b3");
+    let face = "image = \"a.png\"\nkeepout = [{ label = \"顔\", rect = [0.45, 0.45, 0.1, 0.1] }]";
+    let d = work.fixed(Rule::CoversKeepout, &three(face, ""));
+    assert!(d.message.contains("つないだ所") && d.message.contains("「顔」"), "{d:?}");
+}
+
+#[test]
 fn turned_text_is_checked_as_it_looks() {
     let work = Work::new("turned");
     let sfx = |at: &str, angle: f32| {

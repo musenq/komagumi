@@ -8,7 +8,7 @@ use crate::compose::{Arrangement, Guides};
 use crate::font::Font;
 use crate::layout::{Point, Polygon};
 use crate::manuscript::Shape;
-use crate::scene::{Color, Glyph, Item, Segment};
+use crate::scene::{Color, Glyph, Item, Part, Segment};
 
 /// 文字の大きさ（mm）
 const SIZE: f32 = 4.0;
@@ -61,10 +61,12 @@ pub fn marks(a: &mut Arrangement, guides: Guides) -> Result<Marks> {
     for p in &a.panels {
         for (label, rect) in &p.keepout {
             out.push(Item::Shapes {
+                part: Part::Guide,
                 paths: frame(*rect),
                 stroke: Some((LINE, Color::BLACK)),
                 fill: Some(Color::WHITE),
                 opacity: 1.0,
+                shadow: None,
             });
             // 枠のすぐ下に付け、中の絵を隠さない
             tag(&mut out, font, index, label, SIZE, [(rect[0] + rect[2]) / 2.0, rect[3] + BESIDE], a.size);
@@ -86,7 +88,7 @@ pub fn marks(a: &mut Arrangement, guides: Guides) -> Result<Marks> {
     for b in &a.balloons {
         let half = b.radius[1].max(b.text.height / 2.0);
         // 上の端まで文字のある形では、文字にかからないように上へ離す
-        let gap = if matches!(b.shape, Shape::None | Shape::Box) { BESIDE } else { 0.0 };
+        let gap = if matches!(b.shape(), Shape::None | Shape::Box) { BESIDE } else { 0.0 };
         tag(&mut out, font, index, &b.id, SIZE, [b.center[0], b.center[1] - half - gap], a.size);
     }
     Ok(Marks { under, over: out })
@@ -134,8 +136,8 @@ fn grid(out: &mut Vec<Item>, frame: &Polygon) {
         };
         lines.iter().map(band).collect()
     };
-    out.push(Item::Shapes { paths: bands(0.12), stroke: None, fill: Some(Color::WHITE), opacity: 1.0 });
-    out.push(Item::Shapes { paths: bands(0.0), stroke: None, fill: Some(TICK_COLOR), opacity: 1.0 });
+    out.push(Item::plain(Part::Guide, bands(0.12), Color::WHITE));
+    out.push(Item::plain(Part::Guide, bands(0.0), TICK_COLOR));
 }
 
 /// `axis` の座標が `at` の直線のうち、形の中を通る範囲
@@ -187,10 +189,12 @@ pub(crate) fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, si
         center[i].min(page[i] - edge).max(edge)
     });
     out.push(Item::Shapes {
+        part: Part::Guide,
         paths: vec![rectangle([x - half[0], y - half[1], x + half[0], y + half[1]])],
         stroke: Some((line, Color::BLACK)),
         fill: Some(Color::WHITE),
         opacity: CLEAR,
+        shadow: None,
     });
     let mut at = x - width / 2.0;
     let baseline = y + font.cap_height * size / 2.0;
@@ -202,5 +206,13 @@ pub(crate) fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, si
             Glyph { font: index, id: id.to_u32(), origin, matrix: [size, 0.0, 0.0, -size], text }
         })
         .collect();
-    out.push(Item::Glyphs { glyphs, text: name.into(), color: Color::BLACK, outlines: vec![], shadow: None });
+    out.push(Item::Glyphs {
+        part: Part::Guide,
+        glyphs,
+        text: name.into(),
+        color: Color::BLACK,
+        gradient: None,
+        outlines: vec![],
+        shadow: None,
+    });
 }

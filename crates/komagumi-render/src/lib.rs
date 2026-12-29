@@ -1,8 +1,10 @@
 //! シーンをPNGとPDFに書き出す。
 
+pub mod export;
 mod glyph;
 pub mod pdf;
 pub mod print;
+mod psd;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,11 +15,12 @@ use image::{DynamicImage, RgbaImage, imageops};
 use komagumi_core::Scene;
 use komagumi_core::compose::outline;
 use komagumi_core::fit::Fit;
+use komagumi_core::font::Font;
 use komagumi_core::layout::Polygon;
-use komagumi_core::scene::{Color as Tint, Item, Segment, Shadow};
+use komagumi_core::scene::{Color as Tint, Gradient, Item, Segment, Shadow};
 use tiny_skia::{
-    Color, FillRule, IntSize, LineJoin, Mask, Paint, Path as SkPath, PathBuilder, Pixmap, PixmapPaint, Stroke,
-    Transform,
+    Color, FillRule, GradientStop, IntSize, LineJoin, LinearGradient, Mask, Paint, Path as SkPath, PathBuilder, Pixmap,
+    PixmapPaint, Point, SpreadMode, Stroke, Transform,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +35,10 @@ pub enum Error {
     Encode(String),
     #[error("PDFを作れません: {0}")]
     Pdf(String),
+    #[error("PSDを作れません: {0}")]
+    Psd(String),
+    #[error(transparent)]
+    Core(#[from] komagumi_core::Error),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -78,6 +85,8 @@ pub enum Format {
     Jpeg,
     /// 劣化なし
     Webp,
+    /// 絵、枠線、フキダシ、文字のレイヤーを分けたもの
+    Psd,
 }
 
 impl Format {
@@ -86,7 +95,13 @@ impl Format {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
+            Self::Psd => "psd",
         }
+    }
+
+    /// 解像度を決めないときの値。PSDは、続きを描くのに使うので細かくする
+    pub fn usual_dpi(self) -> f32 {
+        if self == Self::Psd { 350.0 } else { 150.0 }
     }
 
     /// ファイル名の拡張子から決める
@@ -95,6 +110,7 @@ impl Format {
             "png" => Some(Self::Png),
             "jpg" | "jpeg" => Some(Self::Jpeg),
             "webp" => Some(Self::Webp),
+            "psd" => Some(Self::Psd),
             _ => None,
         }
     }
@@ -157,55 +173,105 @@ pub fn render_with(cache: &mut Cache, scene: &Scene, options: Options) -> Result
     drawn
 }
 
+/// 描いて保存する。返すのは幅と高さ（px）
+pub fn save(scene: &Scene, options: Options, path: &Path, format: Format) -> Result<[u32; 2], Error> {
+    let (size, data) = match format {
+        Format::Psd => psd::encode(scene, options)?,
+        format => {
+            let image = render(scene, options)?;
+            ([image.width, image.height], image.encode(format)?)
+        }
+    };
+    write(path, &data)?;
+    Ok(size)
+}
+
+pub(crate) fn write(path: &Path, data: &[u8]) -> Result<(), Error> {
+    std::fs::write(path, data).map_err(|e| Error::Save { path: path.display().to_string(), message: e.to_string() })
+}
+
+/// 何も描いていない、透明な紙と、ページ上のmmからピクセルへの変換
+fn sheet(scene: &Scene, options: Options) -> Result<(Pixmap, Transform), Error> {
+    let scale = options.dpi / 25.4;
+    let [left, top, right, bottom] = options.area.rect(scene);
+    let [width, height] = [right - left, bottom - top].map(|v| (v * scale).round());
+    let pixmap = (width * height <= MAX_PIXELS)
+        .then(|| Pixmap::new(width as u32, height as u32))
+        .flatten()
+        .ok_or(Error::TooLarge { width, height })?;
+    Ok((pixmap, Transform::from_row(scale, 0.0, 0.0, scale, -left * scale, -top * scale)))
+}
+
 fn draw(
     scene: &Scene,
     options: Options,
     mut scaled: impl FnMut(&Path, Part) -> Result<Arc<Pixmap>, String>,
 ) -> Result<Rendered, Error> {
-    let scale = options.dpi / 25.4;
-    let [left, top, right, bottom] = options.area.rect(scene);
-    let [width, height] = [right - left, bottom - top].map(|v| (v * scale).round());
-    let mut pixmap = (width * height <= MAX_PIXELS)
-        .then(|| Pixmap::new(width as u32, height as u32))
-        .flatten()
-        .ok_or(Error::TooLarge { width, height })?;
+    let (mut pixmap, to_px) = sheet(scene, options)?;
     let Tint([r, g, b]) = scene.background;
     pixmap.fill(Color::from_rgba8(r, g, b, 255));
-    let to_px = Transform::from_row(scale, 0.0, 0.0, scale, -left * scale, -top * scale);
+    draw_items(&mut pixmap, &scene.items, &scene.fonts.list, to_px, &mut scaled)?;
+    // 背景が不透明なので、アルファは捨ててよい
+    let rgb = pixmap.data().as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
+    Ok(Rendered { width: pixmap.width(), height: pixmap.height(), dpi: options.dpi, rgb })
+}
 
-    for item in &scene.items {
+/// 画像のファイルから、必要な範囲を仕上がりの大きさで取り出す
+type Scaled<'a> = dyn FnMut(&Path, Part) -> Result<Arc<Pixmap>, String> + 'a;
+
+/// 下から順に描く
+fn draw_items(
+    pixmap: &mut Pixmap,
+    items: &[Item],
+    fonts: &[Font],
+    to_px: Transform,
+    scaled: &mut Scaled,
+) -> Result<(), Error> {
+    let (width, height) = (pixmap.width(), pixmap.height());
+    let too_large = || Error::TooLarge { width: width as f32, height: height as f32 };
+    for item in items {
         match item {
             Item::Image { panel, path, clip, fit } => {
                 let fail =
                     |message: String| Error::Image { panel: panel.clone(), path: path.display().to_string(), message };
                 let part = Part::new(fit, to_px.sx);
                 let image = scaled(path, part).map_err(fail)?;
-                place(&mut pixmap, &image, part, clip, fit, to_px);
+                place(pixmap, &image, part, clip, fit, to_px);
             }
-            // 透ける塗りでは、線を塗りで隠せないので、図形の外側だけに引く
-            Item::Shapes { paths, stroke, fill: Some(fill), opacity } if *opacity < 1.0 => {
+            // 透ける塗りでは、線と影を塗りで隠せないので、図形の外側だけに描く
+            Item::Shapes { paths, stroke, fill: Some(fill), opacity, shadow, .. } if *opacity < 1.0 => {
                 let Some(whole) = path_of(&paths.concat()) else { continue };
-                if let Some((line, color)) = stroke {
-                    let mut mask =
-                        Mask::new(pixmap.width(), pixmap.height()).ok_or(Error::TooLarge { width, height })?;
-                    mask.fill_path(&whole, FillRule::Winding, true, to_px);
-                    mask.invert();
-                    let stroke = Stroke { width: line * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
-                    pixmap.stroke_path(&whole, &ink(*color), &stroke, to_px, Some(&mask));
+                let mut mask = Mask::new(width, height).ok_or_else(too_large)?;
+                mask.fill_path(&whole, FillRule::Winding, true, to_px);
+                mask.invert();
+                let stroke = stroke.map(|(line, color)| (edge(line), color));
+                if let Some(shadow) = shadow {
+                    let whole = std::slice::from_ref(&whole);
+                    cast(pixmap, whole, stroke.as_ref().map(|s| &s.0), *shadow, to_px, Some(&mask))
+                        .ok_or_else(too_large)?;
                 }
-                let mut paint = ink(*fill);
-                paint.shader.apply_opacity(*opacity);
-                pixmap.fill_path(&whole, &paint, FillRule::Winding, to_px, None);
+                if let Some((stroke, color)) = stroke {
+                    pixmap.stroke_path(&whole, &ink(color), &stroke, to_px, Some(&mask));
+                }
+                if *opacity > 0.0 {
+                    let mut paint = ink(*fill);
+                    paint.shader.apply_opacity(*opacity);
+                    pixmap.fill_path(&whole, &paint, FillRule::Winding, to_px, None);
+                }
             }
-            Item::Shapes { paths, stroke, fill, .. } => {
+            Item::Shapes { paths, stroke, fill, shadow, .. } => {
                 let paths: Vec<SkPath> = paths.iter().filter_map(|p| path_of(p)).collect();
-                if let Some((width, color)) = stroke {
+                let stroke = stroke.map(|(line, color)| match fill {
                     // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
-                    let width = if fill.is_some() { width * 2.0 } else { *width };
-                    let line_join = if fill.is_some() { LineJoin::Round } else { LineJoin::Miter };
-                    let stroke = Stroke { width, line_join, ..Stroke::default() };
+                    Some(_) => (edge(line), color),
+                    None => (Stroke { width: line, line_join: LineJoin::Miter, ..Stroke::default() }, color),
+                });
+                if let Some(shadow) = shadow {
+                    cast(pixmap, &paths, stroke.as_ref().map(|s| &s.0), *shadow, to_px, None).ok_or_else(too_large)?;
+                }
+                if let Some((stroke, color)) = stroke {
                     for p in &paths {
-                        pixmap.stroke_path(p, &ink(*color), &stroke, to_px, None);
+                        pixmap.stroke_path(p, &ink(color), &stroke, to_px, None);
                     }
                 }
                 if let Some(color) = fill {
@@ -214,39 +280,55 @@ fn draw(
                     }
                 }
             }
-            Item::Glyphs { glyphs, color, outlines, shadow, .. } => {
-                let paths: Vec<SkPath> =
-                    glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
-                // 線の内側の半分は文字で隠れるので、倍の太さで引く
-                let edge = |width: f32| Stroke { width: width * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
-                if let Some(Shadow { offset: [x, y], color, opacity }) = *shadow {
-                    // 重なった所が濃くならないよう、別の絵に描いてから重ねる
-                    let mut layer =
-                        Pixmap::new(pixmap.width(), pixmap.height()).ok_or(Error::TooLarge { width, height })?;
-                    let (to, paint) = (to_px.pre_translate(x, y), ink(color));
-                    for p in &paths {
-                        if let Some((width, _)) = outlines.first() {
-                            layer.stroke_path(p, &paint, &edge(*width), to, None);
-                        }
-                        layer.fill_path(p, &paint, FillRule::Winding, to, None);
-                    }
-                    let paint = PixmapPaint { opacity, ..PixmapPaint::default() };
-                    pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, Transform::identity(), None);
+            Item::Glyphs { glyphs, color, gradient, outlines, shadow, .. } => {
+                let paths: Vec<SkPath> = glyph::paths(fonts, glyphs).iter().filter_map(|p| path_of(p)).collect();
+                if let Some(shadow) = shadow {
+                    let widest = outlines.first().map(|(width, _)| edge(*width));
+                    cast(pixmap, &paths, widest.as_ref(), *shadow, to_px, None).ok_or_else(too_large)?;
                 }
                 for (width, color) in outlines {
                     for p in &paths {
                         pixmap.stroke_path(p, &ink(*color), &edge(*width), to_px, None);
                     }
                 }
+                let paint = match gradient {
+                    Some(gradient) => blend(*color, gradient),
+                    None => ink(*color),
+                };
                 for p in &paths {
-                    pixmap.fill_path(p, &ink(*color), FillRule::Winding, to_px, None);
+                    pixmap.fill_path(p, &paint, FillRule::Winding, to_px, None);
                 }
             }
         }
     }
-    // 背景が不透明なので、アルファは捨ててよい
-    let rgb = pixmap.data().as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
-    Ok(Rendered { width: pixmap.width(), height: pixmap.height(), dpi: options.dpi, rgb })
+    Ok(())
+}
+
+/// 内側の半分が隠れる線。見える太さの倍で引く
+fn edge(width: f32) -> Stroke {
+    Stroke { width: width * 2.0, line_join: LineJoin::Round, ..Stroke::default() }
+}
+
+/// 影を描く。重なった所が濃くならないよう、別の絵に描いてから重ねる。大きすぎれば `None`
+fn cast(
+    pixmap: &mut Pixmap,
+    paths: &[SkPath],
+    stroke: Option<&Stroke>,
+    Shadow { offset: [x, y], color, opacity }: Shadow,
+    to_px: Transform,
+    mask: Option<&Mask>,
+) -> Option<()> {
+    let mut layer = Pixmap::new(pixmap.width(), pixmap.height())?;
+    let (to, paint) = (to_px.pre_translate(x, y), ink(color));
+    for p in paths {
+        if let Some(stroke) = stroke {
+            layer.stroke_path(p, &paint, stroke, to, None);
+        }
+        layer.fill_path(p, &paint, FillRule::Winding, to, None);
+    }
+    let paint = PixmapPaint { opacity, ..PixmapPaint::default() };
+    pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, Transform::identity(), mask);
+    Some(())
 }
 
 impl Rendered {
@@ -269,15 +351,18 @@ impl Rendered {
         Ok(out)
     }
 
-    /// 仕上がりの画像として保存する
-    pub fn save(&self, path: &Path, format: Format) -> Result<(), Error> {
+    /// 仕上がりの画像のファイルにする
+    fn encode(&self, format: Format) -> Result<Vec<u8>, Error> {
         use image::ExtendedColorType::{L8, Rgb8};
         /// 並べて見比べても、違いがまず分からない画質
         const QUALITY: u8 = 92;
         let mut data = Vec::new();
         let (w, h) = (self.width, self.height);
         let encoded = match format {
-            Format::Png => return self.save_png(path),
+            Format::Png => {
+                self.encode_png(&mut data).map_err(|e| Error::Encode(e.to_string()))?;
+                return Ok(data);
+            }
             Format::Jpeg => {
                 let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, QUALITY);
                 encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(self.dpi.round() as u16));
@@ -287,9 +372,10 @@ impl Rendered {
                 }
             }
             Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut data).encode(&self.rgb, w, h, Rgb8),
+            Format::Psd => return Err(Error::Psd("描き終わった1枚の絵からは、レイヤーを分けられません".into())),
         };
         encoded.map_err(|e| Error::Encode(e.to_string()))?;
-        std::fs::write(path, data).map_err(|e| Error::Save { path: path.display().to_string(), message: e.to_string() })
+        Ok(data)
     }
 
     /// 色を使っていなければ、その明るさ
@@ -299,18 +385,20 @@ impl Rendered {
 
     /// 印刷ソフトで実寸になるよう、解像度の情報を付けて保存する。色を使っていなければグレースケールにする
     pub fn save_png(&self, path: &Path) -> Result<(), Error> {
-        let fail = |message: String| Error::Save { path: path.display().to_string(), message };
-        let file = std::fs::File::create(path).map_err(|e| fail(e.to_string()))?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
+        write(path, &self.encode(Format::Png)?)
+    }
+
+    fn encode_png(&self, out: &mut Vec<u8>) -> Result<(), png::EncodingError> {
+        let mut encoder = png::Encoder::new(out, self.width, self.height);
         let gray = self.gray();
         encoder.set_color(if gray.is_some() { png::ColorType::Grayscale } else { png::ColorType::Rgb });
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
         let ppm = (self.dpi / 0.0254).round() as u32;
         encoder.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
-        let mut writer = encoder.write_header().map_err(|e| fail(e.to_string()))?;
-        writer.write_image_data(gray.as_ref().unwrap_or(&self.rgb)).map_err(|e| fail(e.to_string()))?;
-        writer.finish().map_err(|e| fail(e.to_string()))
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(gray.as_ref().unwrap_or(&self.rgb))?;
+        writer.finish()
     }
 }
 
@@ -409,5 +497,17 @@ fn path_of(segments: &[Segment]) -> Option<SkPath> {
 fn ink(Tint([r, g, b]): Tint) -> Paint<'static> {
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.set_color_rgba8(r, g, b, 255);
+    paint
+}
+
+/// `color` から移っていく色
+fn blend(color: Tint, gradient: &Gradient) -> Paint<'static> {
+    let stop = |at: f32, Tint([r, g, b]): Tint| GradientStop::new(at, Color::from_rgba8(r, g, b, 255));
+    let [from, to] = gradient.line.map(|[x, y]| Point::from_xy(x, y));
+    let stops = vec![stop(0.0, color), stop(1.0, gradient.to)];
+    let mut paint = ink(color);
+    if let Some(shader) = LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity()) {
+        paint.shader = shader;
+    }
     paint
 }

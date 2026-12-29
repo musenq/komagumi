@@ -32,25 +32,59 @@ pub enum Item {
     },
     /// 同じ色の図形をまとめて描く。線を全部引いてから塗るので、重なった図形は1つにつながる
     Shapes {
+        part: Part,
         paths: Vec<Vec<Segment>>,
         /// 線の太さ（mm）と色
         stroke: Option<(f32, Color)>,
         fill: Option<Color>,
         /// 塗りの濃さ（0〜1）。線は透けない
         opacity: f32,
+        /// 線まで含めた形の影。透ける塗りの下には敷かない
+        shadow: Option<Shadow>,
     },
     Glyphs {
+        part: Part,
         glyphs: Vec<Glyph>,
         /// 字形の元の文字。PDFから文字を取り出せるようにする
         text: String,
         color: Color,
+        /// 色を移すときの、終わりの色
+        gradient: Option<Gradient>,
         /// 文字の縁からの太さ（mm）と色。外側のフチから順に、全部の字形のフチを引いてから、文字を塗る
         outlines: Vec<(f32, Color)>,
         shadow: Option<Shadow>,
     },
 }
 
-/// 文字とフチの下に、ずらして敷く影
+impl Item {
+    /// 1色で塗るだけの図形
+    pub fn plain(part: Part, paths: Vec<Vec<Segment>>, fill: Color) -> Self {
+        Self::Shapes { part, paths, stroke: None, fill: Some(fill), opacity: 1.0, shadow: None }
+    }
+}
+
+/// 図形や文字が、何の一部か。レイヤーを分けて書き出すときに使う
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// コマの枠線
+    Border,
+    /// フキダシのID。つないだものは `b1+b2`
+    Balloon(String),
+    /// ページ番号
+    Number,
+    /// 確認用の表示
+    Guide,
+}
+
+/// `color` から `to` へ、`line` に沿って移る色
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gradient {
+    pub to: Color,
+    /// 始まりと終わりの位置（mm）
+    pub line: [Point; 2],
+}
+
+/// 文字やフキダシの下に、ずらして敷く影
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Shadow {

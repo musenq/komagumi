@@ -9,7 +9,7 @@ use crate::compose::Arrangement;
 use crate::edit::{Edit, round};
 use crate::fit::Fit;
 use crate::layout::{Border, Line, Point, Polygon, borders};
-use crate::manuscript::{Direction, Edge, PageSetup, Shape, WHOLE_PAGE};
+use crate::manuscript::{Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
 
 pub use parts::Added;
 
@@ -50,6 +50,8 @@ pub struct Sheet {
     rtl: bool,
     /// 紙の仕上がりの形
     whole: Polygon,
+    /// 1段目のコマより上
+    header: Polygon,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +77,7 @@ struct BalloonSpot {
     text: [f32; 4],
     rect: [f32; 4],
     tip: Option<Point>,
+    connect_to: Option<String>,
 }
 
 impl Sheet {
@@ -93,12 +96,13 @@ impl Sheet {
         let balloons = a.balloons.iter().map(|b| BalloonSpot {
             id: b.id.clone(),
             panel: b.panel.clone(),
-            shape: b.shape,
+            shape: b.shape(),
             center: b.center,
             radius: b.radius,
             text: b.text_rect(),
             rect: b.rect(),
             tip: b.tip,
+            connect_to: b.connect_to.clone(),
         });
         let source: Value = toml::from_str(source).unwrap_or_default();
         Self {
@@ -108,6 +112,7 @@ impl Sheet {
             rows: source["layout"]["rows"].clone(),
             rtl: setup.direction == Direction::Rtl,
             whole: a.page.frame.clone(),
+            header: a.header.frame.clone(),
         }
     }
 
@@ -117,7 +122,11 @@ impl Sheet {
 
     /// フキダシの基準にする形
     fn frame(&self, panel: &str) -> Option<&Polygon> {
-        self.panel(panel).map(|p| &p.frame).or_else(|| (panel == WHOLE_PAGE).then_some(&self.whole))
+        self.panel(panel).map(|p| &p.frame).or(match panel {
+            WHOLE_PAGE => Some(&self.whole),
+            HEADER => Some(&self.header),
+            _ => None,
+        })
     }
 
     fn balloon(&self, id: &str) -> Option<&BalloonSpot> {
@@ -255,7 +264,7 @@ impl BalloonSpot {
         let body = match self.shape {
             Shape::None => false,
             Shape::Box => x <= 1.0 && y <= 1.0,
-            Shape::Ellipse | Shape::Burst | Shape::Cloud => x.hypot(y) <= 1.0,
+            _ => x.hypot(y) <= 1.0,
         };
         body || (l <= p[0] && p[0] <= r && t <= p[1] && p[1] <= b)
     }
@@ -381,7 +390,7 @@ text = "やあ"
         let tip = b2.tip.unwrap();
         // コマの中央（右下）へ向く
         assert!(tip[0] > b2.center[0] && tip[1] > b2.center[1]);
-        assert!(crate::balloon::tail(b2.form(), b2.center, b2.radius, tip).is_some());
+        assert!(crate::balloon::tail(b2.form, b2.center, b2.radius, tip).is_some());
     }
 
     #[test]
@@ -429,7 +438,15 @@ text = "やあ"
         let fit = Some(Fit::new([2000.0, 2400.0], &clip, focus, zoom, flip));
         let panels =
             vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom, bleed: vec![], keepout: vec![] }];
-        Sheet { panels, balloons: vec![], borders: vec![], rows: Value::Null, rtl: true, whole: Polygon(vec![]) }
+        Sheet {
+            panels,
+            balloons: vec![],
+            borders: vec![],
+            rows: Value::Null,
+            rtl: true,
+            whole: Polygon(vec![]),
+            header: Polygon(vec![]),
+        }
     }
 
     fn written(drag: &Drag) -> Point {

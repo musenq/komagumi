@@ -1,20 +1,18 @@
 //! コマンドとMCPで共通の仕事。結果は値で返し、表示は呼ぶ側に任せる。
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use komagumi_core::compose::{Guides, scene};
-use komagumi_core::diagnostic::{Rule, Severity};
+use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::{ApplyError, version};
-use komagumi_core::font::Fonts;
-use komagumi_core::history::{self, Target};
-use komagumi_core::manuscript::{BOOK_FILE, Direction, Side, parse_book};
+use komagumi_core::manuscript::{BOOK_FILE, Side, parse_book};
 use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
-use komagumi_core::{Diagnostic, Page, Project, arrange, compose, lock, starter};
-use komagumi_render::pdf::{self, Pdf};
-use komagumi_render::{Area, Format, Options, Rendered, print, render};
+use komagumi_core::{Diagnostic, Page, Project, Scene, arrange, compose, starter};
+use komagumi_render::export::{self, Export, Exported, ExportedPage};
+pub use komagumi_render::export::{Kind, UsedFonts, complete, remember};
+use komagumi_render::{Area, Options, Rendered, print, render};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -31,38 +29,11 @@ pub fn open(root: &Path, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)>
     Ok((project, pages))
 }
 
-/// 書き出すときの原稿を履歴に残す。直接書き換えたものも、元に戻せるようにするため
-pub fn remember(root: &Path, pages: &[u32]) {
-    history::remember(root, Target::Book);
-    pages.iter().for_each(|n| history::remember(root, Target::Page(*n)));
-}
-
 pub fn create_parent(path: &Path) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("{} を作れません", dir.display()))?;
     }
     Ok(())
-}
-
-/// 書き出しに使ったフォント（名前とハッシュ値）
-#[derive(Default)]
-pub struct UsedFonts(BTreeMap<String, String>);
-
-impl UsedFonts {
-    pub fn add(&mut self, fonts: &Fonts) {
-        for f in &fonts.list {
-            self.0.entry(f.name.clone()).or_insert_with(|| f.hash().into());
-        }
-    }
-
-    pub fn record(&self, root: &Path, replace: bool) -> anyhow::Result<bool> {
-        Ok(lock::update(root, self.0.iter().map(|(n, h)| (n.as_str(), h.as_str())), replace)?)
-    }
-}
-
-/// 画像が欠けたまま書き出していないか
-pub fn complete(diagnostics: &[Diagnostic]) -> bool {
-    !diagnostics.iter().any(|d| d.rule == Rule::ImageUnreadable)
 }
 
 #[derive(Serialize)]
@@ -130,13 +101,6 @@ pub fn overview(
     Ok(Overview { image, pages, page_width })
 }
 
-pub struct Exported {
-    pub path: PathBuf,
-    pub pages: Vec<PageReport>,
-    /// 画像が全部そろっているか
-    pub complete: bool,
-}
-
 /// 1ページの描き方
 pub struct Drawing {
     pub dpi: f32,
@@ -147,90 +111,42 @@ pub struct Drawing {
     pub guides: Guides,
 }
 
-/// 1ページを描き、検査結果と一緒に返す
-pub fn draw(
-    project: &Project,
-    page: &Page,
-    how: &Drawing,
-    fonts: &mut UsedFonts,
-) -> anyhow::Result<(Rendered, Vec<Diagnostic>)> {
-    let a = arrange(project, page)?;
-    // IDの表示に使う書体は記録しない
-    fonts.add(&a.fonts);
-    let area = match &how.panel {
-        Some(id) => Area::Rect(a.area_of(id)?),
-        None if how.bleed => Area::Bleed,
-        None => Area::Trim,
-    };
-    let mut scene = scene(a, how.guides)?;
-    if how.panel.is_none() && (how.bleed || how.dpi >= print::MIN_DPI) {
-        print::check(&mut scene);
-    }
-    let image = render(&scene, Options { dpi: how.dpi, area })?;
-    Ok((image, scene.diagnostics))
-}
-
-/// 1ページずつの画像を out/ に書き出す。書き出したファイルは `pages` と同じ順
-pub fn export_images(
-    root: &Path,
-    pages: Vec<u32>,
-    format: Format,
-    dpi: f32,
-    bleed: bool,
-) -> anyhow::Result<(Vec<PathBuf>, Vec<PageReport>)> {
-    let (project, numbers) = open(root, pages)?;
-    remember(root, &numbers);
-    let how = Drawing { dpi, bleed, panel: None, guides: Guides::default() };
-    let mut fonts = UsedFonts::default();
-    let (mut files, mut pages) = (vec![], vec![]);
-    for page in numbers {
-        let source = project.page_source(page)?;
-        let (image, diagnostics) = draw(&project, &project.parse_page(page, &source)?, &how, &mut fonts)?;
-        let path = root.join("out").join(format!("{page:03}.{}", format.extension()));
-        create_parent(&path)?;
-        image.save(&path, format)?;
-        files.push(path);
-        pages.push(PageReport { page, version: Some(version(&source)), diagnostics });
-    }
-    fonts.record(root, false)?;
-    Ok((files, pages))
-}
-
-/// PDFの作り方
-#[derive(Default)]
-pub struct Export {
-    pub pages: Vec<u32>,
-    /// 省略すると out/book.pdf
-    pub output: Option<PathBuf>,
-    pub bleed: bool,
-    pub lossless: bool,
-}
-
-/// 1冊のPDFに書き出す
-pub fn export(root: &Path, options: Export) -> anyhow::Result<Exported> {
-    let Export { pages, output, bleed, lossless } = options;
-    let (project, numbers) = open(root, pages)?;
-    remember(root, &numbers);
-    let rtl = project.book.page.direction == Direction::Rtl;
-    let mut pdf = Pdf::new(pdf::Options { title: project.book.title.clone(), rtl, bleed, lossless });
-    let mut fonts = UsedFonts::default();
-    let mut pages = Vec::new();
-    for page in numbers {
-        let source = project.page_source(page)?;
-        let mut scene = compose(&project, &project.parse_page(page, &source)?)?;
-        pdf.add_page(&scene)?;
-        if bleed {
+impl Drawing {
+    /// 1ページの配置を決め、描く範囲と一緒に返す
+    pub fn plan(&self, project: &Project, page: &Page, fonts: &mut UsedFonts) -> anyhow::Result<(Scene, Options)> {
+        let a = arrange(project, page)?;
+        // IDの表示に使う書体は記録しない
+        fonts.add(&a.fonts);
+        let area = match &self.panel {
+            Some(id) => Area::Rect(a.area_of(id)?),
+            None if self.bleed => Area::Bleed,
+            None => Area::Trim,
+        };
+        let mut scene = scene(a, self.guides)?;
+        if self.panel.is_none() && (self.bleed || self.dpi >= print::MIN_DPI) {
             print::check(&mut scene);
         }
-        fonts.add(&scene.fonts);
-        pages.push(PageReport { page, version: Some(version(&source)), diagnostics: scene.diagnostics });
+        Ok((scene, Options { dpi: self.dpi, area }))
     }
-    let path = output.unwrap_or_else(|| root.join("out").join("book.pdf"));
-    create_parent(&path)?;
-    std::fs::write(&path, pdf.finish()?).with_context(|| format!("{} に書けません", path.display()))?;
-    fonts.record(root, false)?;
-    let complete = pages.iter().all(|p| complete(&p.diagnostics));
-    Ok(Exported { path, pages, complete })
+}
+
+/// 1冊のPDFか、1ページずつの画像に書き出す。`file` は、PDFのファイルを変えるとき
+pub fn export(
+    root: &Path,
+    pages: Vec<u32>,
+    kind: Kind,
+    bleed: bool,
+    file: Option<PathBuf>,
+) -> anyhow::Result<Exported> {
+    let (project, pages) = open(root, pages)?;
+    let how = Export { kind, bleed, folder: root.join("out"), file };
+    export::export(&project, &pages, &how, |_| true)?.context("書き出しを途中でやめました")
+}
+
+impl From<ExportedPage> for PageReport {
+    fn from(p: ExportedPage) -> Self {
+        Self { page: p.page, version: Some(p.version), diagnostics: p.diagnostics }
+    }
 }
 
 /// 編集できなかった理由。版が違ったときは、すぐ編集し直せるように、`current` で作る今の内容も入れる

@@ -18,3 +18,5 @@ tiny-skia = "0.12"
 [dev-dependencies]
 # PDFを描いて、PNGと同じ見た目になるか調べる
 hayro = "0.10"
+# PSDを読み、レイヤーを重ねるとPNGと同じ見た目になるか調べる
+psd = "0.3.5"

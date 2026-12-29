@@ -418,7 +418,7 @@ fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
             target: b.target(),
             rect: b.rect(),
             text: page.balloons.iter().find(|p| p.id == b.id).map(|p| p.text.clone()),
-            look: hash(&format!("{:?}", (b.form(), b.center, b.radius, b.tip, &b.ink, b.skin, glyphs))),
+            look: hash(&format!("{:?}", (b.form, b.center, b.radius, b.tip, &b.connect_to, &b.ink, b.skin, glyphs))),
         }
     });
     panels.chain(balloons).collect()

@@ -6,7 +6,7 @@ use crate::font::Fonts;
 use crate::layout::Point;
 use crate::manuscript::{Direction, Side};
 use crate::overlay::{rectangle, tag};
-use crate::scene::{Color, Item, Scene};
+use crate::scene::{Color, Item, Part, Scene};
 
 /// 見開きと見開きの間（mm）
 const GAP: f32 = 16.0;
@@ -60,7 +60,7 @@ pub fn overview(pages: &[u32], page: [f32; 2], direction: Direction, first: Side
     let mut fonts = Fonts::default();
     let index = fonts.load("gothic", std::path::Path::new(""))?;
     let background = rectangle([0.0, 0.0, size[0], size[1]]);
-    let mut items = vec![Item::Shapes { paths: vec![background], stroke: None, fill: Some(BACKGROUND), opacity: 1.0 }];
+    let mut items = vec![Item::plain(Part::Guide, vec![background], BACKGROUND)];
     for (n, [x, y]) in &pages {
         let center = [x + page[0] / 2.0, y + page[1] + LABEL / 2.0];
         tag(&mut items, &fonts.list[index], index, &n.to_string(), LABEL_SIZE, center, size);

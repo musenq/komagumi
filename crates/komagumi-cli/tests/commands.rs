@@ -162,6 +162,19 @@ fn printing_warns_about_rough_line_art() {
 }
 
 #[test]
+fn layered_files_are_written_for_finishing() {
+    let work = Work::new("psd");
+    // 幅は、182mmを350dpiで描いた大きさ。拡張子でも選べる
+    let out = work.run(&["render", "--format", "psd"]);
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("2508×"), "{out:?}");
+    let file = work.0.join("layers.psd");
+    assert!(work.run(&["render", "1", "-o", file.to_str().unwrap(), "--dpi", "72"]).status.success());
+    for path in [work.0.join("out/001.psd"), file] {
+        assert!(std::fs::read(path).unwrap().starts_with(b"8BPS"));
+    }
+}
+
+#[test]
 fn pages_can_be_seen_side_by_side() {
     let work = Work::new("overview");
     assert!(work.run(&["add"]).status.success() && work.run(&["overview"]).status.success());

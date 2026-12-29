@@ -2,9 +2,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{MIN_PANEL, Sheet, pair, set};
+use super::{BalloonSpot, MIN_PANEL, Sheet, pair, set};
 use crate::edit::{Edit, round};
-use crate::manuscript::{Edge, WHOLE_PAGE};
+use crate::manuscript::{Edge, HEADER, WHOLE_PAGE};
 
 /// 足すフキダシを置く場所の候補。コマに対する割合で、読む順に合わせて右か左から試す
 const ACROSS: [f32; 3] = [0.75, 0.25, 0.5];
@@ -109,7 +109,9 @@ impl Sheet {
             return None;
         }
         let remove = |id: &str| Edit::Remove { target: id.to_owned() };
-        let mut edits: Vec<_> = self.balloons.iter().filter(|b| b.panel == panel).map(|b| remove(&b.id)).collect();
+        let gone: Vec<_> = self.balloons.iter().filter(|b| b.panel == panel).map(|b| b.id.as_str()).collect();
+        let mut edits = self.disconnect(&gone);
+        edits.extend(gone.iter().map(|id| remove(id)));
         if let Some((i, at)) = self.place(panel) {
             let n = self.count(i);
             let mut rows = self.rows.clone();
@@ -148,6 +150,46 @@ impl Sheet {
         Some(edits)
     }
 
+    /// `gone` が消えるか、つなげない形になるとき、残りのフキダシから、つなぐ指定を外す編集
+    fn disconnect(&self, gone: &[&str]) -> Vec<Edit> {
+        let linked = |b: &&BalloonSpot| {
+            !gone.contains(&b.id.as_str()) && b.connect_to.as_ref().is_some_and(|to| gone.contains(&to.as_str()))
+        };
+        self.balloons.iter().filter(linked).map(|b| set(&b.id, [("connect_to", Value::Null)])).collect()
+    }
+
+    /// フキダシを消す
+    pub fn remove_balloon(&self, id: &str) -> Vec<Edit> {
+        let mut edits = self.disconnect(&[id]);
+        edits.push(Edit::Remove { target: id.to_owned() });
+        edits
+    }
+
+    /// フキダシを、ほかとつながっていない1つにする
+    pub fn separate(&self, id: &str) -> Vec<Edit> {
+        let mut edits = self.disconnect(&[id]);
+        if self.balloon(id).is_some_and(|b| b.connect_to.is_some()) {
+            edits.push(set(id, [("connect_to", Value::Null)]));
+        }
+        edits
+    }
+
+    /// つなぐ相手に選べるフキダシ。書いた順。たどると自分に戻ってくるものは選べない
+    pub fn partners(&self, id: &str) -> Vec<&str> {
+        let leads_back = |b: &BalloonSpot| {
+            let mut next = Some(b);
+            for _ in 0..self.balloons.len() {
+                match next {
+                    Some(b) if b.id == id => return true,
+                    Some(b) => next = b.connect_to.as_deref().and_then(|to| self.balloon(to)),
+                    None => break,
+                }
+            }
+            false
+        };
+        self.balloons.iter().filter(|b| b.shape.joins() && !leads_back(b)).map(|b| b.id.as_str()).collect()
+    }
+
     /// 題名などの文字を、ページに直接足す。コマの上に空きがあれば、その中央に横書きで置く
     pub fn add_title(&self, text: &str) -> Option<Added> {
         /// 文字を置ける空きの高さと、紙の端から離す長さ（mm）
@@ -156,12 +198,16 @@ impl Sheet {
         let top = self.panels.iter().map(|p| p.clip.bounds()[1]).fold(height, f32::min);
         let y = if top >= LEAST { (top / 2.0).max(LEAST.min(top - 3.0)) } else { LEAST };
         let id = self.new_id("t");
+        // コマの上を基準にすると、あとで余白や空きを変えても、間に収まったままになる
+        let named = |name: &str| self.panels.iter().any(|p| p.id == name);
+        let room = self.header.bounds()[3] >= LEAST && !named(HEADER);
+        let (panel, area) = if room { (HEADER, &self.header) } else { (WHOLE_PAGE, &self.whole) };
         let values = [
             ("id", json!(id)),
-            ("panel", json!(WHOLE_PAGE)),
+            ("panel", json!(panel)),
             ("shape", json!("none")),
             ("horizontal", json!(true)),
-            ("at", pair(self.whole.ratio([self.whole.bounds()[2] / 2.0, y]))),
+            ("at", pair(area.ratio([(area.bounds()[0] + area.bounds()[2]) / 2.0, y]))),
             ("text", json!(text)),
         ];
         let before = self.balloons.first().map(|b| ("before", &b.id));
@@ -309,10 +355,12 @@ text = "い"
             assert_eq!(added.id, "t1");
             let titled = apply(source, &added.edits).unwrap();
             let (sheet, page, project) = read(&titled);
-            assert_eq!((page.balloons[0].id.as_str(), page.balloons[0].panel.as_str()), ("t1", "page"));
+            assert_eq!((page.balloons[0].id.as_str(), page.balloons[0].panel.as_str()), ("t1", "header"));
             let found = arrange(&project, &page).unwrap().diagnostics;
             assert!(found.is_empty(), "{found:?}");
-            let drag = sheet.drag(&Grip::Balloon("t1".into()), [0.0, 0.0], [18.2, 25.7]).unwrap();
+            // 幅は余白を除いた156mm、高さは上の余白と空きの合計
+            let high = 14.0 + page.layout.top;
+            let drag = sheet.drag(&Grip::Balloon("t1".into()), [0.0, 0.0], [15.6, high / 10.0]).unwrap();
             let moved = read(&apply(&titled, &[drag.edit]).unwrap()).1.balloons[0].at;
             let from = page.balloons[0].at;
             assert!((moved[0] - from[0] - 0.1).abs() < 0.002 && (moved[1] - from[1] - 0.1).abs() < 0.002);
@@ -335,6 +383,25 @@ text = "い"
         // 最後の1つは消せない
         let one = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }]\n[[panel]]\nid = \"p1\"\n";
         assert_eq!(read(one).0.remove_panel("p1"), None);
+    }
+
+    #[test]
+    fn joined_balloons_are_separated_when_one_goes_away() {
+        let source = PAGE.replace("text = \"い\"", "text = \"い\"\nconnect_to = \"b1\"");
+        let sheet = read(&source).0;
+        let left = |edits: &[Edit]| {
+            let page = rows(&source, edits).1;
+            page.balloons.iter().map(|b| (b.id.clone(), b.connect_to.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(left(&sheet.remove_balloon("b1")), [("b2".into(), None)]);
+        assert_eq!(left(&sheet.remove_balloon("b2")), [("b1".into(), None)]);
+        assert_eq!(left(&sheet.remove_panel("p1").unwrap()), [("b2".into(), None)]);
+        for id in ["b1", "b2"] {
+            assert_eq!(left(&sheet.separate(id)), [("b1".into(), None), ("b2".into(), None)], "{id}");
+        }
+        // 輪になる相手は選べない
+        assert!(sheet.partners("b1").is_empty());
+        assert_eq!(sheet.partners("b2"), ["b1"]);
     }
 
     #[test]
