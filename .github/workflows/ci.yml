@@ -19,7 +19,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked
+      - run: cargo build --workspace --release --locked
       - run: cargo run --release --locked -- -p examples/sample check
       - run: cargo run --release --locked -- -p examples/sample render
       - run: cargo run --release --locked -- -p examples/sample export

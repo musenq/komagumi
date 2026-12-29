@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# 何も指定しない `cargo run` で、編集画面ではなく `komagumi` を動かす
+default-members = ["crates/komagumi-cli", "crates/komagumi-core", "crates/komagumi-render"]
 
 [workspace.package]
 version = "0.2.0"
