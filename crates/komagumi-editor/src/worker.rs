@@ -4,29 +4,42 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use crate::loader::{Loader, Update};
+use crate::loader::{Draft, Loader, Update};
 
 /// ファイルの変化を調べる間隔
 const INTERVAL: Duration = Duration::from_millis(500);
 
+/// 画面からの頼み
+pub enum Request {
+    /// 見ているページと、必要な解像度
+    Look(u32, f32),
+    /// 書きかけのセリフを絵に入れる。`None` でやめる
+    Draft(Option<Draft>),
+    /// 作品を書き換えたので、すぐに調べる
+    Rescan,
+}
+
 /// 1つの作品を見張る。捨てるとスレッドも終わる
 pub struct Worker {
-    view: Sender<(u32, f32)>,
+    requests: Sender<(u64, Request)>,
     updates: Receiver<Update>,
+    last: u64,
 }
 
 impl Worker {
     /// `wake` は、知らせが届いたことを画面に伝える
     pub fn new(root: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
-        let (view, views) = channel();
+        let (requests, received) = channel();
         let (sender, updates) = channel();
-        std::thread::spawn(move || run(Loader::new(root), &views, &sender, wake));
-        Self { view, updates }
+        std::thread::spawn(move || run(Loader::new(root), &received, &sender, wake));
+        Self { requests, updates, last: 0 }
     }
 
-    /// 見ているページと、必要な解像度を伝える
-    pub fn look_at(&self, page: u32, dpi: f32) {
-        let _ = self.view.send((page, dpi));
+    /// 頼みの番号を返す。`PageView::seen` がこれ以上なら、頼みのあとに読んだもの
+    pub fn tell(&mut self, request: Request) -> u64 {
+        self.last += 1;
+        let _ = self.requests.send((self.last, request));
+        self.last
     }
 
     pub fn updates(&self) -> impl Iterator<Item = Update> {
@@ -34,18 +47,24 @@ impl Worker {
     }
 }
 
-fn run(mut loader: Loader, views: &Receiver<(u32, f32)>, updates: &Sender<Update>, wake: impl Fn()) {
+fn run(mut loader: Loader, requests: &Receiver<(u64, Request)>, updates: &Sender<Update>, wake: impl Fn()) {
     let mut scanned: Option<Instant> = None;
     loop {
         let wait = match scanned {
             Some(at) if !loader.busy() => INTERVAL.saturating_sub(at.elapsed()),
             _ => Duration::ZERO,
         };
-        match views.recv_timeout(wait) {
-            Ok(view) => {
-                // たまっていたら、最後のものだけを使う
-                let (page, dpi) = views.try_iter().last().unwrap_or(view);
-                loader.look_at(page, dpi);
+        match requests.recv_timeout(wait) {
+            // たまっていた分をまとめて受け取り、最後の状態だけを描く
+            Ok(first) => {
+                for (number, request) in std::iter::once(first).chain(requests.try_iter()) {
+                    loader.seen = number;
+                    match request {
+                        Request::Look(page, dpi) => loader.look_at(page, dpi),
+                        Request::Draft(draft) => loader.set_draft(draft),
+                        Request::Rescan => scanned = None,
+                    }
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,

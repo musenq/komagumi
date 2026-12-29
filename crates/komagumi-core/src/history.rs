@@ -478,6 +478,24 @@ pub fn last_undone(root: &Path) -> Option<Target> {
     undone.max().map(|(_, t)| t)
 }
 
+/// 戻せる編集と、やり直せる編集の説明。ないときは `None`。記録は増やさない
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Neighbors {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+}
+
+pub fn neighbors(root: &Path, target: Target) -> Neighbors {
+    let history = History::open(root, target);
+    let Some(head) = history.head() else { return Neighbors::default() };
+    let file = read(&target.path(root)).ok().map(|s| version(&s));
+    if target != Target::Pages && file.is_some_and(|v| v != head.version) {
+        // まだ記録していない書き換えも、戻せば記録される
+        return Neighbors { undo: Some("直接の書き換え".into()), redo: None };
+    }
+    Neighbors { undo: history.before().next().map(|_| head.note.clone()), redo: history.next().map(|s| s.note.clone()) }
+}
+
 /// 一覧の1行
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Entry {
@@ -602,6 +620,29 @@ mod tests {
             assert_eq!(work.read(1), page(text));
         }
         assert!(work.go(1, Step::Redo).is_err());
+    }
+
+    #[test]
+    fn neighbors_tell_what_undo_and_redo_will_do() {
+        let work = Work::new("neighbors");
+        let look = || {
+            let n = neighbors(&work.0, Target::Page(1));
+            (n.undo.unwrap_or_default(), n.redo.unwrap_or_default())
+        };
+        let expect = |undo: &str, redo: &str| assert_eq!(look(), (undo.to_owned(), redo.to_owned()));
+        expect("", "");
+        work.edit(1, "1");
+        work.edit(1, "2");
+        expect("2", "");
+        work.go(1, Step::Undo).unwrap();
+        expect("1", "2");
+        work.go(1, Step::Undo).unwrap();
+        expect("", "1");
+        // まだ記録していない書き換えも戻せる。見ただけでは記録しない
+        work.write(1, &page("手"));
+        expect("直接の書き換え", "");
+        expect("直接の書き換え", "");
+        assert_eq!(list(&work.0, Some(Target::Page(1))).len(), 4);
     }
 
     #[test]

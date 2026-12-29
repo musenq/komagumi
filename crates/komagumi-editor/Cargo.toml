@@ -1,6 +1,6 @@
 [package]
 name = "komagumi-editor"
-description = "komagumiの作品を画面で見る"
+description = "komagumiの作品を画面で見て、手で直す"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
 komagumi-core.workspace = true
 komagumi-render.workspace = true
 rfd = "0.18"

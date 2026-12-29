@@ -1,7 +1,9 @@
-//! 作品を画面で見る。ファイルが書き換わると自動で読み直し、変わった場所を強調する。
+//! 作品を画面で見て、セリフを直す。ファイルが書き換わると自動で読み直し、変わった場所を強調する。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod editing;
+mod ime;
 mod loader;
 #[cfg(test)]
 mod testing;
@@ -44,6 +46,8 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             set_font(&cc.egui_ctx);
             cc.egui_ctx.set_theme(egui::Theme::Light);
+            // Windowsでは初めの設定だと、変換中の今の文節を見分けられない
+            cc.egui_ctx.all_styles_mut(|s| s.visuals.ime_composition.legacy_visuals = false);
             let mut app = app::App::default();
             if let Some(root) = &root {
                 app.open(root, &cc.egui_ctx);
@@ -61,6 +65,10 @@ struct Window {
 }
 
 impl eframe::App for Window {
+    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+        self.app.receive_input(&mut raw.events);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.app.show(ui, Some(frame));
         if let Some(path) = &self.shot {
