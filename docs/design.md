@@ -8,7 +8,7 @@
 
 守る原則は4つ。
 
-1. **原稿はテキストファイル。** AI、人、Gitが同じファイルを扱う。アプリ専用の隠れた状態は持たない。
+1. **原稿はテキストファイル。** AI、人、Gitが同じファイルを扱う。作品の中身を、原稿のほかの場所に持たない。元に戻すための履歴（`.komagumi/`）は、消しても作品が変わらない。
 2. **操作の入口が違っても結果は同じ。** CLI、MCP、編集画面は、同じコアの同じ編集命令を呼ぶ。
 3. **同じ原稿からは同じ絵が出る。** フォントの版まで記録し、OSが変わっても結果を揃える。
 4. **機械で判定できる不具合は、機械が見つける。** AIが自分で直せるよう、場所と直し方を返す。
@@ -157,6 +157,8 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | `komagumi apply book edits.json` | `apply_book_edits` | `komagumi.toml` を編集し、全ページを検査する |
 | `komagumi show 1 --json` | `get_page` | ページの構造と、計算後の位置を返す。MCPでは原稿そのものも返す |
 | `komagumi apply 1 edits.json` | `apply_edits` | 複数の編集をまとめて適用する |
+| `komagumi undo 1`、`komagumi redo 1` | `undo` | 1つ前か、指定した版の状態にする。MCPでは読んだ時点の版を必ず付ける |
+| `komagumi history` | `get_history` | 編集の履歴 |
 | `komagumi check` | `check` | 自動検査 |
 | `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大（`--panel`）と、IDの表示（`--ids`）も可 |
 | `komagumi overview` | `render_overview` | 全ページを見開きの形に並べた1枚の画像にする |

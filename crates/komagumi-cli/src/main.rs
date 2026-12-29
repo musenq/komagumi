@@ -11,6 +11,7 @@ use komagumi_core::compose::scene;
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, Request, apply_request, version};
 use komagumi_core::edit_book::apply_book_request;
+use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_core::show::{PageView, show};
 use komagumi_core::{Diagnostic, Project, arrange, lock, schema};
@@ -101,6 +102,27 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// 編集を1つ元に戻す。繰り返すと、さらに前へ戻る
+    Undo {
+        /// ページ番号。book と書くと komagumi.toml。省略すると、最後に編集したもの
+        page: Option<Target>,
+        /// この版にする。版は komagumi history で分かる
+        #[arg(long, value_name = "版", requires = "page")]
+        to: Option<String>,
+    },
+    /// 元に戻した編集を1つやり直す
+    Redo {
+        /// ページ番号。book と書くと komagumi.toml。省略すると、最後に戻したもの
+        page: Option<Target>,
+    },
+    /// 編集の履歴を新しい順に表示する
+    History {
+        /// ページ番号。book と書くと komagumi.toml。省略すると作品全体
+        page: Option<Target>,
+        /// JSONで出す
+        #[arg(long)]
+        json: bool,
+    },
     /// 今のフォントを fonts.lock に記録し直す
     Lock,
     /// 原稿の書き方を表示する
@@ -142,25 +164,6 @@ enum SchemaKind {
     Book,
 }
 
-/// 見たり編集したりするもの
-#[derive(Clone, Copy)]
-enum Target {
-    Book,
-    Page(u32),
-}
-
-impl std::str::FromStr for Target {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, String> {
-        match s.parse() {
-            Ok(n) => Ok(Self::Page(n)),
-            Err(_) if s == "book" => Ok(Self::Book),
-            Err(_) => Err("ページ番号か book を指定してください".into()),
-        }
-    }
-}
-
 fn dpi(s: &str) -> Result<f32, String> {
     match s.parse::<f32>() {
         Ok(v) if (10.0..=2400.0).contains(&v) => Ok(v),
@@ -181,6 +184,15 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Show { page: Target::Book, json } => show_book(root, json),
         Command::Show { page: Target::Page(n), json } => show_page(root, n, json),
         Command::Apply { page, edits, json, dry_run } => apply(root, page, &edits, json, dry_run),
+        Command::Undo { page, to } => {
+            let target = page.or_else(|| history::last_edited(root)).context("元に戻せる編集がありません")?;
+            travel(root, target, to.as_deref().map_or(Step::Undo, Step::To))
+        }
+        Command::Redo { page } => {
+            let target = page.or_else(|| history::last_undone(root)).context("やり直せる編集がありません")?;
+            travel(root, target, Step::Redo)
+        }
+        Command::History { page, json } => show_history(root, page, json),
         Command::Lock => record_fonts(root),
         Command::Format => {
             print!("{}", komagumi_core::FORMAT_GUIDE);
@@ -212,6 +224,7 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
 fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
     let RenderArgs { pages, output, dpi, bleed, panel, ids } = args;
     let (project, pages) = work::open(root, pages)?;
+    work::remember(root, &pages);
     if pages.len() > 1 && (output.is_some() || panel.is_some()) {
         bail!("--output と --panel は1ページだけ書き出すときに使えます");
     }
@@ -386,6 +399,49 @@ fn apply(root: &Path, target: Target, edits: &Path, as_json: bool, dry_run: bool
             return Ok(false);
         }
         Err(e) => return Err(e.into()),
+    }
+    Ok(true)
+}
+
+fn travel(root: &Path, target: Target, step: Step) -> anyhow::Result<bool> {
+    let done = history::travel(root, target, None, step)?;
+    let what = match step {
+        Step::Undo => "を元に戻しました",
+        Step::Redo => "をやり直しました",
+        Step::To(_) => "を指定の版にしました",
+    };
+    println!("{target}{what}。版は {} です", version(&done.source));
+    done.notes.iter().for_each(|n| println!("  {n}"));
+    let page = match target {
+        Target::Book => "book".into(),
+        Target::Page(n) => n.to_string(),
+    };
+    match step {
+        Step::Undo => println!("やり直すには: komagumi redo {page}"),
+        Step::Redo => println!("元に戻すには: komagumi undo {page}"),
+        Step::To(_) => println!("前の状態にするには: komagumi undo {page} --to {}", done.from),
+    }
+    if let Target::Page(n) = target {
+        print_diagnostics(n, &show(&Project::open(root)?, n, &done.source)?.diagnostics);
+    }
+    Ok(true)
+}
+
+fn show_history(root: &Path, target: Option<Target>, as_json: bool) -> anyhow::Result<bool> {
+    Project::open(root)?;
+    let entries = history::list(root, target);
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&entries)?);
+    } else if entries.is_empty() {
+        println!("履歴はまだありません。komagumi で編集するか書き出すと、そのときから残ります");
+    } else {
+        for e in entries {
+            let name = if e.target == "book" { BOOK_FILE.into() } else { format!("{}ページ", e.target) };
+            let mark = if e.current { "*" } else { " " };
+            let undone = if e.undone { "（取り消し済み）" } else { "" };
+            println!("{mark} {} {name} {}{undone}  {}", e.version, e.note, e.ago);
+        }
+        println!("* が今の状態です。戻すには: komagumi undo <ページ番号> --to <版>");
     }
     Ok(true)
 }

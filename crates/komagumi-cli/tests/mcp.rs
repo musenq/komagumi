@@ -139,15 +139,17 @@ fn tools_are_described() {
         "export",
         "get_book",
         "get_format",
+        "get_history",
         "get_page",
         "render_overview",
         "render_page",
+        "undo",
     ];
     assert_eq!(names, expected);
     for t in tools {
         assert!(!t["description"].as_str().unwrap().is_empty());
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
-        let writes = ["apply_", "create_", "export"].iter().any(|w| t["name"].as_str().unwrap().starts_with(w));
+        let writes = ["apply_", "create_", "export", "undo"].iter().any(|w| t["name"].as_str().unwrap().starts_with(w));
         assert_eq!(t["annotations"]["readOnlyHint"], !writes, "{t}");
     }
     // 編集命令の4つの形が、引数の説明に入っている
@@ -253,6 +255,45 @@ fn a_stale_version_is_refused_with_the_current_page() {
     assert_eq!(std::fs::read_to_string(c.page()).unwrap(), edited);
     c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits }));
     assert!(std::fs::read_to_string(c.page()).unwrap().contains("直しました。"));
+}
+
+#[test]
+fn edits_can_be_undone_without_losing_what_a_person_did() {
+    let mut c = Client::with_project("undo");
+    let start = c.ok("get_page", json!({ "page": 1 }));
+    let edits = json!([
+        { "op": "set", "target": "b1", "at": [0.5, 0.5] },
+        { "op": "set", "target": "p3", "border": false }
+    ]);
+    let edited = c.ok("apply_edits", json!({ "page": 1, "version": start["version"], "edits": edits }));
+    // まとめた編集は、まとめて戻る。ページ番号は数でも読む
+    let undone = c.ok("undo", json!({ "target": 1, "version": edited["version"] }));
+    assert_eq!(undone["version"], start["version"], "{undone}");
+    assert_eq!(undone["undone"], json!(["b1 の at を変更、p3 の border を変更"]));
+    assert_eq!(undone["previous_version"], edited["version"]);
+    let again = json!({ "target": "1", "version": start["version"], "to": undone["previous_version"] });
+    assert_eq!(c.ok("undo", again)["version"], edited["version"]);
+
+    // 人が直したことを知らずに戻そうとしたら断る
+    let by_hand = std::fs::read_to_string(c.page()).unwrap().replace("書きます。", "直しました。");
+    std::fs::write(c.page(), &by_hand).unwrap();
+    let refused = c.fails("undo", json!({ "target": "1", "version": edited["version"] }));
+    let refused: Value = serde_json::from_str(&refused).unwrap();
+    assert_eq!(refused["error"]["kind"], "stale-version");
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), by_hand);
+    // 知ったうえで戻すと、人が直した分だけが戻り、履歴に残る
+    let undone = c.ok("undo", json!({ "target": "1", "version": refused["current"]["version"] }));
+    assert_eq!(undone["version"], edited["version"]);
+    let history = c.ok("get_history", json!({}));
+    assert_eq!(history["total"], 3, "{history}");
+    assert_eq!((&history["entries"][0]["undone"], &history["entries"][1]["current"]), (&json!(true), &json!(true)));
+
+    let book = c.ok("get_book", json!({}));
+    let edits = json!([{ "op": "set", "target": "book", "title": "別の題" }]);
+    let renamed = c.ok("apply_book_edits", json!({ "version": book["version"], "edits": edits }));
+    let undone = c.ok("undo", json!({ "target": "book", "version": renamed["version"] }));
+    assert_eq!((&undone["version"], &undone["check"]["errors"]), (&book["version"], &json!(0)));
+    assert!(c.fails("undo", json!({ "target": "表紙", "version": "x" })).contains("book"));
 }
 
 #[test]

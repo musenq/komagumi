@@ -7,6 +7,7 @@ use anyhow::{Context, bail};
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::font::Fonts;
+use komagumi_core::history::{self, Target};
 use komagumi_core::manuscript::{BOOK_FILE, Direction, parse_book};
 use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
@@ -27,6 +28,12 @@ pub fn open(root: &Path, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)>
         return Err(project.no_page(missing).into());
     }
     Ok((project, pages))
+}
+
+/// 書き出すときの原稿を履歴に残す。直接書き換えたものも、元に戻せるようにするため
+pub fn remember(root: &Path, pages: &[u32]) {
+    history::remember(root, Target::Book);
+    pages.iter().for_each(|n| history::remember(root, Target::Page(*n)));
 }
 
 pub fn create_parent(path: &Path) -> anyhow::Result<()> {
@@ -143,6 +150,7 @@ pub struct Export {
 pub fn export(root: &Path, options: Export) -> anyhow::Result<Exported> {
     let Export { pages, output, bleed, lossless } = options;
     let (project, numbers) = open(root, pages)?;
+    remember(root, &numbers);
     let rtl = project.book.page.direction == Direction::Rtl;
     let mut pdf = Pdf::new(pdf::Options { title: project.book.title.clone(), rtl, bleed, lossless });
     let mut fonts = UsedFonts::default();

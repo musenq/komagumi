@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use toml_edit::{DocumentMut, Item, Table};
 
-use crate::edit::{ApplyError, Request, error, parse_document, save, set, stale_unless};
+use crate::edit::{ApplyError, Request, describe_set, error, parse_document, set, stale_unless, summary};
 use crate::font::{Fonts, is_builtin};
+use crate::history::{self, Target as Place};
 use crate::manuscript::{BOOK_FILE, Book, Project, inside, parse_book, read};
 use crate::{Error, Result};
 
@@ -121,15 +122,20 @@ pub fn apply_book_request(
     let source = read(&path)?;
     stale_unless(&request.version, &source)?;
     let edited = apply_book(&source, &request.edits)?;
-    check(root, &source, &edited)?;
+    check(root, &source, &edited, false)?;
     if !dry_run && edited != source {
-        save(&path, &source, &edited)?;
+        let note = request.edits.iter().map(|e| match e {
+            BookEdit::Set { target, values } => describe_set(target, values),
+            BookEdit::Remove { target } => format!("{target} を削除"),
+        });
+        history::save(root, Place::Book, &source, &edited, &summary(note))?;
     }
     Ok(edited)
 }
 
-/// 書き換えても、作品全体が今までどおり読めることを確かめる
-fn check(root: &Path, source: &str, edited: &str) -> Result<()> {
+/// 書き換えても、作品全体が今までどおり読めることを確かめる。
+/// `trusted` は、人が前に書いた中身へ戻すときに真にする。フォルダの外の書体も使える
+pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> Result<()> {
     let broken = |e: Error| error(format!("編集すると作品が読めなくなります: {e}"));
     let new = parse_book(edited, BOOK_FILE).map_err(broken)?;
     // 値の間違いで読めなくなっていたときも、編集で直せるようにする
@@ -137,7 +143,7 @@ fn check(root: &Path, source: &str, edited: &str) -> Result<()> {
 
     let known = old.as_ref().map(fonts).unwrap_or_default();
     for font in fonts(&new).difference(&known) {
-        if !is_builtin(font) && !inside(Path::new(font)) {
+        if !trusted && !is_builtin(font) && !inside(Path::new(font)) {
             return Err(error(format!(
                 "書体「{font}」は作品フォルダの外にあります。フォルダの中にコピーするか、人が {BOOK_FILE} に直接書いてください"
             )));

@@ -8,6 +8,7 @@ use serde_json::{Map, Value as Json};
 use sha2::{Digest, Sha256};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
+use crate::history::{self, Target};
 use crate::manuscript::read;
 use crate::{Error, Project, Result};
 
@@ -115,7 +116,8 @@ pub fn apply_request(
     stale_unless(&request.version, &source)?;
     let edited = apply_to_page(project, number, &source, &request.edits)?;
     if !dry_run && edited != source {
-        save(&project.page_path(number), &source, &edited)?;
+        let note = request.edits.iter().map(describe);
+        history::save(&project.root, Target::Page(number), &source, &edited, &summary(note))?;
     }
     Ok(edited)
 }
@@ -128,8 +130,34 @@ pub(crate) fn stale_unless(given: &str, current: &str) -> std::result::Result<()
     Err(ApplyError::Stale { given: given.into(), current: current.into() })
 }
 
-/// `source` を読んで作った `edited` を保存する
-pub(crate) fn save(path: &Path, source: &str, edited: &str) -> std::result::Result<(), ApplyError> {
+/// 履歴に残す、編集の要約
+pub(crate) fn summary(edits: impl Iterator<Item = String>) -> String {
+    const SHOWN: usize = 4;
+    let all: Vec<_> = edits.collect();
+    let rest = all.len().saturating_sub(SHOWN);
+    let shown = all[..all.len() - rest].join("、");
+    if rest > 0 { format!("{shown}、ほか{rest}件") } else { shown }
+}
+
+pub(crate) fn describe_set(target: &str, values: &Map<String, Json>) -> String {
+    let keys: Vec<_> = values.keys().map(String::as_str).collect();
+    format!("{target} の {} を変更", keys.join(" と "))
+}
+
+fn describe(edit: &Edit) -> String {
+    match edit {
+        Edit::Set { target, values } => describe_set(target, values),
+        Edit::Add { panel, balloon, .. } => {
+            let id = panel.iter().chain(balloon).find_map(|m| m.get("id")?.as_str());
+            format!("{} を追加", id.unwrap_or_default())
+        }
+        Edit::Move { target, .. } => format!("{target} の順番を変更"),
+        Edit::Remove { target } => format!("{target} を削除"),
+    }
+}
+
+/// `source` を読んで作った `edited` に、ファイルを置き換える
+pub(crate) fn replace_file(path: &Path, source: &str, edited: &str) -> std::result::Result<(), ApplyError> {
     let io = |cause| Error::Io { path: path.display().to_string(), cause };
     // 別のファイルに書いてから置き換え、途中で止まっても原稿が壊れないようにする
     let temporary = path.with_extension(format!("toml.{}.tmp", std::process::id()));

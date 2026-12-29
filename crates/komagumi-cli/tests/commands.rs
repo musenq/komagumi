@@ -154,6 +154,36 @@ fn pages_can_be_seen_side_by_side() {
 }
 
 #[test]
+fn edits_can_be_undone_and_redone() {
+    let work = Work::new("undo");
+    assert!(!work.run(&["undo"]).status.success() && !work.run(&["redo"]).status.success());
+    // 直接書き換えたものも、書き出すたびに残る
+    let first = read(&work.page());
+    assert!(work.run(&["render"]).status.success());
+    let second = replace(&work.page(), "書きます。", "直しました。");
+    assert!(work.run(&["render"]).status.success());
+    let version = work.json(true, &["show", "1", "--json"])["version"].clone();
+    work.apply(true, &version, json!([{ "op": "set", "target": "b1", "at": [0.5, 0.5] }]));
+    let third = read(&work.page());
+
+    for expected in [&second, &first] {
+        assert!(work.run(&["undo"]).status.success());
+        assert_eq!(&read(&work.page()), expected);
+    }
+    assert!(!work.run(&["undo"]).status.success());
+    for expected in [&second, &third] {
+        assert!(work.run(&["redo", "1"]).status.success());
+        assert_eq!(&read(&work.page()), expected);
+    }
+    let history = work.json(true, &["history", "1", "--json"]);
+    let oldest = history.as_array().unwrap().last().unwrap()["version"].as_str().unwrap().to_string();
+    assert!(work.run(&["undo", "1", "--to", &oldest]).status.success());
+    assert_eq!(read(&work.page()), first);
+    // Gitの記録には入らない
+    assert_eq!(read(&work.0.join(".komagumi/.gitignore")), "*\n");
+}
+
+#[test]
 fn a_panel_can_be_drawn_alone_with_ids() {
     let work = Work::new("panel");
     assert!(work.run(&["render", "1", "--panel", "p2", "--ids"]).status.success());

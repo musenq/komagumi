@@ -10,6 +10,7 @@ pub mod edit;
 pub mod edit_book;
 pub mod fit;
 pub mod font;
+pub mod history;
 pub mod layout;
 pub mod lock;
 pub mod manuscript;

@@ -9,6 +9,7 @@ use base64::Engine;
 use komagumi_core::compose::scene;
 use komagumi_core::edit::{Edit, Request, apply_request, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
+use komagumi_core::history::{self, Step, Target};
 use komagumi_core::show::show;
 use komagumi_core::{FORMAT_GUIDE, Project, arrange, schema};
 use komagumi_render::{Area, Options, render};
@@ -35,6 +36,7 @@ const INSTRUCTIONS: &str = "\
 3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
+編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、判型や書体スタイルを変えるときは get_book と apply_book_edits を使う。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
@@ -142,6 +144,47 @@ struct ExportArgs {
     /// 真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、小さくなる絵を高画質のJPEGにする
     #[serde(default)]
     lossless: bool,
+}
+
+/// 履歴の対象。ページ番号は、数で渡しても読めるようにする
+fn target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Target, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Name {
+        Page(u32),
+        Text(String),
+    }
+    match Name::deserialize(d)? {
+        Name::Page(n) => Ok(Target::Page(n)),
+        Name::Text(s) => s.parse().map_err(serde::de::Error::custom),
+    }
+}
+
+fn some_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Target>, D::Error> {
+    target(d).map(Some)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HistoryArgs {
+    /// ページ番号（"6" など）か "book"（komagumi.toml）。省略すると作品全体
+    #[serde(default, deserialize_with = "some_target")]
+    #[schemars(with = "Option<String>")]
+    target: Option<Target>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UndoArgs {
+    /// ページ番号（"6" など）か "book"（komagumi.toml）
+    #[serde(deserialize_with = "target")]
+    #[schemars(with = "String")]
+    target: Target,
+    /// 読んだ時点の版。get_page、get_book、apply_edits、undo などが返す
+    version: String,
+    /// この版にする。get_history で分かる。省略すると、1つ前の状態に戻す
+    #[serde(default)]
+    to: Option<String>,
 }
 
 type Answer = anyhow::Result<CallToolResult>;
@@ -298,6 +341,56 @@ impl Server {
             Ok(match apply_request(&project, page, &Request { version, edits }, dry_run) {
                 Ok(source) => text(&serde_json::to_value(show(&project, page, &source)?)?),
                 Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "編集の履歴を新しい順に返す（最大50件）。人が直接書き換えた分も入る。current が今の状態、\
+            undone は取り消し済み。version を undo の to に渡すと、その状態にできる",
+        annotations(title = "履歴を見る", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_history(&self, Parameters(HistoryArgs { target }): Parameters<HistoryArgs>) -> CallToolResult {
+        self.run(move |root| {
+            Project::open(root)?;
+            let entries = history::list(root, target);
+            Ok(text(&json!({ "total": entries.len(), "entries": entries.iter().take(50).collect::<Vec<_>>() })))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "編集を元に戻す。to を省くと1つ前の状態に、to に版を渡すとその状態にする。\
+            まとめて適用した編集は、まとめて戻る。取り消した編集（undone）と戻す前の版（previous_version）を返し、\
+            to に previous_version を渡せばやり直せる。版が違うときは拒否し、今の内容を返す",
+        annotations(
+            title = "元に戻す",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn undo(&self, Parameters(args): Parameters<UndoArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let UndoArgs { target, version, to } = args;
+            let step = to.as_deref().map_or(Step::Undo, Step::To);
+            let view = |source: &str| match target {
+                Target::Book => Some(work::book_view(root, source)),
+                Target::Page(n) => work::page_view(&Project::open(root).ok()?, n, source),
+            };
+            Ok(match history::travel(root, target, Some(&version), step) {
+                Ok(done) => {
+                    let mut result = view(&done.source).unwrap_or_default();
+                    result["undone"] = json!(done.notes);
+                    result["previous_version"] = done.from.into();
+                    if target == Target::Book {
+                        result["check"] = serde_json::to_value(work::check(root, vec![])?)?;
+                    }
+                    text(&result)
+                }
+                Err(e) => failure(work::refusal(&e, view).to_string()),
             })
         })
         .await

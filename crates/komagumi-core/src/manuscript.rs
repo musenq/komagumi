@@ -395,6 +395,7 @@ impl Project {
         std::fs::create_dir_all(&dir).map_err(io)?;
         let mut file = std::fs::File::create_new(&path).map_err(io)?;
         file.write_all(source.as_bytes()).map_err(io)?;
+        crate::history::created(&self.root, number, source);
         Ok(number)
     }
 

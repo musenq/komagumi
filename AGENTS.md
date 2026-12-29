@@ -12,7 +12,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 `manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`arrange` で配置を決め、`Scene` を作る）→ `komagumi-render`（PNG、PDF）
 
-配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`、`komagumi.toml` の書き換えは `edit_book.rs`。JSON Schemaは `schema.rs` が `manuscript.rs` の型から作る。IDを重ねた表示は `overlay.rs`
+配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`、`komagumi.toml` の書き換えは `edit_book.rs`。保存は必ず `history.rs` の `save` を通し、元に戻せるようにする。JSON Schemaは `schema.rs` が `manuscript.rs` の型から作る。IDを重ねた表示は `overlay.rs`
 
 入口は `komagumi-cli` の `main.rs`（コマンド）と `mcp.rs`（MCP）。共通の仕事は `work.rs` に置く。MCPは標準出力を通信に使うので、`work.rs` と `mcp.rs` では何も表示しない
 
