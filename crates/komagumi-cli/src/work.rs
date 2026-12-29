@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::font::Fonts;
@@ -11,9 +12,9 @@ use komagumi_core::history::{self, Target};
 use komagumi_core::manuscript::{BOOK_FILE, Direction, parse_book};
 use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
-use komagumi_core::{Diagnostic, Project, arrange, compose, lock, starter};
+use komagumi_core::{Diagnostic, Page, Project, arrange, compose, lock, starter};
 use komagumi_render::pdf::{self, Pdf};
-use komagumi_render::{Area, Options, Rendered, print, render};
+use komagumi_render::{Area, Format, Options, Rendered, print, render};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -129,6 +130,65 @@ pub struct Exported {
     pub complete: bool,
 }
 
+/// 1ページの描き方
+pub struct Drawing {
+    pub dpi: f32,
+    /// 塗り足しまで含める
+    pub bleed: bool,
+    /// このコマだけを拡大する
+    pub panel: Option<String>,
+    pub guides: Guides,
+}
+
+/// 1ページを描き、検査結果と一緒に返す
+pub fn draw(
+    project: &Project,
+    page: &Page,
+    how: &Drawing,
+    fonts: &mut UsedFonts,
+) -> anyhow::Result<(Rendered, Vec<Diagnostic>)> {
+    let a = arrange(project, page)?;
+    // IDの表示に使う書体は記録しない
+    fonts.add(&a.fonts);
+    let area = match &how.panel {
+        Some(id) => Area::Rect(a.area_of(id)?),
+        None if how.bleed => Area::Bleed,
+        None => Area::Trim,
+    };
+    let mut scene = scene(a, how.guides)?;
+    if how.panel.is_none() && (how.bleed || how.dpi >= print::MIN_DPI) {
+        print::check(&mut scene);
+    }
+    let image = render(&scene, Options { dpi: how.dpi, area })?;
+    Ok((image, scene.diagnostics))
+}
+
+/// 1ページずつの画像を out/ に書き出す。書き出したファイルは `pages` と同じ順
+pub fn export_images(
+    root: &Path,
+    pages: Vec<u32>,
+    format: Format,
+    dpi: f32,
+    bleed: bool,
+) -> anyhow::Result<(Vec<PathBuf>, Vec<PageReport>)> {
+    let (project, numbers) = open(root, pages)?;
+    remember(root, &numbers);
+    let how = Drawing { dpi, bleed, panel: None, guides: Guides::default() };
+    let mut fonts = UsedFonts::default();
+    let (mut files, mut pages) = (vec![], vec![]);
+    for page in numbers {
+        let source = project.page_source(page)?;
+        let (image, diagnostics) = draw(&project, &project.parse_page(page, &source)?, &how, &mut fonts)?;
+        let path = root.join("out").join(format!("{page:03}.{}", format.extension()));
+        create_parent(&path)?;
+        image.save(&path, format)?;
+        files.push(path);
+        pages.push(PageReport { page, version: Some(version(&source)), diagnostics });
+    }
+    fonts.record(root, false)?;
+    Ok((files, pages))
+}
+
 /// PDFの作り方
 #[derive(Default)]
 pub struct Export {
@@ -203,4 +263,45 @@ pub fn add_page(root: &Path, page: Option<u32>, source: Option<&str>) -> anyhow:
     let project = Project::open(root)?;
     let page = project.create_page(page, source.unwrap_or(starter::PAGE))?;
     Ok((project, page))
+}
+
+/// 書き出したファイルの場所。作品フォルダからの相対パスと、WSLなら、Windowsのアプリから開けるパスも入れる
+pub fn location(root: &Path, path: &Path) -> Value {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let mut out = json!({ "path": full.display().to_string() });
+    if let Ok(file) = path.strip_prefix(root) {
+        out["file"] = file.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/").into();
+    }
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
+    if kernel.contains("microsoft")
+        && let Some(windows) =
+            windows_path(&full.display().to_string(), std::env::var("WSL_DISTRO_NAME").ok().as_deref())
+    {
+        out["windows_path"] = windows.into();
+    }
+    out
+}
+
+/// WSLのパスを、Windowsから見たパスに直す。`distro` は、WSLのLinuxの名前
+fn windows_path(path: &str, distro: Option<&str>) -> Option<String> {
+    let drive = path.strip_prefix("/mnt/").and_then(|rest| {
+        let (letter, rest) = rest.split_once('/').unwrap_or((rest, ""));
+        let one = letter.len() == 1 && letter.chars().all(|c| c.is_ascii_alphabetic());
+        one.then(|| format!("{}:\\{}", letter.to_ascii_uppercase(), rest.replace('/', "\\")))
+    });
+    drive.or_else(|| Some(format!("\\\\wsl.localhost\\{}{}", distro?, path.replace('/', "\\"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wsl_paths_can_be_opened_from_windows() {
+        let to = |path, distro| windows_path(path, distro);
+        assert_eq!(to("/mnt/c/Users/a/out/book.pdf", None).unwrap(), r"C:\Users\a\out\book.pdf");
+        assert_eq!(to("/home/a/out/001.png", Some("Ubuntu")).unwrap(), r"\\wsl.localhost\Ubuntu\home\a\out\001.png");
+        assert_eq!(to("/mnt/data/a.png", Some("Ubuntu")).unwrap(), r"\\wsl.localhost\Ubuntu\mnt\data\a.png");
+        assert_eq!(to("/home/a", None), None);
+    }
 }

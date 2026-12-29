@@ -122,6 +122,23 @@ pub fn apply_request(
     Ok(edited)
 }
 
+/// ページの全文を置き換えて保存する。組めない原稿や、版が違うときは断り、ファイルに触らない
+pub fn replace_page(
+    project: &Project,
+    number: u32,
+    given: &str,
+    source: &str,
+    dry_run: bool,
+) -> std::result::Result<(), ApplyError> {
+    let current = project.page_source(number)?;
+    stale_unless(given, &current)?;
+    project.parse_page(number, source).map_err(|e| error(format!("この原稿は読めません: {e}")))?;
+    if !dry_run && source != current {
+        history::save(&project.root, Target::Page(number), &current, source, "全文を書き換え")?;
+    }
+    Ok(())
+}
+
 /// 版が違ったら、今の内容を付けて拒否する
 pub(crate) fn stale_unless(given: &str, current: &str) -> std::result::Result<(), ApplyError> {
     if version(current) == given {

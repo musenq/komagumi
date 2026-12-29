@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::{MIN_PANEL, Sheet, pair, set};
 use crate::edit::{Edit, round};
-use crate::manuscript::Edge;
+use crate::manuscript::{Edge, WHOLE_PAGE};
 
 /// 足すフキダシを置く場所の候補。コマに対する割合で、読む順に合わせて右か左から試す
 const ACROSS: [f32; 3] = [0.75, 0.25, 0.5];
@@ -148,6 +148,26 @@ impl Sheet {
         Some(edits)
     }
 
+    /// 題名などの文字を、ページに直接足す。コマの上に空きがあれば、その中央に横書きで置く
+    pub fn add_title(&self, text: &str) -> Option<Added> {
+        /// 文字を置ける空きの高さと、紙の端から離す長さ（mm）
+        const LEAST: f32 = 8.0;
+        let height = self.whole.bounds()[3];
+        let top = self.panels.iter().map(|p| p.clip.bounds()[1]).fold(height, f32::min);
+        let y = if top >= LEAST { (top / 2.0).max(LEAST.min(top - 3.0)) } else { LEAST };
+        let id = self.new_id("t");
+        let values = [
+            ("id", json!(id)),
+            ("panel", json!(WHOLE_PAGE)),
+            ("shape", json!("none")),
+            ("horizontal", json!(true)),
+            ("at", pair(self.whole.ratio([self.whole.bounds()[2] / 2.0, y]))),
+            ("text", json!(text)),
+        ];
+        let before = self.balloons.first().map(|b| ("before", &b.id));
+        Some(Added { edits: vec![add("balloon", &values, before)], id })
+    }
+
     /// コマにフキダシを足す。ほかのフキダシと重なりにくい所に置き、読む順に合う場所に書く
     pub fn add_balloon(&self, panel: &str, text: &str) -> Option<Added> {
         let spot = self.panel(panel)?;
@@ -277,6 +297,25 @@ text = "い"
             let (_, page, project) = read(&source);
             let found = arrange(&project, &page).unwrap().diagnostics;
             assert!(found.iter().all(|d| d.rule != crate::diagnostic::Rule::BleedInner), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_goes_above_the_panels_and_can_be_dragged() {
+        use crate::adjust::Grip;
+        let roomy = PAGE.replace("bleed = [\"top\", \"right\"]\n", "").replace("[layout]", "[layout]\ntop = 10");
+        for source in [roomy.as_str(), PAGE] {
+            let added = read(source).0.add_title("題名").unwrap();
+            assert_eq!(added.id, "t1");
+            let titled = apply(source, &added.edits).unwrap();
+            let (sheet, page, project) = read(&titled);
+            assert_eq!((page.balloons[0].id.as_str(), page.balloons[0].panel.as_str()), ("t1", "page"));
+            let found = arrange(&project, &page).unwrap().diagnostics;
+            assert!(found.is_empty(), "{found:?}");
+            let drag = sheet.drag(&Grip::Balloon("t1".into()), [0.0, 0.0], [18.2, 25.7]).unwrap();
+            let moved = read(&apply(&titled, &[drag.edit]).unwrap()).1.balloons[0].at;
+            let from = page.balloons[0].at;
+            assert!((moved[0] - from[0] - 0.1).abs() < 0.002 && (moved[1] - from[1] - 0.1).abs() < 0.002);
         }
     }
 

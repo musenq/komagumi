@@ -14,7 +14,7 @@ use komagumi_core::Scene;
 use komagumi_core::compose::outline;
 use komagumi_core::fit::Fit;
 use komagumi_core::layout::Polygon;
-use komagumi_core::scene::{Gray, Item, Segment};
+use komagumi_core::scene::{Color as Tint, Item, Segment};
 use tiny_skia::{
     Color, FillRule, IntSize, LineJoin, Mask, Paint, Path as SkPath, PathBuilder, Pixmap, PixmapPaint, Stroke,
     Transform,
@@ -69,6 +69,35 @@ pub struct Rendered {
     pub dpi: f32,
     /// RGBが1バイトずつ並ぶ
     pub rgb: Vec<u8>,
+}
+
+/// 1ページずつの画像の形式
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Jpeg,
+    /// 劣化なし
+    Webp,
+}
+
+impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+        }
+    }
+
+    /// ファイル名の拡張子から決める
+    pub fn of(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "webp" => Some(Self::Webp),
+            _ => None,
+        }
+    }
 }
 
 const MAX_PIXELS: f32 = 200_000_000.0;
@@ -154,33 +183,33 @@ fn draw(
             }
             Item::Shapes { paths, stroke, fill } => {
                 let paths: Vec<SkPath> = paths.iter().filter_map(|p| path_of(p)).collect();
-                if let Some(width) = stroke {
+                if let Some((width, color)) = stroke {
                     // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
                     let width = if fill.is_some() { width * 2.0 } else { *width };
                     let line_join = if fill.is_some() { LineJoin::Round } else { LineJoin::Miter };
                     let stroke = Stroke { width, line_join, ..Stroke::default() };
                     for p in &paths {
-                        pixmap.stroke_path(p, &ink(Gray(0)), &stroke, to_px, None);
+                        pixmap.stroke_path(p, &ink(*color), &stroke, to_px, None);
                     }
                 }
-                if let Some(gray) = fill {
+                if let Some(color) = fill {
                     for p in &paths {
-                        pixmap.fill_path(p, &ink(*gray), FillRule::Winding, to_px, None);
+                        pixmap.fill_path(p, &ink(*color), FillRule::Winding, to_px, None);
                     }
                 }
             }
-            Item::Glyphs { glyphs, outline, .. } => {
+            Item::Glyphs { glyphs, color, outline, .. } => {
                 let paths: Vec<SkPath> =
                     glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
-                if *outline > 0.0 {
+                if let Some((width, color)) = outline {
                     // 線の内側の半分は文字で隠れるので、倍の太さで引く
-                    let stroke = Stroke { width: outline * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
+                    let stroke = Stroke { width: width * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
                     for p in &paths {
-                        pixmap.stroke_path(p, &ink(Gray(255)), &stroke, to_px, None);
+                        pixmap.stroke_path(p, &ink(*color), &stroke, to_px, None);
                     }
                 }
                 for p in &paths {
-                    pixmap.fill_path(p, &ink(Gray(0)), FillRule::Winding, to_px, None);
+                    pixmap.fill_path(p, &ink(*color), FillRule::Winding, to_px, None);
                 }
             }
         }
@@ -210,13 +239,40 @@ impl Rendered {
         Ok(out)
     }
 
+    /// 仕上がりの画像として保存する
+    pub fn save(&self, path: &Path, format: Format) -> Result<(), Error> {
+        use image::ExtendedColorType::{L8, Rgb8};
+        /// 並べて見比べても、違いがまず分からない画質
+        const QUALITY: u8 = 92;
+        let mut data = Vec::new();
+        let (w, h) = (self.width, self.height);
+        let encoded = match format {
+            Format::Png => return self.save_png(path),
+            Format::Jpeg => {
+                let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, QUALITY);
+                encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(self.dpi.round() as u16));
+                match self.gray() {
+                    Some(gray) => encoder.encode(&gray, w, h, L8),
+                    None => encoder.encode(&self.rgb, w, h, Rgb8),
+                }
+            }
+            Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut data).encode(&self.rgb, w, h, Rgb8),
+        };
+        encoded.map_err(|e| Error::Encode(e.to_string()))?;
+        std::fs::write(path, data).map_err(|e| Error::Save { path: path.display().to_string(), message: e.to_string() })
+    }
+
+    /// 色を使っていなければ、その明るさ
+    fn gray(&self) -> Option<Vec<u8>> {
+        self.rgb.as_chunks::<3>().0.iter().map(|&[r, g, b]| (r == g && g == b).then_some(r)).collect()
+    }
+
     /// 印刷ソフトで実寸になるよう、解像度の情報を付けて保存する。色を使っていなければグレースケールにする
     pub fn save_png(&self, path: &Path) -> Result<(), Error> {
         let fail = |message: String| Error::Save { path: path.display().to_string(), message };
         let file = std::fs::File::create(path).map_err(|e| fail(e.to_string()))?;
         let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
-        let pixels = self.rgb.as_chunks::<3>().0;
-        let gray: Option<Vec<u8>> = pixels.iter().map(|&[r, g, b]| (r == g && g == b).then_some(r)).collect();
+        let gray = self.gray();
         encoder.set_color(if gray.is_some() { png::ColorType::Grayscale } else { png::ColorType::Rgb });
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
@@ -320,8 +376,8 @@ fn path_of(segments: &[Segment]) -> Option<SkPath> {
     pb.finish()
 }
 
-fn ink(Gray(v): Gray) -> Paint<'static> {
+fn ink(Tint([r, g, b]): Tint) -> Paint<'static> {
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
-    paint.set_color_rgba8(v, v, v, 255);
+    paint.set_color_rgba8(r, g, b, 255);
     paint
 }

@@ -215,6 +215,40 @@ fn a_panel_can_be_drawn_alone_with_ids() {
 }
 
 #[test]
+fn pages_can_be_written_as_other_images() {
+    let work = Work::new("formats");
+    let size = |name: &str| image_size(&work.0.join("out").join(name));
+    let ok = |args: &[&str]| assert!(work.run(args).status.success(), "{args:?}");
+    ok(&["render", "--dpi", "50"]);
+    ok(&["render", "--dpi", "50", "--format", "jpeg"]);
+    ok(&["render", "--dpi", "50", "--format", "webp", "--grid", "--ids"]);
+    // 拡張子から形式を決める
+    ok(&["render", "1", "--dpi", "50", "-o", work.0.join("out/a.webp").to_str().unwrap()]);
+    let png = size("001.png");
+    assert_eq!([size("001.jpg"), size("001-ids-grid.webp"), size("a.webp")], [png; 3]);
+}
+
+/// 中身から形式を見分け、寸法を読む。拡張子と中身が違えば失敗する
+fn image_size(path: &Path) -> [u32; 2] {
+    let data = std::fs::read(path).unwrap();
+    let be = |i: usize| u32::from_be_bytes(data[i..i + 4].try_into().unwrap());
+    match path.extension().unwrap().to_str().unwrap() {
+        "png" => [be(16), be(20)],
+        "webp" => {
+            // 劣化なしの寸法は、14ビットずつ、1を引いて入っている
+            assert_eq!(&data[12..16], b"VP8L");
+            let bits = u32::from_le_bytes(data[21..25].try_into().unwrap());
+            [(bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1]
+        }
+        _ => {
+            let at = data.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+            let read = |i: usize| u32::from(u16::from_be_bytes([data[at + i], data[at + i + 1]]));
+            [read(7), read(5)]
+        }
+    }
+}
+
+#[test]
 fn pages_and_the_book_can_be_edited() {
     let work = Work::new("book");
     assert!(work.run(&["add"]).status.success() && work.run(&["add", "7"]).status.success());

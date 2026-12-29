@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use komagumi_core::compose::Guides;
 use komagumi_core::{Project, arrange, compose};
 use komagumi_render::{Area, Cache, Options, render, render_with};
 
@@ -20,7 +21,7 @@ fn cached_pictures_are_the_same() {
     let mut cache = Cache::default();
     let mut last = Vec::new();
     let mut check = |page: &komagumi_core::Page, dpi: f32, changed: bool| {
-        let scene = compose::scene(arrange(&project, page).unwrap(), false).unwrap();
+        let scene = compose::scene(arrange(&project, page).unwrap(), Guides::default()).unwrap();
         let options = Options { dpi, area: Area::Trim };
         let drawn = render_with(&mut cache, &scene, options).unwrap().rgb;
         assert!(drawn == render(&scene, options).unwrap().rgb);

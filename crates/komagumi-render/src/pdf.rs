@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use komagumi_core::Scene;
 use komagumi_core::compose::outline;
-use komagumi_core::scene::{Glyph, Gray, Item, Segment};
+use komagumi_core::scene::{Color, Glyph, Item, Segment};
 use krilla::Document;
-use krilla::color::luma;
+use krilla::color::{luma, rgb};
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use krilla::metadata::{Metadata, TextDirection};
@@ -115,24 +115,24 @@ impl Pdf {
                 }
                 Item::Shapes { paths, stroke, fill } => {
                     let paths: Vec<_> = paths.iter().filter_map(|p| path_of(p)).collect();
-                    if let Some(width) = stroke {
+                    if let Some((width, color)) = stroke {
                         // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
                         let (width, join) =
                             if fill.is_some() { (width * 2.0, LineJoin::Round) } else { (*width, LineJoin::Miter) };
-                        draw(&mut surface, &paths, None, Some(pen(Gray(0), width, join)));
+                        draw(&mut surface, &paths, None, Some(pen(*color, width, join)));
                     }
-                    if let Some(gray) = fill {
-                        draw(&mut surface, &paths, Some(ink(*gray)), None);
+                    if let Some(color) = fill {
+                        draw(&mut surface, &paths, Some(ink(*color)), None);
                     }
                 }
-                Item::Glyphs { glyphs, text, outline } => {
-                    if *outline > 0.0 {
+                Item::Glyphs { glyphs, text, color, outline } => {
+                    if let Some((width, color)) = outline {
                         let paths: Vec<_> =
                             glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
-                        draw(&mut surface, &paths, None, Some(pen(Gray(255), outline * 2.0, LineJoin::Round)));
+                        draw(&mut surface, &paths, None, Some(pen(*color, width * 2.0, LineJoin::Round)));
                     }
                     surface.set_stroke(None);
-                    surface.set_fill(Some(ink(Gray(0))));
+                    surface.set_fill(Some(ink(*color)));
                     for run in glyphs.chunk_by(|a, b| a.font == b.font && a.matrix == b.matrix) {
                         if let Some(font) = self.fonts.get(&scene.fonts.list[run[0].font].name) {
                             draw_text(&mut surface, font, run, text);
@@ -190,12 +190,17 @@ fn draw(surface: &mut Surface, paths: &[krilla::geom::Path], fill: Option<Fill>,
     }
 }
 
-fn ink(Gray(v): Gray) -> Fill {
-    Fill { paint: luma::Color::new(v).into(), ..Fill::default() }
+/// 黒や灰色はグレースケールで入れる。印刷のときに、4色の重ね刷りになるのを防ぐ
+fn paint(Color([r, g, b]): Color) -> krilla::paint::Paint {
+    if r == g && g == b { luma::Color::new(r).into() } else { rgb::Color::new(r, g, b).into() }
 }
 
-fn pen(Gray(v): Gray, width: f32, line_join: LineJoin) -> Stroke {
-    Stroke { paint: luma::Color::new(v).into(), width, line_join, ..Stroke::default() }
+fn ink(color: Color) -> Fill {
+    Fill { paint: paint(color), ..Fill::default() }
+}
+
+fn pen(color: Color, width: f32, line_join: LineJoin) -> Stroke {
+    Stroke { paint: paint(color), width, line_join, ..Stroke::default() }
 }
 
 /// 撮影の向きの情報がないJPEGは、圧縮し直さずにそのまま埋め込む

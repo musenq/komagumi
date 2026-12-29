@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use komagumi_core::activity::{self, Activity};
 use komagumi_core::adjust::Sheet;
-use komagumi_core::compose::{self, Arrangement};
+use komagumi_core::compose::{self, Arrangement, Guides};
 use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::{self, Edit};
 use komagumi_core::history::{self, Neighbors, Target};
@@ -287,7 +287,8 @@ impl Loader {
             // 読めない原稿は、ページを読んだときに知らせてある
             let source = project.page_source(page).ok()?;
             let scene =
-                compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, false).ok()?;
+                compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, Guides::default())
+                    .ok()?;
             let image = render_with(&mut self.cache, &scene, Options { dpi, area: Area::Trim }).ok()?;
             return Some(Update::Picture(Picture { page, image }));
         }
@@ -365,7 +366,7 @@ fn load(
     changes.retain(|c| !own(c));
     known.own.retain(|id| draft.is_some_and(|d| d.targets().any(|t| t == id)));
     let mut diagnostics = placed.diagnostics.clone();
-    let scene = match compose::scene(placed, false) {
+    let scene = match compose::scene(placed, Guides::default()) {
         Ok(scene) => scene,
         Err(e) => return read(None, vec![Diagnostic::unreadable(&e)]),
     };
@@ -417,7 +418,7 @@ fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
             target: b.target(),
             rect: b.rect(),
             text: page.balloons.iter().find(|p| p.id == b.id).map(|p| p.text.clone()),
-            look: hash(&format!("{:?}", (b.shape, b.center, b.radius, b.tip, b.outline, glyphs))),
+            look: hash(&format!("{:?}", (b.shape, b.center, b.radius, b.tip, b.color, b.outline, glyphs))),
         }
     });
     panels.chain(balloons).collect()

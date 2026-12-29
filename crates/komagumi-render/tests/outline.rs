@@ -2,8 +2,8 @@
 
 use komagumi_core::Scene;
 use komagumi_core::font::Fonts;
-use komagumi_core::scene::{Glyph, Gray, Item, Segment};
-use komagumi_core::text::{Face, Setting, Wrap, vertical_block};
+use komagumi_core::scene::{Color, Glyph, Item, Segment};
+use komagumi_core::text::{Face, Setting, Wrap, typeset};
 use komagumi_render::{Area, Options, render};
 
 fn white_pixels(outline: f32) -> usize {
@@ -18,8 +18,9 @@ fn white_pixels(outline: f32) -> usize {
         size: 10.0,
         line_height: 1.4,
         wrap: Wrap::Never,
+        horizontal: false,
     };
-    let block = vertical_block(&setting, "ダン");
+    let block = typeset(&setting, "ダン");
     let glyphs =
         block.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + 20.0, g.origin[1] + 20.0], ..*g }).collect();
     let black = vec![
@@ -30,8 +31,13 @@ fn white_pixels(outline: f32) -> usize {
         Segment::Close,
     ];
     let items = vec![
-        Item::Shapes { paths: vec![black], stroke: None, fill: Some(Gray(0)) },
-        Item::Glyphs { glyphs, text: block.text, outline },
+        Item::Shapes { paths: vec![black], stroke: None, fill: Some(Color::BLACK) },
+        Item::Glyphs {
+            glyphs,
+            text: block.text,
+            color: Color::BLACK,
+            outline: Some((outline, Color::WHITE)).filter(|o| o.0 > 0.0),
+        },
     ];
     let scene = Scene { size: [40.0, 40.0], bleed: 0.0, items, fonts, diagnostics: vec![] };
     let page = render(&scene, Options { dpi: 72.0, area: Area::Trim }).unwrap();

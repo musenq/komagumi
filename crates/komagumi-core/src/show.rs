@@ -30,6 +30,16 @@ pub struct PanelView {
     /// `at` と `tail_to` の基準になる範囲
     pub frame: [f64; 4],
     pub image: Option<ImageView>,
+    /// `keepout` の位置。原稿と違い、`at` と同じ基準の割合で、コマの切り抜きや `flip` を反映してある
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keepout: Vec<KeepoutView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct KeepoutView {
+    pub label: String,
+    /// [左, 上, 右, 下]
+    pub at: [f64; 4],
 }
 
 #[derive(Debug, Serialize)]
@@ -45,9 +55,10 @@ pub struct ImageView {
 #[derive(Debug, Serialize)]
 pub struct BalloonView {
     pub id: String,
+    /// 基準にするコマ。ページ全体なら `page`
     pub panel: String,
     pub shape: &'static str,
-    /// 原稿に書かれた位置（コマに対する割合）
+    /// 原稿に書かれた位置（`panel` に対する割合）
     pub at: [f64; 2],
     pub center: [f64; 2],
     /// フキダシの幅と高さ
@@ -97,6 +108,14 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
                 visible: rect(fit.visible(&p.shape.clip, a.size), 3),
                 dpi: round(fit.dpi(), 0),
             }),
+            keepout: p
+                .keepout
+                .iter()
+                .map(|(label, [l, t, r, b])| {
+                    let ([l, t], [r, b]) = (p.shape.frame.ratio([*l, *t]), p.shape.frame.ratio([*r, *b]));
+                    KeepoutView { label: label.clone(), at: rect([l, t, r, b], 2) }
+                })
+                .collect(),
         })
         .collect();
     let balloons = a

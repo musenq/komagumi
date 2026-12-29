@@ -244,7 +244,7 @@ mod tests {
     use super::*;
     use crate::scene::flatten;
     use crate::text::tests::{fonts, setting};
-    use crate::text::{Setting, Wrap, vertical_block};
+    use crate::text::{Setting, Wrap, typeset};
 
     const ROUND: [Shape; 3] = [Shape::Ellipse, Shape::Burst, Shape::Cloud];
 
@@ -259,7 +259,7 @@ mod tests {
             "とてもとてもとても長い一行のセリフ",
             "｜麺《めん》が\nのびる",
         ] {
-            let b = vertical_block(&setting, text);
+            let b = typeset(&setting, text);
             for shape in [Shape::Ellipse, Shape::Box, Shape::Burst, Shape::Cloud] {
                 let r = auto_radius(shape, &b, 5.0);
                 assert!(contains(shape, r, &b), "{text} {shape:?}");

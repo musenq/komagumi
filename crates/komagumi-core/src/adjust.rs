@@ -9,7 +9,7 @@ use crate::compose::Arrangement;
 use crate::edit::{Edit, round};
 use crate::fit::Fit;
 use crate::layout::{Border, Line, Point, Polygon, borders};
-use crate::manuscript::{Direction, Edge, PageSetup, Shape};
+use crate::manuscript::{Direction, Edge, PageSetup, Shape, WHOLE_PAGE};
 
 pub use parts::Added;
 
@@ -48,6 +48,8 @@ pub struct Sheet {
     rows: Value,
     /// 右から左へ読むか
     rtl: bool,
+    /// 紙の仕上がりの形
+    whole: Polygon,
 }
 
 #[derive(Debug, Clone)]
@@ -105,11 +107,17 @@ impl Sheet {
             borders: borders(page, setup),
             rows: source["layout"]["rows"].clone(),
             rtl: setup.direction == Direction::Rtl,
+            whole: a.page.frame.clone(),
         }
     }
 
     fn panel(&self, id: &str) -> Option<&PanelSpot> {
         self.panels.iter().find(|p| p.id == id)
+    }
+
+    /// フキダシの基準にする形
+    fn frame(&self, panel: &str) -> Option<&Polygon> {
+        self.panel(panel).map(|p| &p.frame).or_else(|| (panel == WHOLE_PAGE).then_some(&self.whole))
     }
 
     fn balloon(&self, id: &str) -> Option<&BalloonSpot> {
@@ -169,7 +177,7 @@ impl Sheet {
             Grip::Balloon(id) => {
                 let b = self.balloon(id)?;
                 let center = [b.center[0] + by[0], b.center[1] + by[1]];
-                Some(set(id, [("at", pair(self.panel(&b.panel)?.frame.ratio(center)))]))
+                Some(set(id, [("at", pair(self.frame(&b.panel)?.ratio(center)))]))
             }
             Grip::Tail(id) => {
                 let b = self.balloon(id)?;
@@ -186,13 +194,13 @@ impl Sheet {
     }
 
     fn tail_at(&self, b: &BalloonSpot, tip: Point) -> Option<Value> {
-        Some(pair(self.panel(&b.panel)?.frame.ratio(tip)))
+        Some(pair(self.frame(&b.panel)?.ratio(tip)))
     }
 
     /// しっぽを付ける。向きは、コマの中央の側にする
     pub fn add_tail(&self, balloon: &str) -> Option<Edit> {
         let b = self.balloon(balloon).filter(|b| b.shape != Shape::None)?;
-        let [l, t, r, bottom] = self.panel(&b.panel)?.frame.bounds();
+        let [l, t, r, bottom] = self.frame(&b.panel)?.bounds();
         let to = [(l + r) / 2.0 - b.center[0], (t + bottom) / 2.0 - b.center[1]];
         // 中央にあるフキダシは、下に向ける
         let to = if (to[0] / b.radius[0]).hypot(to[1] / b.radius[1]) < 0.2 { [0.0, 1.0] } else { to };
@@ -421,7 +429,7 @@ text = "やあ"
         let fit = Some(Fit::new([2000.0, 2400.0], &clip, focus, zoom, flip));
         let panels =
             vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom, bleed: vec![], keepout: vec![] }];
-        Sheet { panels, balloons: vec![], borders: vec![], rows: Value::Null, rtl: true }
+        Sheet { panels, balloons: vec![], borders: vec![], rows: Value::Null, rtl: true, whole: Polygon(vec![]) }
     }
 
     fn written(drag: &Drag) -> Point {

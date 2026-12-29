@@ -2,11 +2,12 @@
 
 use std::path::PathBuf;
 
-use komagumi_core::compose::scene;
+use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{Edit, apply_to_page};
 use komagumi_core::manuscript::parse_book;
 use komagumi_core::scene::Item;
+use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Project, Scene, arrange, compose};
 
 /// テストごとの作品フォルダ。終わったら消す
@@ -176,7 +177,7 @@ fn a_panel_area_includes_its_balloons() {
 
     // 重ねたIDは、配置そのものを変えない
     let plain = compose(&project, &project.parse_page(1, &source).unwrap()).unwrap();
-    let marked = scene(a, true).unwrap();
+    let marked = scene(a, Guides { ids: true, grid: false }).unwrap();
     let names = |s: &Scene| -> Vec<String> {
         s.items
             .iter()
@@ -185,6 +186,67 @@ fn a_panel_area_includes_its_balloons() {
     };
     assert_eq!(names(&marked)[..1], names(&plain)[..]);
     assert_eq!(names(&marked)[1..], ["p1", "b1"]);
+}
+
+/// 四角いコマ1つの上に、ページを基準にした題名を置く
+fn titled(top: f32, rest: &str) -> String {
+    page(
+        "",
+        &format!(
+            "[[balloon]]\nid = \"t\"\npanel = \"page\"\nhorizontal = true\ntext = \"放課後のクリームソーダ\"\n{rest}"
+        ),
+    )
+    .replace("[layout]", &format!("[layout]\ntop = {top}"))
+}
+
+#[test]
+fn a_title_stands_above_the_panels() {
+    let work = Work::new("title");
+    assert_eq!(work.check(&titled(10.0, "shape = \"none\"\nat = [0.5, 0.05]\n")), []);
+    assert_eq!(work.check(&titled(16.0, "shape = \"box\"\nat = [0.5, 0.06]\n")), []);
+    // コマの枠にかかったとき。コマの中にすっかり入っているなら、そのままでよい
+    work.only(Rule::TextAcrossPanel, &titled(0.0, "shape = \"none\"\nat = [0.5, 0.055]\n"));
+    assert_eq!(work.check(&titled(0.0, "shape = \"none\"\nat = [0.5, 0.5]\n")), []);
+    let d = work.fixed(Rule::OutOfPage, &titled(10.0, "shape = \"none\"\nat = [0.5, 0.01]\n"));
+    assert_eq!(d.target, "page/t");
+}
+
+#[test]
+fn turned_text_is_checked_as_it_looks() {
+    let work = Work::new("turned");
+    let sfx = |at: &str, angle: f32| {
+        let text = "id = \"s\"\npanel = \"p1\"\nshape = \"none\"\nfont_scale = 3\ntext = \"ドドドドドド\"";
+        page("", &format!("[[balloon]]\n{text}\nat = {at}\nangle = {angle}\n"))
+    };
+    // 縦に長い文字は、左の端に寄せても入る。横に倒すと、コマの外に出る
+    assert_eq!(work.check(&sfx("[0.1, 0.5]", 0.0)), []);
+    assert!(work.check(&sfx("[0.1, 0.5]", 90.0)).iter().any(|d| d.rule == Rule::OutOfPage));
+    work.fixed(Rule::TextAcrossPanel, &sfx("[0.22, 0.5]", 60.0));
+    assert_eq!(work.check(&sfx("[0.5, 0.5]", -30.0)), []);
+}
+
+#[test]
+fn a_grid_and_keepouts_show_where_at_points() {
+    let work = Work::new("grid").image(3000, 3000);
+    let project = work.project();
+    let panel = "image = \"a.png\"\nflip = true\nkeepout = [{ label = \"顔\", rect = [0.4, 0.4, 0.1, 0.1] }]";
+    let source = page(panel, "");
+    let a = arrange(&project, &project.parse_page(1, &source).unwrap()).unwrap();
+    let (frame, face) = (a.panels[0].shape.frame.clone(), a.panels[0].keepout[0].1);
+    let shown = show(&project, 1, &source).unwrap().panels[0].keepout[0].at;
+    // `at` にそのまま書ける値になっている
+    let [x, y] = frame.at([shown[0] as f32, shown[1] as f32]);
+    assert!((x - face[0]).abs() < 2.0 && (y - face[1]).abs() < 2.0, "{shown:?} {face:?}");
+
+    let count = a.panels.len();
+    let grid = scene(a, Guides { ids: false, grid: true }).unwrap();
+    let names: Vec<_> = grid
+        .items
+        .iter()
+        .filter_map(|i| if let Item::Glyphs { text, .. } = i { Some(text.as_str()) } else { None })
+        .collect();
+    assert_eq!(names.len(), 8 * count);
+    assert!(names.contains(&"0.2") && names.contains(&"0.8"));
 }
 
 #[test]

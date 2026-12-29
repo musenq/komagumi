@@ -5,15 +5,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use anyhow::bail;
 use base64::Engine;
-use komagumi_core::compose::scene;
-use komagumi_core::edit::{Edit, Request, apply_request, version};
+use komagumi_core::compose::{Guides, scene};
+use komagumi_core::edit::{Edit, Request, apply_request, replace_page, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::history::{self, Step, Target};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
 use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, schema, starter};
-use komagumi_render::{Area, Options, render};
+use komagumi_render::{Area, Format, Options, render};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -32,14 +33,15 @@ use crate::work;
 const INSTRUCTIONS: &str = "\
 マンガの原稿（TOML）を組版するツール。開いている作品フォルダ1つだけを扱う。
 進め方:
-1. get_format で原稿の書き方を読む（最初に1回）
-2. get_page で原稿と計算後の位置を読み、render_page で絵を見る。ids を true にするとIDが重なる
-3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す
+1. get_format で原稿の書き方を読む（最初に1回。色や書体は section を book にして読む）
+2. get_page で原稿と計算後の位置を読み、render_page で絵を見る。ids を true にするとIDが、grid を true にすると at の目盛りが重なる
+3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す。ひな形から組み始めるときなど、全文を書き直すなら replace_page を使う。原稿のファイルを直接書き換えない
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
-判型や書体スタイルを変えるときは get_book と apply_book_edits を使う。
+判型、書体スタイル、文字や枠線の色を変えるときは get_book と apply_book_edits を使う。
+仕上がりは export で書き出す。1冊のPDFのほか、format で1ページずつの画像にもできる。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
 const FORMAT_URI: &str = "komagumi://format";
@@ -100,6 +102,44 @@ struct ApplyArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ReplacePageArgs {
+    /// ページ番号
+    page: u32,
+    /// 読んだ時点の版。get_page、check、apply_edits が返す
+    version: String,
+    /// 新しい原稿（TOML）の全文
+    source: String,
+    /// 真なら、確かめるだけで書き換えない
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// 書き方の説明の、どこを読むか
+#[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Section {
+    /// ページの原稿の書き方
+    Page,
+    /// komagumi.toml の書き方（判型、余白、書体、色）
+    Book,
+    /// 検査のルールと直し方
+    Check,
+    /// 編集命令、元に戻す、ページの並び
+    Edit,
+    /// 全部
+    All,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FormatArgs {
+    /// 読む所。省略すると page
+    #[serde(default)]
+    section: Option<Section>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ApplyBookArgs {
     /// 読んだ時点の版。get_book か apply_book_edits が返す
     version: String,
@@ -152,18 +192,43 @@ struct RenderArgs {
     /// 真なら、コマとフキダシのID、keepout の範囲と名前を重ねる
     #[serde(default)]
     ids: bool,
+    /// 真なら、コマごとに at の目盛り（0.1ごとの線）を重ねる。フキダシの置き場所を決めるときに使う
+    #[serde(default)]
+    grid: bool,
+}
+
+/// 書き出す形式
+#[derive(Clone, Copy, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Output {
+    /// 1冊のPDF
+    #[default]
+    Pdf,
+    /// 1ページずつのPNG
+    Png,
+    /// 1ページずつのJPEG
+    #[serde(alias = "jpg")]
+    Jpeg,
+    /// 1ページずつのWebP（劣化なし）
+    Webp,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportArgs {
+    /// pdf、png、jpeg、webp のどれか。省略すると pdf
+    #[serde(default)]
+    format: Output,
+    /// 画像の解像度（10〜1200）。省略すると150。Webに載せるなら150、印刷用なら350以上が目安。PDFには使わない
+    #[serde(default)]
+    dpi: Option<f32>,
     /// ページ番号。省略すると全ページ
     #[serde(default)]
     pages: Vec<u32>,
     /// 塗り足しまで含める（印刷用）
     #[serde(default)]
     bleed: bool,
-    /// 真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、小さくなる絵（おもにカラー）を高画質のJPEGにする
+    /// PDFだけで使う。真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、小さくなる絵（おもにカラー）を高画質のJPEGにする
     #[serde(default)]
     lossless: bool,
 }
@@ -210,6 +275,25 @@ struct UndoArgs {
     to: Option<String>,
 }
 
+/// 書き方の説明から、頼まれた所を取り出す。1度に返す量を減らすため
+fn guide(section: Section) -> String {
+    let heading = match section {
+        Section::All => return FORMAT_GUIDE.into(),
+        Section::Page => "pages/001.toml",
+        Section::Book => "komagumi.toml",
+        Section::Check => "検査と直し方",
+        Section::Edit => "編集命令",
+    };
+    let mut parts = FORMAT_GUIDE.split("\n## ");
+    let intro = parts.next().unwrap_or_default();
+    let Some(body) = parts.find(|p| p.starts_with(heading)) else { return FORMAT_GUIDE.into() };
+    let intro = if section == Section::Page { format!("{intro}\n") } else { String::new() };
+    format!(
+        "{intro}## {body}\n---\nほかの説明は、section を変えて読む: page（ページの原稿）、book（komagumi.toml。書体、文字と枠線の色）、\
+         check（検査のルール）、edit（編集命令）\n"
+    )
+}
+
 type Answer = anyhow::Result<CallToolResult>;
 
 fn text(value: &Value) -> CallToolResult {
@@ -232,6 +316,12 @@ fn failure(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
+/// 結果に書いてあるページ番号
+fn made_page(done: &CallToolResult) -> Option<u32> {
+    let result: Value = serde_json::from_str(&done.content.first()?.as_text()?.text).ok()?;
+    u32::try_from(result.get("page")?.as_u64()?).ok()
+}
+
 #[tool_router]
 impl Server {
     /// 描画の間も通信が止まらないよう、別のスレッドで行う
@@ -250,11 +340,12 @@ impl Server {
     }
 
     #[tool(
-        description = "原稿（TOML）の書き方、検査のルール、編集命令の説明を返す。原稿を編集する前に1回読む",
+        description = "原稿（TOML）の書き方を返す。編集する前に1回読む。section を省くとページの書き方、\
+            book で komagumi.toml（書体と色）、check で検査のルール、edit で編集命令の説明になる",
         annotations(title = "書き方を読む", read_only_hint = true, open_world_hint = false)
     )]
-    async fn get_format(&self) -> String {
-        FORMAT_GUIDE.into()
+    async fn get_format(&self, Parameters(FormatArgs { section }): Parameters<FormatArgs>) -> String {
+        guide(section.unwrap_or(Section::Page))
     }
 
     #[tool(
@@ -422,6 +513,29 @@ impl Server {
     }
 
     #[tool(
+        description = "ページの原稿の全文を source に置き換え、新しい版と計算後の位置、検査結果を返す。ひな形から組み始めるときや、\
+            大きく作り直すときに使う。undo で戻せる。読めない原稿や、版が違うときは拒否し、何も変えない",
+        annotations(
+            title = "ページを書き直す",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn replace_page(&self, Parameters(args): Parameters<ReplacePageArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let ReplacePageArgs { page, version, source, dry_run } = args;
+            let project = Project::open(root)?;
+            Ok(match replace_page(&project, page, &version, &source, dry_run) {
+                Ok(()) => text(&serde_json::to_value(show(&project, page, &source)?)?),
+                Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
+            })
+        })
+        .await
+    }
+
+    #[tool(
         description = "編集の履歴を新しい順に返す（最大50件）。人が直接書き換えた分も入る。current が今の状態、\
             undone は取り消し済み。version を undo の to に渡すと、その状態にできる",
         annotations(title = "履歴を見る", read_only_hint = true, open_world_hint = false)
@@ -482,12 +596,13 @@ impl Server {
     }
 
     #[tool(
-        description = "ページを描いて画像で返す。ファイルには保存しない。panel でコマ1つを拡大し、ids でIDを重ねる",
+        description = "ページを描いて画像で返す。ファイルには保存しない。panel でコマ1つを拡大し、\
+            ids でIDを、grid で at の目盛りを重ねる",
         annotations(title = "ページを描く", read_only_hint = true, open_world_hint = false)
     )]
     async fn render_page(&self, Parameters(args): Parameters<RenderArgs>) -> CallToolResult {
         self.run(move |root| {
-            let RenderArgs { page, panel, ids } = args;
+            let RenderArgs { page, panel, ids, grid } = args;
             let project = Project::open(root)?;
             let source = project.page_source(page)?;
             let a = arrange(&project, &project.parse_page(page, &source)?)?;
@@ -497,7 +612,7 @@ impl Server {
             };
             let long = (shown[2] - shown[0]).max(shown[3] - shown[1]);
             let dpi = (LONG_SIDE / long * 25.4).min(MAX_DPI);
-            let scene = scene(a, ids)?;
+            let scene = scene(a, Guides { ids, grid })?;
             let image = render(&scene, Options { dpi, area: Area::Rect(shown) })?.jpeg(JPEG_QUALITY)?;
             let problems: Vec<_> = scene.diagnostics.iter().map(ToString::to_string).collect();
             let about = json!({
@@ -533,9 +648,10 @@ impl Server {
     }
 
     #[tool(
-        description = "作品を1冊のPDFにして out/book.pdf に書き出す。前に書き出したものは置き換える",
+        description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に png、jpeg、webp を書くと\
+            1ページずつの画像（out/001.png など）になる。前に書き出したものは置き換える",
         annotations(
-            title = "PDFに書き出す",
+            title = "書き出す",
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = true,
@@ -544,14 +660,36 @@ impl Server {
     )]
     async fn export(&self, Parameters(args): Parameters<ExportArgs>) -> CallToolResult {
         self.run(move |root| {
-            let ExportArgs { pages, bleed, lossless } = args;
-            let done = work::export(root, work::Export { pages, output: None, bleed, lossless })?;
-            let mut result = json!({
-                "path": done.path.display().to_string(),
-                "complete": done.complete,
-                "pages": done.pages,
-            });
-            if !done.complete {
+            let ExportArgs { format, dpi, pages, bleed, lossless } = args;
+            let format = match format {
+                Output::Pdf => None,
+                Output::Png => Some(Format::Png),
+                Output::Jpeg => Some(Format::Jpeg),
+                Output::Webp => Some(Format::Webp),
+            };
+            let (mut result, complete) = if let Some(format) = format {
+                let dpi = dpi.unwrap_or(150.0);
+                if !(10.0..=1200.0).contains(&dpi) {
+                    bail!("dpi は10〜1200の数にしてください。何も書き出していません");
+                }
+                if lossless {
+                    bail!("lossless はPDFだけで使えます。画像を劣化させたくないときは、png か webp にしてください");
+                }
+                let (files, pages) = work::export_images(root, pages, format, dpi, bleed)?;
+                let files: Vec<_> = files.iter().map(|f| work::location(root, f)).collect();
+                let complete = pages.iter().all(|p| work::complete(&p.diagnostics));
+                (json!({ "files": files, "complete": complete, "pages": pages }), complete)
+            } else {
+                if dpi.is_some() {
+                    bail!("dpi は画像だけで使えます。format に png、jpeg、webp のどれかを書いてください");
+                }
+                let done = work::export(root, work::Export { pages, output: None, bleed, lossless })?;
+                let mut result = work::location(root, &done.path);
+                result["complete"] = done.complete.into();
+                result["pages"] = serde_json::to_value(done.pages)?;
+                (result, done.complete)
+            };
+            if !complete {
                 result["note"] = "読めない画像があり、欠けたまま書き出しました。diagnostics を見てください".into();
             }
             Ok(text(&result))
@@ -578,10 +716,24 @@ impl ServerHandler for Server {
         let tool = router.get(&request.name);
         let known = tool.is_some();
         // 編集画面に、AIが操作していることを知らせる
-        let title = tool.and_then(|t| t.annotations.as_ref()?.title.clone());
-        let page = request.arguments.as_ref().and_then(|a| u32::try_from(a.get("page")?.as_u64()?).ok());
-        let _working = title.and_then(|title| activity::start(&self.root, &title, page));
-        match router.call(ToolCallContext::new(self, request, context)).await {
+        let about = tool.and_then(|t| t.annotations.as_ref());
+        let edits = about.is_some_and(|a| a.read_only_hint == Some(false)) && request.name != "export";
+        let title = about.and_then(|a| a.title.clone());
+        let page = request.arguments.as_ref().and_then(|a| {
+            // 動かすときは、動かした先。戻すときの対象は、数か、数の文字
+            let page = [a.get("to").filter(|_| request.name == "move_page"), a.get("page"), a.get("target")];
+            let page = page.into_iter().flatten().next()?;
+            page.as_u64().or_else(|| page.as_str()?.parse().ok()).and_then(|n| u32::try_from(n).ok())
+        });
+        let mut working = title.and_then(|title| activity::start(&self.root, &title, page, edits));
+        let result = router.call(ToolCallContext::new(self, request, context)).await;
+        // 最後に足したページの番号は、終わってから分かる
+        if let (None, Some(working), Ok(CallToolResponse::Complete(done))) = (page, &mut working, &result)
+            && let Some(page) = made_page(done)
+        {
+            working.on(page);
+        }
+        match result {
             Err(e) if known && e.code == ErrorCode::INVALID_PARAMS => {
                 Ok(failure(format!("引数が正しくありません: {}。何も変えていません", e.message)).into())
             }

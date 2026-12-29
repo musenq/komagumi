@@ -122,7 +122,7 @@ fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeM
     let mut out = BTreeMap::new();
     let mut borders = Vec::new();
     let (m, [w, h]) = (setup.margin, setup.size);
-    let (left, top, right, bottom) = (m.left, m.top, w - m.right, h - m.bottom);
+    let (left, top, right, bottom) = (m.left, m.top + page.layout.top, w - m.right, h - m.bottom);
     let rows = &page.layout.rows;
     let last = rows.len().saturating_sub(1);
 

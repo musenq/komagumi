@@ -1,6 +1,10 @@
 //! 描画に依存しない、配置済みの図形と文字。PNGもPDFも編集画面もこれだけを読む。
 
+use std::borrow::Cow;
 use std::path::PathBuf;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::Deserialize;
 
 use crate::diagnostic::Diagnostic;
 use crate::fit::Fit;
@@ -27,21 +31,58 @@ pub enum Item {
     /// 同じ色の図形をまとめて描く。線を全部引いてから塗るので、重なった図形は1つにつながる
     Shapes {
         paths: Vec<Vec<Segment>>,
-        stroke: Option<f32>,
-        fill: Option<Gray>,
+        /// 線の太さ（mm）と色
+        stroke: Option<(f32, Color)>,
+        fill: Option<Color>,
     },
     Glyphs {
         glyphs: Vec<Glyph>,
         /// 字形の元の文字。PDFから文字を取り出せるようにする
         text: String,
-        /// 白フチの太さ（mm）。全部の字形のフチを引いてから、文字を塗る
-        outline: f32,
+        color: Color,
+        /// フチの太さ（mm）と色。全部の字形のフチを引いてから、文字を塗る
+        outline: Option<(f32, Color)>,
     },
 }
 
-/// 0が黒、255が白
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Gray(pub u8);
+/// 赤、緑、青。原稿には `"#384250"` か `"#345"` の形で書く
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Color(pub [u8; 3]);
+
+impl Color {
+    pub const BLACK: Self = Self::gray(0);
+    pub const WHITE: Self = Self::gray(255);
+
+    /// 0が黒、255が白
+    pub const fn gray(v: u8) -> Self {
+        Self([v; 3])
+    }
+}
+
+impl TryFrom<String> for Color {
+    type Error = String;
+
+    fn try_from(s: String) -> std::result::Result<Self, String> {
+        let digits: Option<Vec<u8>> =
+            s.strip_prefix('#').and_then(|h| h.chars().map(|c| Some(c.to_digit(16)? as u8)).collect());
+        match digits.as_deref() {
+            Some(&[r, g, b]) => Ok(Self([r, g, b].map(|v| v * 17))),
+            Some(&[a, b, c, d, e, f]) => Ok(Self([[a, b], [c, d], [e, f]].map(|[h, l]| h * 16 + l))),
+            _ => Err(format!("色「{s}」を読めません。\"#384250\" のように、# と16進数6桁で書いてください")),
+        }
+    }
+}
+
+impl JsonSchema for Color {
+    fn schema_name() -> Cow<'static, str> {
+        "Color".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "pattern": "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$" })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Segment {

@@ -7,19 +7,19 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use komagumi_core::compose::scene;
+use komagumi_core::compose::Guides;
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, Request, apply_request, version};
 use komagumi_core::edit_book::apply_book_request;
 use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
-use komagumi_core::show::{PageView, show};
+use komagumi_core::show::{BalloonView, PageView, show};
 use komagumi_core::{Diagnostic, Project, arrange, lock, schema, starter};
-use komagumi_render::{Area, Options, print, render};
+use komagumi_render::Format;
 use serde::de::DeserializeOwned;
 
-use work::{Export, UsedFonts};
+use work::{Drawing, Export, UsedFonts};
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
 #[derive(Parser)]
@@ -39,7 +39,7 @@ enum Command {
         /// 作るフォルダ
         dir: PathBuf,
     },
-    /// ページをPNGに書き出す
+    /// ページを画像（PNG、JPEG、WebP）に書き出す
     Render(RenderArgs),
     /// 全ページを見開きの形に並べて、1枚の画像にする（流れの確認用）
     Overview {
@@ -158,6 +158,9 @@ struct RenderArgs {
     /// 書き出し先のファイル（1ページのときだけ）。省略すると out/001.png など
     #[arg(short, long)]
     output: Option<PathBuf>,
+    /// 画像の形式。省略すると --output の拡張子か、PNG。webp は劣化なし
+    #[arg(long, value_enum)]
+    format: Option<ImageFormat>,
     /// 解像度。確認用は150、印刷用は350〜600が目安
     #[arg(long, default_value_t = 150.0, value_parser = dpi)]
     dpi: f32,
@@ -170,6 +173,17 @@ struct RenderArgs {
     /// コマとフキダシのID、keepout の範囲を重ねる（確認用）
     #[arg(long)]
     ids: bool,
+    /// コマごとに、at の0.1ごとの目盛りを重ねる（確認用）
+    #[arg(long)]
+    grid: bool,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ImageFormat {
+    Png,
+    #[value(alias = "jpg")]
+    Jpeg,
+    Webp,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -246,7 +260,13 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
 }
 
 fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
-    let RenderArgs { pages, output, dpi, bleed, panel, ids } = args;
+    let RenderArgs { pages, output, format, dpi, bleed, panel, ids, grid } = args;
+    let format = match format {
+        Some(ImageFormat::Png) => Format::Png,
+        Some(ImageFormat::Jpeg) => Format::Jpeg,
+        Some(ImageFormat::Webp) => Format::Webp,
+        None => output.as_deref().and_then(Format::of).unwrap_or(Format::Png),
+    };
     let (project, pages) = work::open(root, pages)?;
     work::remember(root, &pages);
     if pages.len() > 1 && (output.is_some() || panel.is_some()) {
@@ -254,30 +274,20 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
     }
     let mut ok = true;
     let mut fonts = UsedFonts::default();
+    let how = Drawing { dpi, bleed, panel, guides: Guides { ids, grid } };
     for n in pages {
-        let a = arrange(&project, &project.page(n)?)?;
-        // IDの表示に使う書体は記録しない
-        fonts.add(&a.fonts);
-        let area = match &panel {
-            Some(id) => Area::Rect(a.area_of(id)?),
-            None if bleed => Area::Bleed,
-            None => Area::Trim,
-        };
-        let mut scene = scene(a, ids)?;
-        if panel.is_none() && (bleed || dpi >= print::MIN_DPI) {
-            print::check(&mut scene);
-        }
-        let result = render(&scene, Options { dpi, area })?;
+        let (result, diagnostics) = work::draw(&project, &project.page(n)?, &how, &mut fonts)?;
         let path = output.clone().unwrap_or_else(|| {
             // 確認用の表示で、仕上がりの画像を上書きしない
-            let panel = panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
-            root.join("out").join(format!("{n:03}{panel}{}.png", if ids { "-ids" } else { "" }))
+            let panel = how.panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
+            let guides = [(ids, "-ids"), (grid, "-grid")].map(|(on, name)| if on { name } else { "" }).concat();
+            root.join("out").join(format!("{n:03}{panel}{guides}.{}", format.extension()))
         });
         work::create_parent(&path)?;
-        result.save_png(&path)?;
+        result.save(&path, format)?;
         println!("{}（{}×{}px）", path.display(), result.width, result.height);
-        print_diagnostics(n, &scene.diagnostics);
-        ok &= work::complete(&scene.diagnostics);
+        print_diagnostics(n, &diagnostics);
+        ok &= work::complete(&diagnostics);
     }
     fonts.record(root, false)?;
     Ok(ok)
@@ -379,6 +389,20 @@ fn request<E: DeserializeOwned>(body: &str) -> Result<Request<E>, ApplyError> {
     })
 }
 
+fn print_balloon(b: &BalloonView) {
+    println!(
+        "  {} {} 中心[{:.1}, {:.1}] 大きさ{:.1}×{:.1} {}級 「{}」",
+        b.id,
+        b.shape,
+        b.center[0],
+        b.center[1],
+        b.size[0],
+        b.size[1],
+        b.font_size,
+        b.lines.join("／")
+    );
+}
+
 fn print_view(v: &PageView) {
     println!("{}ページ {}×{}mm（版 {}）", v.page, v.size[0], v.size[1], v.version);
     for p in &v.panels {
@@ -388,19 +412,12 @@ fn print_view(v: &PageView) {
             Some(i) => println!(" {}（約{}dpi）", i.path, i.dpi),
             None => println!(" 画像なし"),
         }
-        for b in v.balloons.iter().filter(|b| b.panel == p.id) {
-            println!(
-                "  {} {} 中心[{:.1}, {:.1}] 大きさ{:.1}×{:.1} {}級 「{}」",
-                b.id,
-                b.shape,
-                b.center[0],
-                b.center[1],
-                b.size[0],
-                b.size[1],
-                b.font_size,
-                b.lines.join("／")
-            );
-        }
+        v.balloons.iter().filter(|b| b.panel == p.id).for_each(print_balloon);
+    }
+    let mut rest = v.balloons.iter().filter(|b| v.panels.iter().all(|p| p.id != b.panel)).peekable();
+    if rest.peek().is_some() {
+        println!("ページ全体");
+        rest.for_each(print_balloon);
     }
     print_diagnostics(v.page, &v.diagnostics);
 }

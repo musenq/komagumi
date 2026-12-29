@@ -5,18 +5,16 @@ use std::path::PathBuf;
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
-use crate::layout::{PanelShape, Point};
-use crate::manuscript::{FacePart, Shape, Style, TailTo, inside};
-use crate::scene::{Glyph, Gray, Item, Scene, Segment};
-use crate::text::{Block, Face, Setting, Wrap, vertical_block};
+use crate::layout::{PanelShape, Point, Polygon};
+use crate::manuscript::{FacePart, Shape, Style, TailTo, WHOLE_PAGE, inside};
+use crate::scene::{Color, Glyph, Item, Scene, Segment};
+use crate::text::{Block, Face, Setting, Wrap, typeset};
 use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
 
 /// 1級の長さ（mm）
 pub const Q: f32 = 0.25;
 /// フキダシの線の太さ（mm）
 const OUTLINE: f32 = 0.5;
-
-const WHITE: Gray = Gray(255);
 
 /// 置き終わったコマ
 pub struct PlacedPanel {
@@ -39,8 +37,9 @@ pub struct PlacedBalloon {
     /// 文字の大きさ
     pub font_size: f32,
     pub text: Block,
-    /// 文字の白フチの太さ
-    pub outline: f32,
+    pub color: Color,
+    /// 文字のフチの太さと色
+    pub outline: Option<(f32, Color)>,
     /// しっぽの先
     pub tip: Option<Point>,
     /// しっぽの先を名前で書いたときの、相手の範囲 [左, 上, 右, 下]
@@ -72,6 +71,10 @@ pub struct Arrangement {
     pub bleed: f32,
     /// 枠線の太さ
     pub border: f32,
+    pub border_color: Color,
+    pub balloon_border_color: Color,
+    /// 紙の仕上がりの形。`panel = "page"` のフキダシの基準
+    pub(crate) page: PanelShape,
     pub panels: Vec<PlacedPanel>,
     pub balloons: Vec<PlacedBalloon>,
     pub fonts: Fonts,
@@ -81,6 +84,11 @@ pub struct Arrangement {
 impl Arrangement {
     pub fn panel(&self, id: &str) -> Option<&PlacedPanel> {
         self.panels.iter().find(|p| p.id == id)
+    }
+
+    /// フキダシの基準にする形。コマのIDか、ページ全体
+    pub fn base(&self, panel: &str) -> Option<&PanelShape> {
+        self.panel(panel).map(|p| &p.shape).or_else(|| (panel == WHOLE_PAGE).then_some(&self.page))
     }
 
     /// コマ1つを拡大して見るときの範囲 [左, 上, 右, 下]。はみ出したフキダシも入れ、ページの外は除く
@@ -141,16 +149,22 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         panels.push(PlacedPanel { id: p.id.clone(), shape, border: p.border, image, keepout });
     }
 
+    let [w, h] = setup.size;
+    let whole = Polygon(vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
+    let whole = PanelShape { clip: whole.clone(), frame: whole };
     let mut balloons = Vec::new();
     for b in &page.balloons {
-        let Some(panel) = panels.iter().find(|p| p.id == b.panel) else { continue };
+        let panel = panels.iter().find(|p| p.id == b.panel);
+        let Some(base) = panel.map(|p| &p.shape).or_else(|| (b.panel == WHOLE_PAGE).then_some(&whole)) else {
+            continue;
+        };
         let style = &project.book.styles[&b.style];
         let faces = faces(style, project, &mut fonts)?;
         let size = style.size * Q * b.font_scale;
         let set = |wrap| {
             let [base, kanji, kana] = faces;
-            let line_height = style.line_height;
-            vertical_block(&Setting { fonts: &fonts.list, base, kanji, kana, size, line_height, wrap }, &b.text)
+            let (line_height, horizontal) = (style.line_height, b.horizontal);
+            typeset(&Setting { fonts: &fonts.list, base, kanji, kana, size, line_height, wrap, horizontal }, &b.text)
         };
         let mut text = set(match b.wrap {
             // ナレーションと描き文字は、短ければ1行のほうが読みやすい
@@ -159,6 +173,7 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             Some(0) => Wrap::Never,
             Some(n) => Wrap::At(n),
         });
+        text.turn(b.angle);
         let radius = match b.size {
             None => balloon::auto_radius(b.shape, &text, size),
             Some([w, h]) => {
@@ -174,14 +189,16 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
                 r
             }
         };
-        let center = panel.shape.frame.at(b.at);
+        let center = base.frame.at(b.at);
         let toward = match &b.tail_to {
-            Some(TailTo::Keepout(label)) => panel.keepout.iter().find(|(l, _)| l == label).map(|(_, rect)| *rect),
+            Some(TailTo::Keepout(label)) => {
+                panel.and_then(|p| p.keepout.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
+            }
             _ => None,
         };
         let tip = match b.tail_to {
-            Some(TailTo::At(t)) => Some(panel.shape.frame.at(t)),
-            _ => toward.map(|rect| balloon::tip_before(b.shape, center, radius, rect, &panel.shape.clip)),
+            Some(TailTo::At(t)) => Some(base.frame.at(t)),
+            _ => toward.map(|rect| balloon::tip_before(b.shape, center, radius, rect, &base.clip)),
         };
         balloons.push(PlacedBalloon {
             id: b.id.clone(),
@@ -191,7 +208,8 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             radius,
             font_size: size,
             text,
-            outline: style.outline,
+            color: style.color,
+            outline: (style.outline > 0.0).then_some((style.outline, style.outline_color)),
             tip,
             toward,
         });
@@ -201,6 +219,9 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         size: setup.size,
         bleed: setup.bleed,
         border: setup.border,
+        border_color: setup.border_color,
+        balloon_border_color: setup.balloon_border_color.unwrap_or(setup.border_color),
+        page: whole,
         panels,
         balloons,
         fonts,
@@ -228,12 +249,21 @@ fn faces(style: &Style, project: &Project, fonts: &mut Fonts) -> Result<[Face; 3
 }
 
 pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
-    scene(arrange(project, page)?, false)
+    scene(arrange(project, page)?, Guides::default())
 }
 
-/// 配置からシーンを作る。`ids` が真なら、IDと `keepout` を重ねる（確認用）
-pub fn scene(mut a: Arrangement, ids: bool) -> Result<Scene> {
-    let marks = if ids { overlay::items(&mut a)? } else { vec![] };
+/// 絵に重ねる、確認用の表示
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Guides {
+    /// IDと `keepout`
+    pub ids: bool,
+    /// `at` の目盛り
+    pub grid: bool,
+}
+
+/// 配置からシーンを作る
+pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
+    let marks = overlay::items(&mut a, guides)?;
     let mut items = Vec::new();
     for p in &a.panels {
         if let Some((path, fit)) = &p.image {
@@ -242,17 +272,18 @@ pub fn scene(mut a: Arrangement, ids: bool) -> Result<Scene> {
     }
     let borders: Vec<_> = a.panels.iter().filter(|p| p.border).map(|p| outline(&p.shape.clip.0)).collect();
     if a.border > 0.0 && !borders.is_empty() {
-        items.push(Item::Shapes { paths: borders, stroke: Some(a.border), fill: None });
+        items.push(Item::Shapes { paths: borders, stroke: Some((a.border, a.border_color)), fill: None });
     }
     for b in a.balloons {
         if let Some(body) = balloon::body(b.shape, b.center, b.radius) {
             let tail = b.tip.and_then(|tip| balloon::tail(b.shape, b.center, b.radius, tip));
             let paths = std::iter::once(body).chain(tail.into_iter().flatten()).collect();
-            items.push(Item::Shapes { paths, stroke: Some(OUTLINE), fill: Some(WHITE) });
+            let stroke = Some((OUTLINE, a.balloon_border_color));
+            items.push(Item::Shapes { paths, stroke, fill: Some(Color::WHITE) });
         }
         let [x, y] = b.center;
         let glyphs = b.text.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + x, g.origin[1] + y], ..*g }).collect();
-        items.push(Item::Glyphs { glyphs, text: b.text.text, outline: b.outline });
+        items.push(Item::Glyphs { glyphs, text: b.text.text, color: b.color, outline: b.outline });
     }
     items.extend(marks);
     Ok(Scene { size: a.size, bleed: a.bleed, items, fonts: a.fonts, diagnostics: a.diagnostics })

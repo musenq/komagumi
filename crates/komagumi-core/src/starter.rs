@@ -56,7 +56,9 @@ text = """
 
 const GUIDE: &str = "# マンガの原稿\n\n\
 komagumi の作品フォルダ。`komagumi format` で原稿の書き方を確認してから `pages/` を編集する。\n\
-編集したら `komagumi check` で検査し、`komagumi render <ページ番号>` で描いて `out/` の画像を目で確かめる。\n";
+編集したら `komagumi check` で検査し、`komagumi render <ページ番号>` で描いて `out/` の画像を目で確かめる。\n\n\
+komagumi のMCPが使えるときは、同じ働きのツール（get_format、apply_edits、replace_page、check、render_page、export）を使い、\
+原稿のファイルを直接書き換えない。人が同時に直しても上書きせず、元に戻せる。\n";
 
 /// ひな形を作る。題名を省くと「新しい作品」になる。今あるファイルは書き換えない
 pub fn create(dir: &Path, title: Option<&str>) -> Result<()> {

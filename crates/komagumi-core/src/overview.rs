@@ -6,7 +6,7 @@ use crate::font::Fonts;
 use crate::layout::Point;
 use crate::manuscript::Direction;
 use crate::overlay::{rectangle, tag};
-use crate::scene::{Gray, Item, Scene};
+use crate::scene::{Color, Item, Scene};
 
 /// 見開きと見開きの間（mm）
 const GAP: f32 = 16.0;
@@ -15,7 +15,7 @@ const FOLD: f32 = 1.0;
 /// ページの下の、番号を書く所の高さ
 const LABEL: f32 = 18.0;
 const LABEL_SIZE: f32 = 10.0;
-const BACKGROUND: Gray = Gray(190);
+const BACKGROUND: Color = Color::gray(190);
 
 /// 並べた結果。ページの絵は、描く側が `pages` の位置に置く
 pub struct Overview {

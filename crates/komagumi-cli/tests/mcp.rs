@@ -145,13 +145,14 @@ fn tools_are_described() {
         "remove_page",
         "render_overview",
         "render_page",
+        "replace_page",
         "undo",
     ];
     assert_eq!(names, expected);
     for t in tools {
         assert!(!t["description"].as_str().unwrap().is_empty());
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
-        let writes = ["apply_", "create_", "export", "move_", "remove_", "undo"];
+        let writes = ["apply_", "create_", "export", "move_", "remove_", "replace_", "undo"];
         let writes = writes.iter().any(|w| t["name"].as_str().unwrap().starts_with(w));
         assert_eq!(t["annotations"]["readOnlyHint"], !writes, "{t}");
     }
@@ -165,8 +166,16 @@ fn tools_are_described() {
 #[test]
 fn the_format_can_be_read_as_a_tool_and_as_a_resource() {
     let mut c = Client::new("format");
-    let tool = c.call("get_format", json!({}))["content"][0]["text"].clone();
-    assert!(tool.as_str().unwrap().contains("tail_to"));
+    let tool = c.call("get_format", json!({ "section": "all" }))["content"][0]["text"].clone();
+    // 1度に全部は返さず、分けて読める
+    let mut read = |args| c.call("get_format", args)["content"][0]["text"].as_str().unwrap().to_owned();
+    let page = read(json!({}));
+    assert!(page.contains("tail_to") && page.contains("pages/001.toml  ") && page.contains("section"), "{page}");
+    assert!(page.len() * 10 < tool.as_str().unwrap().len() * 7, "{}", page.len());
+    for (section, word) in [("book", "outline_color"), ("check", "covers-keepout"), ("edit", "\"op\": \"add\"")] {
+        let part = read(json!({ "section": section }));
+        assert!(part.contains(word) && !part.contains("### しっぽ"), "{section}: {part}");
+    }
     let uri = c.request("resources/list", json!({}))["result"]["resources"][0]["uri"].clone();
     assert_eq!(c.request("resources/read", json!({ "uri": uri }))["result"]["contents"][0]["text"], tool);
     for uri in ["komagumi://schema/page", "komagumi://schema/book"] {
@@ -214,6 +223,9 @@ fn a_page_comes_back_as_an_image() {
     let marked = c.call("render_page", json!({ "page": 1, "ids": true }));
     assert_eq!(jpeg_size(&marked), (1062, 1500));
     assert_ne!(page["content"][1], marked["content"][1]);
+    let grid = c.call("render_page", json!({ "page": 1, "grid": true }));
+    assert_eq!(jpeg_size(&grid), (1062, 1500));
+    assert!(grid["content"][1] != page["content"][1] && grid["content"][1] != marked["content"][1]);
     // コマ1つなら大きく写る
     let (w, h) = jpeg_size(&c.call("render_page", json!({ "page": 1, "panel": "p2" })));
     assert!(w.max(h) > 900 && w < h, "{w}×{h}");
@@ -378,6 +390,56 @@ fn a_book_is_exported_inside_the_project() {
 }
 
 #[test]
+fn pages_are_exported_as_images() {
+    let mut c = Client::with_project("images");
+    c.ok("create_page", json!({}));
+    for (format, name, magic) in [
+        ("png", "png", &b"\x89PNG"[..]),
+        ("jpeg", "jpg", b"\xFF\xD8\xFF"),
+        ("jpg", "jpg", b"\xFF\xD8\xFF"),
+        ("webp", "webp", b"RIFF"),
+    ] {
+        let done = c.ok("export", json!({ "format": format, "dpi": 100 }));
+        assert_eq!((&done["complete"], done["files"].as_array().unwrap().len()), (&json!(true), 2), "{done}");
+        assert_eq!(done["files"][1]["file"], format!("out/002.{name}"));
+        // 返ったパスで、そのまま開ける
+        let path = done["files"][1]["path"].as_str().unwrap();
+        assert!(std::fs::read(path).unwrap().starts_with(magic), "{format}");
+    }
+    let one = c.ok("export", json!({ "format": "png", "pages": [2] }));
+    assert_eq!(one["files"].as_array().unwrap().len(), 1);
+    assert!(c.fails("export", json!({ "dpi": 300 })).contains("format"));
+    assert!(c.fails("export", json!({ "format": "png", "dpi": 5000 })).contains("1200"));
+    assert!(c.fails("export", json!({ "format": "gif" })).contains("webp"));
+}
+
+#[test]
+fn a_whole_page_can_be_replaced_and_undone() {
+    let mut c = Client::with_project("replace");
+    let start = c.ok("get_page", json!({ "page": 1 }));
+    let source = "schema = 1\n[layout]\ntop = 12\nrows = [{ height = 1, panels = [\"p1\"] }]\n[[panel]]\nid = \"p1\"\n\
+        [[balloon]]\nid = \"t\"\npanel = \"page\"\nshape = \"none\"\nhorizontal = true\nat = [0.5, 0.055]\ntext = \"題名\"\n";
+    let args = |version: &Value, source: &str| json!({ "page": 1, "version": version, "source": source });
+
+    // 組めない原稿と、古い版は断り、何も変えない
+    let before = std::fs::read_to_string(c.page()).unwrap();
+    assert!(c.fails("replace_page", args(&start["version"], "schema = 1\nなに\n")).contains("001.toml"));
+    let stale: Value = serde_json::from_str(&c.fails("replace_page", args(&json!("x"), source))).unwrap();
+    assert_eq!(stale["error"]["kind"], "stale-version");
+    let mut trial = args(&start["version"], source);
+    trial["dry_run"] = true.into();
+    c.ok("replace_page", trial);
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), before);
+
+    let done = c.ok("replace_page", args(&start["version"], source));
+    assert_eq!((&done["diagnostics"], &done["balloons"][0]["panel"]), (&json!([]), &json!("page")), "{done}");
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), source);
+    let undone = c.ok("undo", json!({ "target": 1, "version": done["version"] }));
+    assert_eq!((&undone["version"], &undone["undone"]), (&start["version"], &json!(["全文を書き換え"])));
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), before);
+}
+
+#[test]
 fn a_book_can_be_made_with_tools_alone() {
     let mut c = Client::with_project("book");
     let book = c.ok("get_book", json!({}));
@@ -437,7 +499,21 @@ fn the_editor_can_see_what_the_ai_is_doing() {
     let mut c = Client::with_project("activity");
     c.ok("get_page", json!({ "page": 1 }));
     let seen = komagumi_core::activity::current(&c.root).unwrap();
-    assert_eq!((seen.what.as_str(), seen.page, seen.running), ("ページを読む", Some(1), false));
+    assert_eq!((seen.what.as_str(), seen.page, seen.edits, seen.running), ("ページを読む", Some(1), false, false));
+    // 編集画面が追いかけられるように、書き換えたページが分かる
+    let edited = |c: &mut Client, tool: &str, args: Value| {
+        let done = c.ok(tool, args);
+        let seen = komagumi_core::activity::current(&c.root).unwrap();
+        (done["version"].clone(), seen.edits.then_some(seen.page).flatten())
+    };
+    let (version, page) = edited(&mut c, "create_page", json!({}));
+    assert_eq!(page, Some(2));
+    assert_eq!(edited(&mut c, "move_page", json!({ "page": 2, "version": version, "to": 1 })).1, Some(1));
+    let edits = json!([{ "op": "set", "target": "b1", "at": [0.5, 0.5] }]);
+    let (version, page) = edited(&mut c, "apply_edits", json!({ "page": 2, "version": version, "edits": edits }));
+    assert_eq!(page, Some(2));
+    assert_eq!(edited(&mut c, "undo", json!({ "target": "2", "version": version })).1, Some(2));
+    assert_eq!(edited(&mut c, "export", json!({})).1, None);
     c.fails("get_page", json!({ "page": 9 }));
     assert_eq!(komagumi_core::activity::current(&c.root).unwrap().page, Some(9));
     // 原稿の履歴と同じ場所なので、Gitの記録には入らない

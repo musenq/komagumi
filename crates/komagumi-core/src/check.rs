@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::compose::{Arrangement, PlacedBalloon, PlacedPanel, Q};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::{Edit, round};
-use crate::layout::{Point, Polygon};
+use crate::layout::{PanelShape, Point, Polygon};
 use crate::manuscript::{Balloon, Direction, Panel, Shape, TailTo};
 use crate::scene::flatten;
 use crate::{Page, Project, balloon, lock};
@@ -64,8 +64,8 @@ fn pair(p: Point) -> Value {
 }
 
 /// ページ上の位置を、`at` と `tail_to` の値に変える
-fn ratio(panel: &PlacedPanel, p: Point) -> Point {
-    panel.shape.frame.ratio(p)
+fn ratio(base: &PanelShape, p: Point) -> Point {
+    base.frame.ratio(p)
 }
 
 fn image<'a>(
@@ -223,7 +223,7 @@ fn inward(a: &Arrangement, b: &PlacedBalloon) -> Option<Edit> {
         // 丸めても内側に残るよう、少し余分に寄せる
         if moved == b.center[i] { moved } else { moved + (moved - b.center[i]).signum() }
     });
-    a.panel(&b.panel).map(|p| set(&b.id, "at", pair(ratio(p, place))))
+    a.base(&b.panel).map(|p| set(&b.id, "at", pair(ratio(p, place))))
 }
 
 /// 裁断で形が欠けるフキダシ
@@ -249,20 +249,44 @@ fn near_edge(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
 
 /// `center` に置いた文字のうち、コマの外に出る割合
 fn outside(b: &PlacedBalloon, center: Point, clip: &Polygon) -> f32 {
-    let lines = b.text.lines.iter().map(|&[l, t, r, bottom]| {
-        1.0 - covered(
-            std::slice::from_ref(clip),
-            [0.0, 0.0],
-            [center[0] + l, center[1] + t, center[0] + r, center[1] + bottom],
-        )
+    let lines = b.text.lines.iter().map(|line| {
+        let hits = samples(*line)
+            .filter(|p| {
+                let [x, y] = b.text.place(*p);
+                !clip.contains([center[0] + x, center[1] + y])
+            })
+            .count();
+        hits as f32 / (SAMPLES * SAMPLES) as f32
     });
     lines.fold(0.0, f32::max)
+}
+
+/// コマの枠にかかる、ページに直接置いた描き文字
+fn across_border(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
+    let hit = a.panels.iter().find(|p| {
+        let out = outside(b, b.center, &p.shape.clip);
+        let touches = b.text.shapes(0.0).iter().any(|s| {
+            Polygon(s.0.iter().map(|q| [q[0] + b.center[0], q[1] + b.center[1]]).collect()).overlaps(&p.shape.clip)
+        });
+        touches && out > ACROSS
+    });
+    if let Some(panel) = hit {
+        out.push(Diagnostic::new(
+            Rule::TextAcrossPanel,
+            b.target(),
+            format!("文字がコマ「{}」の枠にかかっています", panel.id),
+            "at を動かすか、layout の top を増やしてコマの上を空けてください。わざとまたがせるなら、このままで構いません",
+        ));
+    }
 }
 
 /// コマの境をまたぐ描き文字
 fn across_panel(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
     let b = &a.balloons[index];
-    let Some(panel) = a.panel(&b.panel).filter(|_| b.shape == Shape::None) else { return };
+    if b.shape != Shape::None {
+        return;
+    }
+    let Some(panel) = a.panel(&b.panel) else { return across_border(a, b, out) };
     if outside(b, b.center, &panel.shape.clip) <= ACROSS {
         return;
     }
@@ -325,17 +349,17 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
         );
         return;
     }
-    let Some(panel) = a.panel(&b.panel) else { return };
+    let Some(base) = a.base(&b.panel) else { return };
     let on_page = (0.0..=a.size[0]).contains(&tip[0]) && (0.0..=a.size[1]).contains(&tip[1]);
-    if on_page && panel.shape.clip.contains(tip) {
+    if on_page && base.clip.contains(tip) {
         return;
     }
     // フキダシの中心へ向けて戻し、コマに入った所を候補にする
-    let clip = &panel.shape.clip;
+    let clip = &base.clip;
     let inside = (1..100).map(|i| i as f32 / 100.0).find_map(|k| {
         let p = [0, 1].map(|i| tip[i] + (b.center[i] - tip[i]) * k);
         // 候補として書く桁数に丸めても、コマの中に残る点を選ぶ
-        let p = panel.shape.frame.at(ratio(panel, p).map(|v| round(v, 2) as f32));
+        let p = base.frame.at(ratio(base, p).map(|v| round(v, 2) as f32));
         let ok = clip.contains(p) && (0.0..=a.size[0]).contains(&p[0]) && (0.0..=a.size[1]).contains(&p[1]);
         (ok && balloon::tail(b.shape, b.center, b.radius, p).is_some()).then_some(p)
     });
@@ -343,33 +367,38 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
         Diagnostic::new(
             Rule::TailTarget,
             target,
-            format!("しっぽの先がコマ「{}」の外に出ています", b.panel),
+            if a.panel(&b.panel).is_some() {
+                format!("しっぽの先がコマ「{}」の外に出ています", b.panel)
+            } else {
+                "しっぽの先がページの外に出ています".into()
+            },
             "tail_to を話す人の口の近くに動かしてください",
         )
-        .fix(inside.map(|p| set(&b.id, "tail_to", pair(ratio(panel, p))))),
+        .fix(inside.map(|p| set(&b.id, "tail_to", pair(ratio(base, p))))),
     );
 }
 
 /// フキダシが隠す範囲。中心からの位置で表す
 fn cover_shape(b: &PlacedBalloon) -> Vec<Polygon> {
-    let rect = |&[l, t, r, b]: &Rect| Polygon(vec![[l, t], [r, t], [r, b], [l, b]]);
     match balloon::body(b.shape, [0.0, 0.0], b.radius) {
         Some(body) => vec![flatten(&body)],
-        None => b.text.lines.iter().map(rect).collect(),
+        None => b.text.shapes(0.0),
     }
 }
 
+/// 隠れ具合を調べる点の、縦と横の数
+const SAMPLES: usize = 12;
+
+/// 四角の中に、まんべんなく置いた点
+fn samples([l, t, r, b]: Rect) -> impl Iterator<Item = Point> {
+    let step = |from: f32, to: f32, i: usize| from + (to - from) * (i as f32 + 0.5) / SAMPLES as f32;
+    (0..SAMPLES * SAMPLES).map(move |i| [step(l, r, i % SAMPLES), step(t, b, i / SAMPLES)])
+}
+
 /// `rect` のうち、`center` に置いた形が隠す割合
-fn covered(shape: &[Polygon], center: Point, [l, t, r, b]: Rect) -> f32 {
-    const N: usize = 12;
-    let step = |from: f32, to: f32, i: usize| from + (to - from) * (i as f32 + 0.5) / N as f32;
-    let hits = (0..N * N)
-        .filter(|i| {
-            let p = [step(l, r, i % N) - center[0], step(t, b, i / N) - center[1]];
-            shape.iter().any(|s| s.contains(p))
-        })
-        .count();
-    hits as f32 / (N * N) as f32
+fn covered(shape: &[Polygon], center: Point, rect: Rect) -> f32 {
+    let hits = samples(rect).filter(|p| shape.iter().any(|s| s.contains([p[0] - center[0], p[1] - center[1]]))).count();
+    hits as f32 / (SAMPLES * SAMPLES) as f32
 }
 
 /// フキダシを `center` に置いたときのしっぽの先
@@ -443,7 +472,7 @@ fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout],
             let clear = balloon::tail(b.shape, b.center, b.radius, before).is_some()
                 && tail_hits(b, b.center, Some(before), keepouts).is_empty();
             let named = keepouts.iter().filter(|o| (o.panel, o.label) == (k.panel, k.label)).count() == 1;
-            let value = if named { json!(k.label) } else { pair(ratio(panel, before)) };
+            let value = if named { json!(k.label) } else { pair(ratio(&panel.shape, before)) };
             clear.then(|| set(&b.id, "tail_to", value))
         });
         let already = matches!(&source.tail_to, Some(TailTo::Keepout(label)) if own && label == k.label);
@@ -476,13 +505,10 @@ impl Solid {
         /// 文字の枠と字面の差（mm）
         const INSET: f32 = 0.5;
         let [x, y] = center;
-        let line = |&[l, t, r, b]: &Rect| {
-            let (l, t, r, b) = (x + l + INSET, y + t + INSET, x + r - INSET, y + b - INSET);
-            Polygon(vec![[l, t], [r, t], [r, b], [l, b]])
-        };
+        let moved = |shape: Polygon| Polygon(shape.0.iter().map(|p| [p[0] + x, p[1] + y]).collect());
         Self {
             body: balloon::body(b.shape, center, b.radius.map(|r| r + TOUCH)).map(|p| flatten(&p)),
-            lines: b.text.lines.iter().map(line).collect(),
+            lines: b.text.shapes(INSET).into_iter().map(moved).collect(),
         }
     }
 
@@ -616,21 +642,21 @@ fn move_away(a: &Arrangement, index: usize, keepouts: &[Keepout]) -> Option<Edit
 /// しっぽが中央にかかる `keepout` を `hits` 個以下に、しっぽと交わるフキダシを `crossing` 個以下にする置き場所を探す
 fn move_clear(a: &Arrangement, index: usize, keepouts: &[Keepout], hits: usize, crossing: usize) -> Option<Edit> {
     let b = &a.balloons[index];
-    let panel = a.panel(&b.panel)?;
-    free_place(a, index, panel, keepouts, [hits, crossing]).map(|place| set(&b.id, "at", place))
+    let base = a.base(&b.panel)?;
+    free_place(a, index, base, keepouts, [hits, crossing]).map(|place| set(&b.id, "at", place))
 }
 
 /// 見せたい範囲にも他のフキダシにも重ならない、一番近い置き場所。`at` の値で返す
 fn free_place(
     a: &Arrangement,
     index: usize,
-    panel: &PlacedPanel,
+    base: &PanelShape,
     keepouts: &[Keepout],
     [hits, crossing]: [usize; 2],
 ) -> Option<Value> {
     let b = &a.balloons[index];
     let shape = cover_shape(b);
-    let [l, t, r, bottom] = panel.shape.frame.bounds();
+    let [l, t, r, bottom] = base.frame.bounds();
     let [rx, ry] = b.radius;
     let others: Vec<_> = a.balloons.iter().map(|o| Solid::new(o, o.center)).collect();
     let clear = |p: Point| {
@@ -639,7 +665,7 @@ fn free_place(
         shortage(a, [p[0] - rx, p[1] - ry, p[0] + rx, p[1] + ry]) <= 0.0
             && (l..=r).contains(&p[0])
             && (t..=bottom).contains(&p[1])
-            && (b.shape != Shape::None || outside(b, p, &panel.shape.clip) == 0.0)
+            && (b.shape != Shape::None || outside(b, p, &base.clip) == 0.0)
             && keepouts.iter().all(|k| covered(&shape, p, k.rect) < COVER / 2.0)
             && tip.is_none_or(|tip| balloon::tail(b.shape, p, b.radius, tip).is_some())
             && tail_hits(b, p, tip, keepouts).len() <= hits
@@ -655,9 +681,9 @@ fn free_place(
             let angle = i as f32 / 24.0 * std::f32::consts::TAU;
             let d = ring as f32 * 2.0;
             // 原稿に書く桁数に丸めた位置で確かめる
-            let at = ratio(panel, [b.center[0] + d * angle.cos(), b.center[1] + d * angle.sin()]);
+            let at = ratio(base, [b.center[0] + d * angle.cos(), b.center[1] + d * angle.sin()]);
             let at = at.map(|v| round(v, 2) as f32);
-            clear(panel.shape.frame.at(at)).then(|| pair(at))
+            clear(base.frame.at(at)).then(|| pair(at))
         })
     })
 }

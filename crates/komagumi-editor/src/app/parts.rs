@@ -12,12 +12,15 @@ pub(super) enum Act {
     /// 項目を1つずつ書き換える
     Set(String, Vec<(&'static str, Value)>),
     AddBalloon(String),
+    /// ページに直接置く、題名などの文字
+    AddTitle,
     AddPanel(String, Edge),
     Remove(String),
 }
 
 /// 足したフキダシの、初めのセリフ
 const TEXT: &str = "セリフ";
+const TITLE: &str = "題名";
 
 const SHAPES: [(Shape, &str); 5] = [
     (Shape::Ellipse, "楕円"),
@@ -58,6 +61,7 @@ impl Work {
         let (edits, added) = match &act {
             Act::Set(id, values) => (Some(vec![set(id, values.clone())]), None),
             Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
+            Act::AddTitle => sheet.add_title(TITLE).map(|a| (a.edits, a.id)).unzip(),
             Act::AddPanel(panel, side) => sheet.add_panel(panel, *side).map(|a| (a.edits, a.id)).unzip(),
             Act::Remove(id) if base.balloons.iter().any(|b| b.id == *id) => {
                 (Some(vec![Edit::Remove { target: id.clone() }]), None)
@@ -244,6 +248,9 @@ impl Work {
                     if shape == Shape::None {
                         // 文字だけのものには、しっぽがない
                         values.push(("tail_to", Value::Null));
+                    } else if balloon.angle != 0.0 {
+                        // 傾けられるのは、文字だけのとき
+                        values.push(("angle", Value::Null));
                     }
                     act = Some(Act::Set(id.clone(), values));
                 }
@@ -262,15 +269,30 @@ impl Work {
             .step_by(0.05)
             .update_while_editing(false)
             .text("文字の倍率");
-        let scaled = ui.add(slider).changed();
+        let mut slid = ui.add(slider).changed().then(|| ("font_scale", komagumi_core::edit::round(scale, 2)));
+        let mut horizontal = balloon.horizontal;
+        if ui.checkbox(&mut horizontal, "横書き").changed() {
+            act = Some(Act::Set(id.clone(), vec![("horizontal", if horizontal { json!(true) } else { Value::Null })]));
+        }
+        if balloon.shape == Shape::None {
+            let mut angle = self.previewed(&id, "angle").unwrap_or(balloon.angle);
+            let most = balloon.angle.abs().max(90.0);
+            let slider = egui::Slider::new(&mut angle, -most..=most)
+                .step_by(1.0)
+                .suffix("°")
+                .update_while_editing(false)
+                .text("傾き");
+            if ui.add(slider).on_hover_text("右に動かすと、時計回りに傾きます").changed() {
+                slid = Some(("angle", komagumi_core::edit::round(angle, 0)));
+            }
+        }
         self.tail(ui);
         ui.add_space(6.0);
         if ui.button("フキダシを消す").on_hover_text("「元に戻す」で戻せます").clicked() {
             act = Some(Act::Remove(id.clone()));
         }
-        if scaled && self.save(ui.ctx()) {
-            let scale = komagumi_core::edit::round(scale, 2);
-            self.preview(set(&id, vec![("font_scale", json!(scale))]));
+        if let Some((key, value)) = slid.filter(|_| self.save(ui.ctx())) {
+            self.preview(set(&id, vec![(key, json!(value))]));
         }
         self.settle_preview(ui);
         if let Some(act) = act {
@@ -308,6 +330,11 @@ impl Work {
         ui.weak("コマをクリックすると、絵を入れたり、フキダシやコマを足したりできます");
         ui.weak("フキダシとコマの境界は、ドラッグで動かせます");
         ui.add_space(8.0);
+        let title = ui.button("題名などの文字を足す");
+        if title.on_hover_text("コマの中ではなく、ページに直接、横書きの文字を置きます").clicked()
+        {
+            self.act(ui.ctx(), Act::AddTitle);
+        }
         let add = ui.button("絵をまとめて足す…");
         if add.on_hover_text("絵のファイルを、作品の assets フォルダにコピーします").clicked()
             && let Some(files) = self.image_dialog(window).pick_files()

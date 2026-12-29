@@ -1,5 +1,6 @@
 //! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
+mod chase;
 mod pages;
 mod parts;
 
@@ -114,6 +115,7 @@ struct Work {
     order: Neighbors,
     /// AIがしている操作
     activity: Option<Activity>,
+    chase: chase::Chase,
     /// 元に戻せなかった理由など
     notice: Option<String>,
     /// できたことの知らせ
@@ -171,6 +173,7 @@ impl App {
             return;
         }
         let root = root_of(path);
+        let follow = self.work.as_ref().is_none_or(|w| w.chase.on);
         let ctx = ctx.clone();
         let worker = Worker::new(root.clone(), move || ctx.request_repaint());
         self.work = Some(Work {
@@ -200,6 +203,7 @@ impl App {
             show_result: false,
             order: Neighbors::default(),
             activity: None,
+            chase: chase::Chase::new(follow),
             notice: None,
             told: None,
             closing: false,
@@ -357,6 +361,7 @@ impl Work {
             self.save_later = false;
             self.save(ui.ctx());
         }
+        self.chase(ui, covered || ime.converting());
         if let Some(error) = self.book.as_ref().and_then(|b| b.error.as_ref()) {
             egui::Panel::top("error").show(ui, |ui| {
                 ui.colored_label(ERROR, error);
@@ -421,7 +426,10 @@ impl Work {
                     }
                 }
                 Update::Order(order) => self.order = order,
-                Update::Activity(activity) => self.activity = activity,
+                Update::Activity(activity) => {
+                    self.chase.notice(activity.as_ref());
+                    self.activity = activity;
+                }
             }
         }
     }
@@ -789,6 +797,15 @@ impl Work {
             if button.on_hover_text(format!("{}ページ：{note}", self.selected)).clicked() {
                 self.travel(ui.ctx(), step);
             }
+        }
+        let mut on = self.chase.on;
+        let follow = ui.checkbox(&mut on, "AIを追う");
+        let follow = follow.on_hover_text(
+            "AIがほかのページを直し始めたら、そのページへ移ります。セリフを書いている間や、何かを動かしている間は待ちます",
+        );
+        if follow.changed() {
+            self.chase = chase::Chase::new(on);
+            self.chase.notice(self.activity.as_ref());
         }
         if let Some(activity) = &self.activity {
             ui.spinner();
@@ -1826,11 +1843,107 @@ mod tests {
         let work = testing::Work::new("ai");
         let mut s = Screen::new(&work);
         assert!(s.work().activity.is_none());
-        let working = komagumi_core::activity::start(&work.0, "原稿を編集する", Some(2));
+        let working = komagumi_core::activity::start(&work.0, "原稿を編集する", Some(2), false);
         s.until(|a| a.work.as_ref().unwrap().activity.is_some());
         s.send(vec![]);
         assert!(s.find("AIが操作中：原稿を編集する（2ページ）").is_some() && s.find("AI").is_some());
         drop(working);
+    }
+
+    /// AIが、このページを直し始める
+    fn ai_edits(s: &mut Screen, work: &testing::Work, number: u32) {
+        let state = |a: &App| a.work.as_ref().unwrap().activity.clone().filter(|x| x.edits && x.page == Some(number));
+        let working = komagumi_core::activity::start(&work.0, "ページを編集する", Some(number), true);
+        s.until(|a| state(a).is_some_and(|x| x.running));
+        drop(working);
+        s.until(|a| state(a).is_some_and(|x| !x.running));
+        s.send(vec![]);
+    }
+
+    #[test]
+    fn view_follows_the_page_ai_is_editing() {
+        let work = testing::Work::new("follow");
+        let mut s = Screen::new(&work);
+        // 読んでいるだけでは移らない
+        let reading = komagumi_core::activity::start(&work.0, "ページを読む", Some(2), false);
+        s.until(|a| a.work.as_ref().unwrap().activity.is_some());
+        s.send(vec![]);
+        assert_eq!(s.work().selected, 1);
+        drop(reading);
+        ai_edits(&mut s, &work, 2);
+        assert_eq!(s.work().selected, 2);
+        // 人がほかのページを見に行ったら、同じページの続きでは連れ戻さない
+        s.key(Key::PageUp);
+        assert_eq!(s.work().selected, 1);
+        ai_edits(&mut s, &work, 2);
+        assert_eq!(s.work().selected, 1);
+        ai_edits(&mut s, &work, 1);
+        ai_edits(&mut s, &work, 2);
+        assert_eq!(s.work().selected, 2);
+        // 切ってあれば移らない
+        s.push("AIを追う");
+        ai_edits(&mut s, &work, 1);
+        assert_eq!(s.work().selected, 2);
+        // 付け直すと、そのとき直しているページへ移る
+        s.push("AIを追う");
+        s.send(vec![]);
+        assert_eq!(s.work().selected, 1);
+    }
+
+    #[test]
+    fn view_does_not_leave_while_a_person_is_writing() {
+        let work = testing::Work::new("busy");
+        let mut s = Screen::new(&work);
+        s.edit(1, "p1/b1");
+        s.write("まだ書いて");
+        ai_edits(&mut s, &work, 2);
+        assert_eq!((s.work().selected, s.editing().text.as_str()), (1, "おはようまだ書いて"));
+        // 書き終えて欄を離れたら移る。書いたものは保存してある
+        let [l, t, ..] = page(&s.app, 1).rect_of("p1").unwrap();
+        s.click(s.at([l + 5.0, t + 5.0]));
+        s.until(|a| a.work.as_ref().unwrap().selected == 2);
+        assert_eq!(read(&work, 1).balloons[0].text, "おはようまだ書いて");
+    }
+
+    #[test]
+    fn page_made_by_ai_is_shown_when_it_is_ready() {
+        let work = testing::Work::new("made");
+        let mut s = Screen::new(&work);
+        let working = komagumi_core::activity::start(&work.0, "ページを足す", Some(3), true);
+        s.until(|a| a.work.as_ref().unwrap().activity.is_some());
+        assert_eq!(s.work().selected, 1);
+        work.write("pages/003.toml", PAGE);
+        drop(working);
+        s.until(|a| a.work.as_ref().unwrap().selected == 3);
+    }
+
+    #[test]
+    fn title_is_added_and_turned_sideways() {
+        let work = testing::Work::new("title");
+        let mut s = Screen::new(&work);
+        s.push("題名などの文字を足す");
+        s.added();
+        assert_eq!(s.editing().id, "t1");
+        let title = |work: &testing::Work| read(work, 1).balloons.into_iter().find(|b| b.id == "t1").unwrap();
+        assert_eq!((title(&work).panel.as_str(), title(&work).horizontal), ("page", true));
+        s.send(vec![]);
+        s.push("横書き");
+        s.reread(1);
+        assert!(!title(&work).horizontal);
+        // コマの中のフキダシと同じように動かせる
+        let from = title(&work).at;
+        s.drag(s.center("page/t1"), [0.0, 40.0]);
+        s.reread(1);
+        assert!(title(&work).at[1] > from[1] + 0.1 && s.work().notice.is_none(), "{:?}", s.work().notice);
+        // 形を付けると、回した角度は消える
+        let turned = file(&work, 1).replace("shape = \"none\"", "shape = \"none\"\nangle = 10");
+        work.write("pages/001.toml", &turned);
+        s.until(|a| page(a, 1).placed.as_ref().unwrap().1.balloons.iter().any(|b| b.angle == 10.0));
+        s.send(vec![]);
+        s.push("形：文字だけ");
+        s.push("楕円");
+        s.reread(1);
+        assert_eq!((title(&work).shape.name(), title(&work).angle), ("ellipse", 0.0), "{:?}", s.work().notice);
     }
 
     #[test]

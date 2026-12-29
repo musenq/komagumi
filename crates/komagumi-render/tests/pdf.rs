@@ -6,7 +6,7 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf as Reader;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use komagumi_core::scene::Item;
+use komagumi_core::scene::{Color, Item};
 use komagumi_core::{Project, Scene, compose};
 use komagumi_render::pdf::{Options as PdfOptions, Pdf};
 use komagumi_render::{Area, Options, render};
@@ -103,6 +103,33 @@ fn transformed_glyphs_land_in_the_same_place() {
     // この比べ方で、1文字の違いに気づけること
     for other in [text.replace("888", "808"), text.replace("Code", "Cade"), text.replace('年', "月")] {
         assert!(difference(&pdf, &[scene(&other)]) > SAME, "{other}");
+    }
+}
+
+/// 色の付いた文字と線、回した文字、横書き
+#[test]
+fn colored_and_turned_text_looks_the_same() {
+    let mut project = sample();
+    project.book.page.border_color = Color([0x38, 0x42, 0x50]);
+    let mut style = project.book.styles["normal"].clone();
+    // 赤の明るさで比べるので、赤だけが違う色にする
+    (style.color, style.outline, style.outline_color) = (Color([0, 200, 200]), 1.0, Color([255, 200, 200]));
+    project.book.styles.insert("cold".into(), style);
+    let scene = |angle: f32, horizontal: bool| {
+        let source = format!(
+            "schema = 1\n[layout]\ntop = 12\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
+             [[balloon]]\nid = \"b1\"\npanel = \"page\"\nat = [0.5, 0.5]\nshape = \"none\"\nstyle = \"cold\"\n\
+             font_scale = 3\nangle = {angle}\nhorizontal = {horizontal}\ntext = \"轟音《ごうおん》!!\\nドーンAbc\"\n"
+        );
+        compose(&project, &project.parse_page(1, &source).unwrap()).unwrap()
+    };
+    for (angle, horizontal) in [(-20.0, false), (35.0, true)] {
+        let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+        pdf.add_page(&scene(angle, horizontal)).unwrap();
+        let pdf = pdf.finish().unwrap();
+        let worst = difference(&pdf, &[scene(angle, horizontal)]);
+        assert!(worst < SAME, "明るさが最大{worst}違います");
+        assert!(difference(&pdf, &[scene(angle + 4.0, horizontal)]) > SAME);
     }
 }
 

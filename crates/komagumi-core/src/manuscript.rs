@@ -7,10 +7,13 @@ use std::path::{Component, Path, PathBuf};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::scene::Color;
 use crate::{Error, Result};
 
 pub const SCHEMA: u32 = 1;
 pub const BOOK_FILE: &str = "komagumi.toml";
+/// フキダシの `panel` に書くと、コマではなくページ全体を基準にする。同じIDのコマがあれば、コマのほうになる
+pub const WHOLE_PAGE: &str = "page";
 
 /// `komagumi.toml`：作品全体の設定
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -43,6 +46,10 @@ pub struct PageSetup {
     pub gutter: Gutter,
     /// 枠線の太さ（mm）
     pub border: f32,
+    /// コマの枠線の色。`"#384250"` のように書く
+    pub border_color: Color,
+    /// フキダシの線の色。省略すると `border_color` と同じ
+    pub balloon_border_color: Option<Color>,
     /// 読む向き。`rtl` は右から左、`ltr` は左から右
     pub direction: Direction,
 }
@@ -55,6 +62,8 @@ impl Default for PageSetup {
             margin: Margin::default(),
             gutter: Gutter::default(),
             border: 0.8,
+            border_color: Color::BLACK,
+            balloon_border_color: None,
             direction: Direction::Rtl,
         }
     }
@@ -111,9 +120,15 @@ pub struct Style {
     /// 行送り（文字の大きさに対する倍率）
     #[serde(default = "default_line_height")]
     pub line_height: f32,
-    /// 文字のまわりの白フチの太さ（mm）
+    /// 文字の色。`"#384250"` のように書く
+    #[serde(default = "black")]
+    pub color: Color,
+    /// 文字のまわりのフチの太さ（mm）
     #[serde(default)]
     pub outline: f32,
+    /// フチの色
+    #[serde(default = "white")]
+    pub outline_color: Color,
     /// 漢字だけ書体や大きさを変える
     pub kanji: Option<FacePart>,
     /// かなと約物だけ書体や大きさを変える
@@ -129,9 +144,16 @@ pub struct FacePart {
     /// 大きさの倍率。字送りは変えない
     #[serde(default = "one")]
     pub scale: f32,
-    /// 右へずらす量（文字の大きさに対する割合）
+    /// 右へずらす量（文字の大きさに対する割合）。縦書きのときだけ効く
     #[serde(default)]
     pub shift: f32,
+}
+
+fn black() -> Color {
+    Color::BLACK
+}
+fn white() -> Color {
+    Color::WHITE
 }
 
 fn default_line_height() -> f32 {
@@ -162,6 +184,9 @@ pub struct Layout {
     /// 段。上から順に書く
     #[serde(default)]
     pub rows: Vec<Row>,
+    /// 1段目の上に、余白のほかに空ける高さ（mm）。題名などを置くときに使う
+    #[serde(default)]
+    pub top: f32,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -246,7 +271,7 @@ impl Edge {
 pub struct Balloon {
     /// ページ内で重複しない名前
     pub id: String,
-    /// 位置の基準にするコマのID
+    /// 位置の基準にするコマのID。`page` と書くとページ全体（題名などに使う）
     pub panel: String,
     /// フキダシの形
     #[serde(default)]
@@ -254,7 +279,7 @@ pub struct Balloon {
     /// `komagumi.toml` の書体スタイルの名前
     #[serde(default = "default_style")]
     pub style: String,
-    /// 中心の位置。コマに対する割合（左上が0,0）
+    /// 中心の位置。`panel` に対する割合（左上が0,0、右下が1,1）
     pub at: [f32; 2],
     /// 大きさ [幅, 高さ]（mm）。省略すると文字量から決める
     pub size: Option<[f32; 2]>,
@@ -265,6 +290,13 @@ pub struct Balloon {
     pub font_scale: f32,
     /// 1行の字数の上限。0で自動の改行をやめる。省略すると、改行のない長い文だけを折る
     pub wrap: Option<u32>,
+    /// 横書きにする。行は中央にそろえる
+    #[serde(default)]
+    pub horizontal: bool,
+    /// 文字を回す角度（度）。正の値で時計回り。`shape = "none"` のときだけ使える
+    #[serde(default)]
+    #[schemars(range(min = -180.0, max = 180.0))]
+    pub angle: f32,
     /// セリフ。改行した所で行が変わる。ルビは `｜漢字《かんじ》`
     pub text: String,
 }
@@ -469,7 +501,9 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         font: "antique".into(),
         size: 20.0,
         line_height: default_line_height(),
+        color: Color::BLACK,
         outline: 0.0,
+        outline_color: Color::WHITE,
         kanji: None,
         kana: None,
     });
@@ -488,6 +522,11 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     }
 
     let positive = |v: &f32| v.is_finite() && *v > 0.0;
+    let setup = &book.page;
+    let usable = setup.size[1] - setup.margin.top - setup.margin.bottom;
+    if !(0.0..usable).contains(&page.layout.top) {
+        return Err(invalid(path, format!("layout.top は、0以上で{usable}mmより小さい数にしてください")));
+    }
     let mut placed = HashSet::new();
     for (i, row) in page.layout.rows.iter().enumerate() {
         let at = format!("layout.rows の{}段目", i + 1);
@@ -538,21 +577,37 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         }
     }
     for b in &page.balloons {
-        let Some(panel) = page.panels.iter().find(|p| p.id == b.panel) else {
-            return Err(invalid(path, format!("フキダシ「{}」: コマ「{}」がありません", b.id, b.panel)));
-        };
+        let panel = page.panels.iter().find(|p| p.id == b.panel);
+        if panel.is_none() && b.panel != WHOLE_PAGE {
+            return Err(invalid(
+                path,
+                format!(
+                    "フキダシ「{}」: コマ「{}」がありません。ページ全体を基準にするなら \"{WHOLE_PAGE}\" と書いてください",
+                    b.id, b.panel
+                ),
+            ));
+        }
+        if !(-180.0..=180.0).contains(&b.angle) {
+            return Err(invalid(path, format!("フキダシ「{}」: angle は-180〜180の数（度）にしてください", b.id)));
+        }
+        if b.angle != 0.0 && b.shape != Shape::None {
+            return Err(invalid(
+                path,
+                format!("フキダシ「{}」: angle は shape = \"none\"（文字だけ）のときだけ使えます", b.id),
+            ));
+        }
         if let Some(TailTo::Keepout(label)) = &b.tail_to {
-            let known: Vec<_> = panel.keepout.iter().map(|k| k.label.as_str()).collect();
+            let known: Vec<_> = panel.iter().flat_map(|p| &p.keepout).map(|k| k.label.as_str()).collect();
             let problem = match known.iter().filter(|k| *k == label).count() {
                 1 => None,
-                0 if known.is_empty() => Some("ありません（このコマには keepout がありません）".into()),
+                0 if known.is_empty() => Some("ありません（ここには keepout がありません）".into()),
                 0 => Some(format!("ありません（使えるもの: {}）", known.join(", "))),
                 _ => Some("2つ以上あります。label を別の名前にしてください".into()),
             };
             if let Some(problem) = problem {
                 return Err(invalid(
                     path,
-                    format!("フキダシ「{}」: tail_to の指す keepout「{label}」がコマ「{}」に{problem}", b.id, b.panel),
+                    format!("フキダシ「{}」: tail_to の指す keepout「{label}」が「{}」に{problem}", b.id, b.panel),
                 ));
             }
         }
@@ -627,7 +682,7 @@ mod tests {
 
         let e = error(&page(&one, "\"手\""));
         assert!(e.contains("b1") && e.contains("「手」") && e.contains("使えるもの: 顔"), "{e}");
-        assert!(error(&page("", "\"顔\"")).contains("このコマには keepout がありません"));
+        assert!(error(&page("", "\"顔\"")).contains("ここには keepout がありません"));
         assert!(error(&page(&format!("keepout = [{face}, {face}]"), "\"顔\"")).contains("2つ以上"));
         let e = error(&page(&one, "0.5"));
         assert!(e.contains("line 11") && e.contains("keepout の label"), "{e}");
@@ -638,6 +693,29 @@ mod tests {
         let style = |v| format!("schema = 1\n[styles.sfx]\nfont = \"gothic\"\nsize = 40\noutline = {v}\n");
         assert_eq!(parse_book(&style("0.8"), "b").unwrap().styles["sfx"].outline, 0.8);
         assert!(parse_book(&style("-1"), "b").unwrap_err().to_string().contains("styles.sfx: outline"));
+    }
+
+    #[test]
+    fn colors_are_written_in_hex() {
+        let read = |c: &str| parse_book(&format!("schema = 1\n[page]\nborder_color = \"{c}\"\n"), "b");
+        assert_eq!(read("#384250").unwrap().page.border_color, Color([0x38, 0x42, 0x50]));
+        assert_eq!(read("#0Af").unwrap().page.border_color, Color([0, 0xAA, 0xFF]));
+        for wrong in ["384250", "#38425", "#gggggg", "blue", ""] {
+            assert!(read(wrong).unwrap_err().to_string().contains("#384250"), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn titles_can_stand_on_the_page_itself() {
+        let title = |rest: &str| {
+            format!("{ONE}[[balloon]]\nid = \"t\"\npanel = \"page\"\nat = [0.5, 0.05]\ntext = \"題\"\n{rest}")
+        };
+        assert_eq!(parse_page(&title("horizontal = true\n"), "p", &book()).unwrap().balloons[0].panel, WHOLE_PAGE);
+        assert!(error(&title("tail_to = \"顔\"\n")).contains("keepout"));
+        assert!(error(&title("angle = 10\n")).contains("none"));
+        assert!(error(&title("shape = \"none\"\nangle = 200\n")).contains("180"));
+        assert!(error(&ONE.replace("[layout]", "[layout]\ntop = 229")).contains("layout.top"));
+        assert!(error(&ONE.replace("[layout]", "[layout]\ntop = -1")).contains("layout.top"));
     }
 
     #[test]
