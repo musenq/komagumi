@@ -226,6 +226,66 @@ fn turned_text_is_checked_as_it_looks() {
 }
 
 #[test]
+fn long_sound_effects_can_be_made_smaller_to_fit() {
+    let work = Work::new("shrink");
+    let sfx = |at: &str, scale: f32| {
+        // 段を2つにして、コマを紙より十分小さくする
+        page(
+            "[[panel]]\nid = \"p2\"\n",
+            &format!(
+                "[[balloon]]\nid = \"s\"\npanel = \"p1\"\nshape = \"none\"\nangle = -60\nfont_scale = {scale}\n\
+                 horizontal = true\nat = {at}\ntext = \"シャカシャカシャカッ!!\"\n"
+            ),
+        )
+        .replace("[\"p1\"] }]", "[\"p1\"] }, { height = 1, panels = [\"p2\"] }]")
+    };
+    let fixes = |d: &Diagnostic| -> Vec<Vec<String>> {
+        let keys = |f: &Edit| match f {
+            Edit::Set { values, .. } => values.keys().cloned().collect(),
+            _ => vec![],
+        };
+        d.fixes.iter().map(keys).collect()
+    };
+    // 少しはみ出すだけなら、動かすか、その場で小さくする
+    let d = work.fixed(Rule::TextAcrossPanel, &sfx("[0.5, 0.3]", 1.8));
+    assert_eq!(fixes(&d), [vec!["at"], vec!["font_scale"]]);
+    // どこへ動かしても入らないときは、小さくするしかない
+    let d = work.fixed(Rule::TextAcrossPanel, &sfx("[0.5, 0.5]", 2.7));
+    assert_eq!(fixes(&d), [vec!["font_scale"]]);
+}
+
+#[test]
+fn page_numbers_sit_in_the_margin() {
+    let mut work = Work::new("number");
+    let place = |work: &Work, number: u32, source: &str| {
+        let project = work.project();
+        let a = arrange(&project, &project.parse_page(number, source).unwrap()).unwrap();
+        a.number.map(|n| (n.text.line_texts.concat(), n.center, n.ink.color))
+    };
+    let plain = page("", "");
+    assert!(place(&work, 1, &plain).is_none());
+    work.book = "schema = 1\n[page]\npage_number = true\n";
+    // 右から読む冊子では、1ページ目が左。番号は外側の下に来る
+    let (first, second) = (place(&work, 1, &plain).unwrap(), place(&work, 2, &plain).unwrap());
+    assert_eq!((first.0.as_str(), second.0.as_str()), ("1", "2"));
+    assert!(first.1[0] < 20.0 && second.1[0] > 162.0 && first.1[1] > 243.0, "{first:?} {second:?}");
+    assert_eq!(work.check(&plain), []);
+    // 黒い紙では白い字になる。ページごとに消せる
+    let night = plain.replace("[layout]", "[layout]\nbackground_color = \"#1e242c\"");
+    assert_eq!(place(&work, 1, &night).unwrap().2, komagumi_core::scene::Color::WHITE);
+    assert!(place(&work, 1, &plain.replace("[layout]", "[layout]\npage_number = false")).is_none());
+    // 重なったフキダシを知らせる
+    let d = work.fixed(Rule::BalloonOverlap, &page("", &balloon("b1", [0.02, 0.99], "text = \"はい\"")));
+    assert!(d.message.contains("ページ番号"), "{d:?}");
+
+    work.book = "schema = 1\n[page]\nfirst_side = \"right\"\npage_number = { start = 5, position = \"inner\" }\n";
+    let first = place(&work, 1, &plain).unwrap();
+    assert!(first.0 == "5" && first.1[0] < 20.0, "{first:?}");
+    work.book = "schema = 1\n[page]\npage_number = { position = \"center\", style = \"normal\" }\n";
+    assert_eq!(place(&work, 3, &plain).unwrap().1[0], 91.0);
+}
+
+#[test]
 fn a_grid_and_keepouts_show_where_at_points() {
     let work = Work::new("grid").image(3000, 3000);
     let project = work.project();
@@ -246,7 +306,7 @@ fn a_grid_and_keepouts_show_where_at_points() {
         .filter_map(|i| if let Item::Glyphs { text, .. } = i { Some(text.as_str()) } else { None })
         .collect();
     assert_eq!(names.len(), 8 * count);
-    assert!(names.contains(&"0.2") && names.contains(&"0.8"));
+    assert!(names.contains(&".2") && names.contains(&".8"));
 }
 
 #[test]
@@ -298,8 +358,10 @@ fn a_tail_can_name_its_target() {
     }
     // 顔が動けば、しっぽも付いていく
     assert!(tip(&named(0.4, [0.9, 0.2]))[0] > tip(&named(0.2, [0.9, 0.2]))[0] + 10.0);
-    // 近すぎるときは、フキダシを離すか、しっぽを消す
-    let near = work.fixed(Rule::TailTarget, &named(0.4, [0.64, 0.48]));
+    // 縁が顔に触れるくらい近くても、短いしっぽを描く
+    assert_eq!(work.check(&named(0.4, [0.64, 0.48])), []);
+    // 顔にかかるほど近いときは、フキダシを離すか、しっぽを消す
+    let near = work.fixed(Rule::TailTarget, &named(0.4, [0.62, 0.48]));
     assert_eq!(near.fixes.len(), 2);
 
     let bare = page(

@@ -12,7 +12,7 @@ use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, Request, apply_request, version};
 use komagumi_core::edit_book::apply_book_request;
 use komagumi_core::history::{self, Step, Target};
-use komagumi_core::manuscript::BOOK_FILE;
+use komagumi_core::manuscript::{BOOK_FILE, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{BalloonView, PageView, show};
 use komagumi_core::{Diagnostic, Project, arrange, lock, schema, starter};
@@ -51,6 +51,9 @@ enum Command {
         /// 解像度。大きくすると細かい所まで見える
         #[arg(long, default_value_t = 60.0, value_parser = dpi)]
         dpi: f32,
+        /// 1ページ目を置く側。右から読む作品では、right で1と2、left で2と3が向かい合う。省略すると作品の設定
+        #[arg(long, value_enum)]
+        first_side: Option<FirstSide>,
     },
     /// 1冊のPDFに書き出す
     Export {
@@ -187,6 +190,12 @@ enum ImageFormat {
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
+enum FirstSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
 enum SchemaKind {
     Page,
     Book,
@@ -205,7 +214,7 @@ fn main() -> anyhow::Result<ExitCode> {
     let ok = match cli.command {
         Command::New { dir } => new(&dir).map(|()| true),
         Command::Render(args) => render_pages(root, args),
-        Command::Overview { pages, output, dpi } => overview(root, pages, output, dpi),
+        Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
         Command::Export { pages, output, bleed, lossless } => export(root, Export { pages, output, bleed, lossless }),
         Command::Check { pages, json } => check(root, pages, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
@@ -293,8 +302,18 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
     Ok(ok)
 }
 
-fn overview(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, dpi: f32) -> anyhow::Result<bool> {
-    let result = work::overview(root, pages, |_| dpi)?;
+fn overview(
+    root: &Path,
+    pages: Vec<u32>,
+    output: Option<PathBuf>,
+    dpi: f32,
+    first_side: Option<FirstSide>,
+) -> anyhow::Result<bool> {
+    let first_side = first_side.map(|side| match side {
+        FirstSide::Left => Side::Left,
+        FirstSide::Right => Side::Right,
+    });
+    let result = work::overview(root, pages, first_side, |_| dpi)?;
     let path = output.unwrap_or_else(|| root.join("out").join("overview.png"));
     work::create_parent(&path)?;
     result.image.save_png(&path)?;

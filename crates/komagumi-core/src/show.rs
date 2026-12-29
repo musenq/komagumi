@@ -19,6 +19,9 @@ pub struct PageView {
     pub panels: Vec<PanelView>,
     /// 描く順。後のものが上
     pub balloons: Vec<BalloonView>,
+    /// ページ番号が占める範囲
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<[f64; 4]>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -142,6 +145,7 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
         bleed: round(a.bleed, 2),
         panels,
         balloons,
+        page_number: a.number.as_ref().map(|n| rect(n.area().bounds(), 2)),
         diagnostics: a.diagnostics,
     }
 }

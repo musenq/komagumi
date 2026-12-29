@@ -247,6 +247,9 @@ fn all_pages_come_back_side_by_side() {
     // 見開き1つなら横長になる
     let (w, h) = jpeg_size(&c.call("render_overview", json!({ "pages": [3, 2] })));
     assert!(w > h, "{w}×{h}");
+    // 1ページ目を右に置くと、2と3は別の見開きになる
+    let (w, h) = jpeg_size(&c.call("render_overview", json!({ "pages": [3, 2], "first_side": "right" })));
+    assert!(w < h, "{w}×{h}");
     assert!(c.fails("render_overview", json!({ "pages": [9] })).contains("009.toml"));
     assert!(!c.root.join("out").exists() && !c.root.join("fonts.lock").exists(), "見るだけで書き込んだ");
 }

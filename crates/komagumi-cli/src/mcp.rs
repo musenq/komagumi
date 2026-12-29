@@ -11,6 +11,7 @@ use komagumi_core::compose::{Guides, scene};
 use komagumi_core::edit::{Edit, Request, apply_request, replace_page, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::history::{self, Step, Target};
+use komagumi_core::manuscript::Side;
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
 use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, schema, starter};
@@ -33,14 +34,14 @@ use crate::work;
 const INSTRUCTIONS: &str = "\
 マンガの原稿（TOML）を組版するツール。開いている作品フォルダ1つだけを扱う。
 進め方:
-1. get_format で原稿の書き方を読む（最初に1回。色や書体は section を book にして読む）
+1. get_format で原稿の書き方を読む（最初に1回。書体、色、フキダシの塗りと線は section を book にして読む）
 2. get_page で原稿と計算後の位置を読み、render_page で絵を見る。ids を true にするとIDが、grid を true にすると at の目盛りが重なる
 3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す。ひな形から組み始めるときなど、全文を書き直すなら replace_page を使う。原稿のファイルを直接書き換えない
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
-判型、書体スタイル、文字や枠線の色を変えるときは get_book と apply_book_edits を使う。
+判型、書体スタイル、色、フキダシの塗りと線、文字の影、ページ番号を変えるときは get_book と apply_book_edits を使う。
 仕上がりは export で書き出す。1冊のPDFのほか、format で1ページずつの画像にもできる。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
@@ -84,6 +85,18 @@ struct PagesArgs {
     /// ページ番号。省略すると全ページ
     #[serde(default)]
     pages: Vec<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OverviewArgs {
+    /// ページ番号。省略すると全ページ
+    #[serde(default)]
+    pages: Vec<u32>,
+    /// 1ページ目を置く側（left か right）。右から読む作品では、right で1と2、left で2と3が向かい合う。
+    /// 省略すると、作品の設定（komagumi.toml の first_side）
+    #[serde(default)]
+    first_side: Option<Side>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -631,10 +644,11 @@ impl Server {
             ページをまたいだ流れ、コマ割りの変化、めくりを確かめるときに使う。文字や細かい所は render_page で見る",
         annotations(title = "全ページを並べて見る", read_only_hint = true, open_world_hint = false)
     )]
-    async fn render_overview(&self, Parameters(PagesArgs { pages }): Parameters<PagesArgs>) -> CallToolResult {
+    async fn render_overview(&self, Parameters(args): Parameters<OverviewArgs>) -> CallToolResult {
         self.run(move |root| {
             let fit = |[w, h]: [f32; 2]| (LONG_SIDE / w.max(h) * 25.4).min(MAX_DPI);
-            let done = work::overview(root, pages, fit)?;
+            let OverviewArgs { pages, first_side } = args;
+            let done = work::overview(root, pages, first_side, fit)?;
             let mut about = json!({
                 "pages": done.pages.iter().map(|p| p.page).collect::<Vec<_>>(),
                 "complete": done.pages.iter().all(|p| work::complete(&p.diagnostics)),

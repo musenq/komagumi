@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::scene::Color;
+use crate::scene::{Color, Shadow};
 use crate::{Error, Result};
 
 pub const SCHEMA: u32 = 1;
@@ -50,6 +50,13 @@ pub struct PageSetup {
     pub border_color: Color,
     /// フキダシの線の色。省略すると `border_color` と同じ
     pub balloon_border_color: Option<Color>,
+    /// 紙の色。絵のないコマと、絵の透明な所にも出る。ページごとに変えるときは、ページの `[layout]` に書く
+    pub background_color: Color,
+    /// ページ番号（ノンブル）を下の余白に入れる。`true` か、`{ start = 1, position = "outer" }` のように書く
+    pub page_number: Option<PageNumber>,
+    /// 1ページ目を、見開きの左右どちらに置くか。省略すると、1ページ目が1人で始まる冊子の置き方
+    /// （右から読むなら `left`、左から読むなら `right`）
+    pub first_side: Option<Side>,
     /// 読む向き。`rtl` は右から左、`ltr` は左から右
     pub direction: Direction,
 }
@@ -64,9 +71,92 @@ impl Default for PageSetup {
             border: 0.8,
             border_color: Color::BLACK,
             balloon_border_color: None,
+            background_color: Color::WHITE,
+            page_number: None,
+            first_side: None,
             direction: Direction::Rtl,
         }
     }
+}
+
+impl PageSetup {
+    /// 1ページ目を置く側
+    pub fn first_side(&self) -> Side {
+        self.first_side.unwrap_or(match self.direction {
+            Direction::Rtl => Side::Left,
+            Direction::Ltr => Side::Right,
+        })
+    }
+}
+
+/// 見開きの左右
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// 1ページ目がこちら側のとき、`page` ページ目が来る側
+    pub fn of(self, page: u32) -> Self {
+        match (page % 2, self) {
+            (1, side) => side,
+            (_, Self::Left) => Self::Right,
+            (_, Self::Right) => Self::Left,
+        }
+    }
+}
+
+/// ページ番号の書き方
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "page_number は true か、{ start = 1, position = \"outer\", style = \"スタイル名\" } の形で書いてください（position は outer、center、inner のどれか）"
+)]
+pub enum PageNumber {
+    /// 標準の置き方で入れるか
+    Simple(bool),
+    /// 置き方を決めて入れる
+    Placed(NumberSetup),
+}
+
+impl PageNumber {
+    /// 番号を入れないなら `None`
+    pub fn setup(&self) -> Option<NumberSetup> {
+        match self {
+            Self::Simple(on) => on.then(NumberSetup::default),
+            Self::Placed(setup) => Some(setup.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct NumberSetup {
+    /// `pages/001.toml` に入れる番号
+    pub start: u32,
+    /// 置く所。どれも下の余白
+    pub position: NumberPosition,
+    /// 書体スタイルの名前。省略すると、紙の色に合わせた黒か白の、12級の文字
+    pub style: Option<String>,
+}
+
+impl Default for NumberSetup {
+    fn default() -> Self {
+        Self { start: 1, position: NumberPosition::Outer, style: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NumberPosition {
+    /// 見開きの外側
+    Outer,
+    /// 中央
+    Center,
+    /// 見開きの内側（とじる側）
+    Inner,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -129,10 +219,62 @@ pub struct Style {
     /// フチの色
     #[serde(default = "white")]
     pub outline_color: Color,
+    /// フチの外側に重ねる、もう1つのフチの太さ（mm）
+    #[serde(default)]
+    pub outer_outline: f32,
+    /// 外側のフチの色
+    #[serde(default = "black")]
+    pub outer_outline_color: Color,
+    /// 文字の影。`{ offset = [0.6, 0.6], color = "#384250", opacity = 0.3 }` のように書く
+    pub shadow: Option<Shadow>,
+    /// 字間に足す長さ（文字の大きさに対する割合）。負の値で詰める
+    #[serde(default)]
+    #[schemars(range(min = -0.5, max = 3.0))]
+    pub letter_spacing: f32,
+    /// フキダシの中の色。`shape = "none"` では使わない。下の4つも同じ
+    #[serde(default = "white")]
+    pub fill_color: Color,
+    /// フキダシの中の色の濃さ（0〜1）。小さいほど、下の絵が透ける
+    #[serde(default = "one")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: f32,
+    /// フキダシの線の色。省略すると `[page]` の `balloon_border_color`
+    pub border_color: Option<Color>,
+    /// フキダシの線の太さ（mm）。0で線なし
+    #[serde(default = "balloon_border")]
+    pub border_width: f32,
+    /// 角の丸みの半径（mm）。`shape = "box"` だけで使う。大きくすると、両端が丸い帯になる
+    #[serde(default)]
+    pub corner_radius: f32,
     /// 漢字だけ書体や大きさを変える
     pub kanji: Option<FacePart>,
     /// かなと約物だけ書体や大きさを変える
     pub kana: Option<FacePart>,
+}
+
+impl Style {
+    /// 書体と大きさ（級）のほかは標準のスタイル
+    pub fn plain(font: &str, size: f32) -> Self {
+        Self {
+            font: font.into(),
+            size,
+            line_height: default_line_height(),
+            color: Color::BLACK,
+            outline: 0.0,
+            outline_color: Color::WHITE,
+            outer_outline: 0.0,
+            outer_outline_color: Color::BLACK,
+            shadow: None,
+            letter_spacing: 0.0,
+            fill_color: Color::WHITE,
+            fill_opacity: 1.0,
+            border_color: None,
+            border_width: balloon_border(),
+            corner_radius: 0.0,
+            kanji: None,
+            kana: None,
+        }
+    }
 }
 
 /// 一部の文字だけに使う書体
@@ -156,6 +298,10 @@ fn white() -> Color {
     Color::WHITE
 }
 
+fn balloon_border() -> f32 {
+    0.5
+}
+
 fn default_line_height() -> f32 {
     1.4
 }
@@ -176,9 +322,12 @@ pub struct Page {
     /// フキダシと描き文字。`[[balloon]]` で1つずつ、読む順に書く。後のものほど上に描く
     #[serde(default, rename = "balloon")]
     pub balloons: Vec<Balloon>,
+    /// `pages/` のファイル名の番号。ページ番号を入れるのに使う。分からなければ0
+    #[serde(skip)]
+    pub number: u32,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     /// 段。上から順に書く
@@ -187,6 +336,17 @@ pub struct Layout {
     /// 1段目の上に、余白のほかに空ける高さ（mm）。題名などを置くときに使う
     #[serde(default)]
     pub top: f32,
+    /// このページだけの紙の色。省略すると `komagumi.toml` の `background_color`
+    pub background_color: Option<Color>,
+    /// このページに番号を入れるか。`komagumi.toml` の `page_number` を使うときだけ効く
+    #[serde(default = "yes")]
+    pub page_number: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { rows: vec![], top: 0.0, background_color: None, page_number: true }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -285,6 +445,10 @@ pub struct Balloon {
     pub size: Option<[f32; 2]>,
     /// しっぽの先。同じコマの `keepout` の `label` か、`at` と同じ基準の位置 [横, 縦]。省略するとしっぽなし
     pub tail_to: Option<TailTo>,
+    /// しっぽの先と `keepout` の間（mm）。`tail_to` に `label` を書いたときだけ効く。省略すると、相手の大きさから決める。
+    /// フキダシが近くて描けないときは、自動で詰める
+    #[schemars(range(min = 0.0, max = 30.0))]
+    pub tail_gap: Option<f32>,
     /// 文字の倍率
     #[serde(default = "one")]
     pub font_scale: f32,
@@ -436,7 +600,8 @@ impl Project {
 
     /// `number`ページの原稿として読む
     pub fn parse_page(&self, number: u32, source: &str) -> Result<Page> {
-        parse_page(source, &self.page_path(number).display().to_string(), &self.book)
+        let page = parse_page(source, &self.page_path(number).display().to_string(), &self.book)?;
+        Ok(Page { number, ..page })
     }
 }
 
@@ -491,27 +656,83 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         if !(s.outline.is_finite() && s.outline >= 0.0) {
             return Err(invalid(path, format!("styles.{name}: outline は0以上の数（mm）にしてください")));
         }
+        let widths = [s.outer_outline, s.border_width, s.corner_radius];
+        if !widths.iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(invalid(
+                path,
+                format!("styles.{name}: outer_outline、border_width、corner_radius は0以上の数（mm）にしてください"),
+            ));
+        }
+        let shades = [Some(s.fill_opacity), s.shadow.map(|s| s.opacity)];
+        if !shades.iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
+            return Err(invalid(
+                path,
+                format!("styles.{name}: fill_opacity と shadow の opacity は0〜1の数にしてください"),
+            ));
+        }
+        if s.shadow.is_some_and(|s| !s.offset.iter().all(|v| v.is_finite())) {
+            return Err(invalid(path, format!("styles.{name}: shadow の offset は数（mm）を2つ書いてください")));
+        }
+        if !(-0.5..=3.0).contains(&s.letter_spacing) {
+            return Err(invalid(path, format!("styles.{name}: letter_spacing は-0.5〜3の数にしてください")));
+        }
         for (part, face) in [("kanji", &s.kanji), ("kana", &s.kana)] {
             if face.as_ref().is_some_and(|f| !(f.scale.is_finite() && f.scale > 0.0 && f.shift.is_finite())) {
                 return Err(invalid(path, format!("styles.{name}.{part}: scale は正の数、shift は数にしてください")));
             }
         }
     }
-    book.styles.entry("normal".into()).or_insert_with(|| Style {
-        font: "antique".into(),
-        size: 20.0,
-        line_height: default_line_height(),
-        color: Color::BLACK,
-        outline: 0.0,
-        outline_color: Color::WHITE,
-        kanji: None,
-        kana: None,
-    });
+    book.styles.entry("normal".into()).or_insert_with(|| Style::plain("antique", 20.0));
+    if let Some(style) = book.page.page_number.as_ref().and_then(PageNumber::setup).and_then(|n| n.style)
+        && !book.styles.contains_key(&style)
+    {
+        return Err(invalid(
+            path,
+            format!("page.page_number: スタイル「{style}」がありません（{}）", known_styles(&book)),
+        ));
+    }
     Ok(book)
 }
 
+fn known_styles(book: &Book) -> String {
+    format!("使えるもの: {}", book.styles.keys().map(String::as_str).collect::<Vec<_>>().join(", "))
+}
+
+/// ページの原稿に書かれた、別の所に書く項目の案内
+fn misplaced(message: &str) -> Option<String> {
+    const STYLE: [&str; 14] = [
+        "color",
+        "outline",
+        "outline_color",
+        "outer_outline",
+        "outer_outline_color",
+        "shadow",
+        "letter_spacing",
+        "fill_color",
+        "fill_opacity",
+        "border_color",
+        "border_width",
+        "corner_radius",
+        "line_height",
+        "font",
+    ];
+    let key = message.split_once("unknown field `")?.1.split_once('`')?.0;
+    if STYLE.contains(&key) {
+        return Some(format!(
+            "{key} は、{BOOK_FILE} の [styles.名前] に書く項目です。フキダシには style = \"名前\" と書いてください"
+        ));
+    }
+    ["background_color", "page_number"].contains(&key).then(|| format!("{key} は [layout] に書いてください"))
+}
+
 pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
-    let page: Page = parse(source, path)?;
+    let page: Page = parse(source, path).map_err(|e| match e {
+        Error::Syntax { path, message } => match misplaced(&message) {
+            Some(hint) => Error::Syntax { path, message: format!("{}\n{hint}", message.trim_end()) },
+            None => Error::Syntax { path, message },
+        },
+        e => e,
+    })?;
     check_schema(page.schema, path)?;
 
     let mut ids = HashSet::new();
@@ -612,16 +833,13 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             }
         }
         if !book.styles.contains_key(&b.style) {
-            let known: Vec<_> = book.styles.keys().map(String::as_str).collect();
             return Err(invalid(
                 path,
-                format!(
-                    "フキダシ「{}」: スタイル「{}」がありません（使えるもの: {}）",
-                    b.id,
-                    b.style,
-                    known.join(", ")
-                ),
+                format!("フキダシ「{}」: スタイル「{}」がありません（{}）", b.id, b.style, known_styles(book)),
             ));
+        }
+        if b.tail_gap.is_some_and(|gap| !(0.0..=30.0).contains(&gap)) {
+            return Err(invalid(path, format!("フキダシ「{}」: tail_gap は0〜30の数（mm）にしてください", b.id)));
         }
         if !positive(&b.font_scale) || b.size.is_some_and(|s| !s.iter().all(positive)) {
             return Err(invalid(path, format!("フキダシ「{}」: size と font_scale は正の数にしてください", b.id)));
@@ -703,6 +921,40 @@ mod tests {
         for wrong in ["384250", "#38425", "#gggggg", "blue", ""] {
             assert!(read(wrong).unwrap_err().to_string().contains("#384250"), "{wrong}");
         }
+    }
+
+    #[test]
+    fn balloon_looks_are_written_in_styles() {
+        let style = |rest: &str| format!("schema = 1\n[styles.x]\nfont = \"gothic\"\nsize = 20\n{rest}\n");
+        let read = |rest: &str| parse_book(&style(rest), "b").map(|b| b.styles["x"].clone());
+        let x = read("fill_color = \"#d8f2ea\"\ncorner_radius = 6\nshadow = { opacity = 0.5 }").unwrap();
+        assert_eq!((x.fill_color, x.corner_radius, x.border_width), (Color([0xd8, 0xf2, 0xea]), 6.0, 0.5));
+        assert_eq!(x.shadow, Some(Shadow { opacity: 0.5, ..Shadow::default() }));
+        for (wrong, word) in [
+            ("corner_radius = -1", "corner_radius"),
+            ("fill_opacity = 1.5", "fill_opacity"),
+            ("shadow = { opacity = 2 }", "opacity"),
+            ("letter_spacing = -1", "letter_spacing"),
+        ] {
+            assert!(read(wrong).unwrap_err().to_string().contains(word), "{wrong}");
+        }
+        // フキダシに直接書いたときは、書く場所を教える
+        let e = error(&format!(
+            "{ONE}[[balloon]]\nid = \"b\"\npanel = \"p1\"\nat = [0, 0]\ntext = \"a\"\nfill_color = \"#fff\"\n"
+        ));
+        assert!(e.contains("styles.名前") && e.contains("style = "), "{e}");
+        assert!(error(&format!("background_color = \"#000\"\n{ONE}")).contains("[layout]"));
+    }
+
+    #[test]
+    fn page_numbers_are_written_simply_or_in_detail() {
+        let read = |value: &str| parse_book(&format!("schema = 1\n[page]\npage_number = {value}\n"), "b");
+        let setup = |value: &str| read(value).unwrap().page.page_number.unwrap().setup();
+        assert!(setup("false").is_none());
+        assert_eq!(setup("true").unwrap().position, NumberPosition::Outer);
+        assert_eq!(setup("{ start = 3, position = \"center\" }").unwrap().start, 3);
+        assert!(read("{ position = \"top\" }").unwrap_err().to_string().contains("center"));
+        assert!(read("{ style = \"none\" }").unwrap_err().to_string().contains("使えるもの"));
     }
 
     #[test]

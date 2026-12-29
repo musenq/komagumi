@@ -6,7 +6,8 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf as Reader;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use komagumi_core::scene::{Color, Item};
+use komagumi_core::manuscript::{PageNumber, Style};
+use komagumi_core::scene::{Color, Item, Shadow};
 use komagumi_core::{Project, Scene, compose};
 use komagumi_render::pdf::{Options as PdfOptions, Pdf};
 use komagumi_render::{Area, Options, render};
@@ -131,6 +132,50 @@ fn colored_and_turned_text_looks_the_same() {
         assert!(worst < SAME, "明るさが最大{worst}違います");
         assert!(difference(&pdf, &[scene(angle + 4.0, horizontal)]) > SAME);
     }
+}
+
+/// 色の付いた紙、角の丸い透ける箱としっぽ、二重のフチと影、字間、ページ番号
+#[test]
+fn decorated_pages_look_the_same() {
+    let mut project = sample();
+    let red = |v: u8| Color([v, 128, 128]);
+    project.book.page.background_color = red(150);
+    project.book.page.page_number = Some(PageNumber::Simple(true));
+    let style = project.book.styles["normal"].clone();
+    let shadow = Some(Shadow { offset: [3.0, 3.0], color: red(0), opacity: 0.5 });
+    let pill =
+        Style { fill_color: red(250), fill_opacity: 0.6, corner_radius: 9.0, border_width: 2.0, ..style.clone() };
+    let sfx = Style { outline: 1.0, outer_outline: 2.0, letter_spacing: 0.3, color: red(255), shadow, ..style };
+    project.book.styles.extend([("pill".to_string(), pill), ("sfx".to_string(), sfx)]);
+    let scene = |shapes: &str| {
+        let source = format!(
+            "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
+             [[balloon]]\nid = \"b0\"\npanel = \"p1\"\nat = [0.5, 0.35]\nstyle = \"sfx\"\nshape = \"none\"\n\
+             font_scale = 3\ntext = \"ドドドド\"\n{shapes}"
+        );
+        compose(&project, &project.parse_page(1, &source).unwrap()).unwrap()
+    };
+    let shape = |id: &str, shape: &str, at: [f32; 2]| {
+        format!(
+            "[[balloon]]\nid = \"{id}\"\npanel = \"p1\"\nat = {at:?}\nstyle = \"pill\"\nshape = \"{shape}\"\n\
+             size = [50, 40]\ntail_to = [0.5, 0.95]\ntext = \"はい\"\n"
+        )
+    };
+    let kinds = [("box", [0.5, 0.3]), ("ellipse", [0.25, 0.6]), ("burst", [0.75, 0.6]), ("cloud", [0.5, 0.75])];
+    let all: String = kinds.iter().map(|(kind, at)| shape(kind, kind, *at)).collect();
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+    pdf.add_page(&scene(&all)).unwrap();
+    let pdf = pdf.finish().unwrap();
+    let worst = difference(&pdf, &[scene(&all)]);
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+
+    // しっぽと本体が重なる所も、本体の中と同じ濃さになる
+    let place = Area::Rect([60.0, 60.0, 120.0, 240.0]);
+    let tail = render(&scene(&shape("b", "box", [0.5, 0.6])), Options { dpi: 72.0, area: place }).unwrap();
+    let (x, light) = (tail.width / 2, |x: u32, y: u32| tail.rgb[((y * tail.width + x) * 3) as usize]);
+    let body: Vec<u8> = (0..tail.height).map(|y| light(x, y)).skip_while(|v| *v != 210).collect();
+    assert!(body.len() > 100 && body.iter().filter(|v| **v == 210).count() > 100, "{body:?}");
+    assert!(body.iter().all(|v| *v <= 211), "透ける塗りが二重になっています");
 }
 
 #[test]

@@ -40,6 +40,9 @@ fn tidy(v: &mut Value) {
             if let Some(Value::Array(any)) = o.get_mut("anyOf") {
                 any.retain(|t| t["type"] != "null");
             }
+            if o.get("default").is_some_and(Value::is_null) {
+                o.remove("default");
+            }
             o.values_mut().for_each(tidy);
         }
         Value::Array(a) => a.iter_mut().for_each(tidy),

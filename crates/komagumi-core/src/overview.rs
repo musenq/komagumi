@@ -4,7 +4,7 @@ use crate::Result;
 use crate::diagnostic::Diagnostic;
 use crate::font::Fonts;
 use crate::layout::Point;
-use crate::manuscript::Direction;
+use crate::manuscript::{Direction, Side};
 use crate::overlay::{rectangle, tag};
 use crate::scene::{Color, Item, Scene};
 
@@ -25,12 +25,15 @@ pub struct Overview {
     pub scene: Scene,
 }
 
-/// `pages` を並べる。1ページ目は1人で、2と3、4と5が向かい合う。選ばれなかった相手の所は空ける
-pub fn overview(pages: &[u32], page: [f32; 2], direction: Direction) -> Result<Overview> {
+/// `pages` を並べる。1ページ目を `first` の側に置き、向かい合うページを隣に並べる。選ばれなかった相手の所は空ける
+pub fn overview(pages: &[u32], page: [f32; 2], direction: Direction, first: Side) -> Result<Overview> {
+    // 1ページ目が、先に読む側にあれば1と2、あとに読む側なら2と3が向かい合う
+    let paired = first == if direction == Direction::Rtl { Side::Right } else { Side::Left };
+    let spread = |n: u32| (n + u32::from(paired)) / 2;
     let mut pages = pages.to_vec();
     pages.sort_unstable();
     pages.dedup();
-    let mut spreads: Vec<u32> = pages.iter().map(|n| n / 2).collect();
+    let mut spreads: Vec<u32> = pages.iter().map(|n| spread(*n)).collect();
     spreads.dedup();
 
     let cell = [page[0] * 2.0 + FOLD, page[1] + LABEL];
@@ -45,10 +48,11 @@ pub fn overview(pages: &[u32], page: [f32; 2], direction: Direction) -> Result<O
 
     // 読む向きに数えて何番目か、を左からの位置に直す
     let from_left = |i: usize, count: usize| if direction == Direction::Rtl { count - 1 - i } else { i } as f32;
+    let second = if direction == Direction::Rtl { Side::Left } else { Side::Right };
     let place = |n: u32| {
-        let i = spreads.iter().position(|s| *s == n / 2).unwrap_or_default();
+        let i = spreads.iter().position(|s| *s == spread(n)).unwrap_or_default();
         let x = GAP + from_left(i % columns, columns) * (cell[0] + GAP);
-        let half = from_left((n % 2) as usize, 2) * (page[0] + FOLD);
+        let half = from_left(usize::from(first.of(n) == second), 2) * (page[0] + FOLD);
         [x + half, GAP + (i / columns) as f32 * (cell[1] + GAP)]
     };
     let pages: Vec<_> = pages.into_iter().map(|n| (n, place(n))).collect();
@@ -56,12 +60,14 @@ pub fn overview(pages: &[u32], page: [f32; 2], direction: Direction) -> Result<O
     let mut fonts = Fonts::default();
     let index = fonts.load("gothic", std::path::Path::new(""))?;
     let background = rectangle([0.0, 0.0, size[0], size[1]]);
-    let mut items = vec![Item::Shapes { paths: vec![background], stroke: None, fill: Some(BACKGROUND) }];
+    let mut items = vec![Item::Shapes { paths: vec![background], stroke: None, fill: Some(BACKGROUND), opacity: 1.0 }];
     for (n, [x, y]) in &pages {
         let center = [x + page[0] / 2.0, y + page[1] + LABEL / 2.0];
         tag(&mut items, &fonts.list[index], index, &n.to_string(), LABEL_SIZE, center, size);
     }
-    Ok(Overview { pages, scene: Scene { size, bleed: 0.0, items, fonts, diagnostics: Vec::<Diagnostic>::new() } })
+    let diagnostics = Vec::<Diagnostic>::new();
+    let scene = Scene { size, bleed: 0.0, background: Color::WHITE, items, fonts, diagnostics };
+    Ok(Overview { pages, scene })
 }
 
 #[cfg(test)]
@@ -69,7 +75,8 @@ mod tests {
     use super::*;
 
     fn places(pages: &[u32], direction: Direction) -> Vec<(u32, Point)> {
-        overview(pages, [100.0, 150.0], direction).unwrap().pages
+        let first = if direction == Direction::Rtl { Side::Left } else { Side::Right };
+        overview(pages, [100.0, 150.0], direction, first).unwrap().pages
     }
 
     #[test]
@@ -85,10 +92,21 @@ mod tests {
     }
 
     #[test]
+    fn the_first_two_pages_can_face_each_other() {
+        for (direction, first) in [(Direction::Rtl, Side::Right), (Direction::Ltr, Side::Left)] {
+            let all = overview(&[1, 2, 3, 4], [100.0, 150.0], direction, first).unwrap().pages;
+            let step = if direction == Direction::Rtl { -100.0 - FOLD } else { 100.0 + FOLD };
+            for pair in all.chunks(2) {
+                assert!((pair[1].1[0] - pair[0].1[0] - step).abs() < 0.01 && pair[0].1[1] == pair[1].1[1], "{pair:?}");
+            }
+        }
+    }
+
+    #[test]
     fn pages_do_not_overlap_and_stay_inside() {
         for count in 1..=40 {
             let pages: Vec<u32> = (1..=count).rev().chain([1]).collect();
-            let o = overview(&pages, [182.0, 257.0], Direction::Rtl).unwrap();
+            let o = overview(&pages, [182.0, 257.0], Direction::Rtl, Side::Left).unwrap();
             assert_eq!(o.pages.len(), count as usize);
             for (i, (n, a)) in o.pages.iter().enumerate() {
                 assert_eq!(*n, i as u32 + 1);

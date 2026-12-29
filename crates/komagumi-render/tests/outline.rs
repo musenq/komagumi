@@ -19,6 +19,7 @@ fn white_pixels(outline: f32) -> usize {
         line_height: 1.4,
         wrap: Wrap::Never,
         horizontal: false,
+        spacing: 0.0,
     };
     let block = typeset(&setting, "ダン");
     let glyphs =
@@ -31,15 +32,16 @@ fn white_pixels(outline: f32) -> usize {
         Segment::Close,
     ];
     let items = vec![
-        Item::Shapes { paths: vec![black], stroke: None, fill: Some(Color::BLACK) },
+        Item::Shapes { paths: vec![black], stroke: None, fill: Some(Color::BLACK), opacity: 1.0 },
         Item::Glyphs {
             glyphs,
             text: block.text,
             color: Color::BLACK,
-            outline: Some((outline, Color::WHITE)).filter(|o| o.0 > 0.0),
+            outlines: Some((outline, Color::WHITE)).filter(|o| o.0 > 0.0).into_iter().collect(),
+            shadow: None,
         },
     ];
-    let scene = Scene { size: [40.0, 40.0], bleed: 0.0, items, fonts, diagnostics: vec![] };
+    let scene = Scene { size: [40.0, 40.0], bleed: 0.0, background: Color::WHITE, items, fonts, diagnostics: vec![] };
     let page = render(&scene, Options { dpi: 72.0, area: Area::Trim }).unwrap();
     page.rgb.iter().step_by(3).filter(|v| **v > 200).count()
 }

@@ -171,6 +171,7 @@ fn pages_can_be_seen_side_by_side() {
     let out = work.run(&["overview"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("image-unreadable"));
     assert!(work.run(&["overview", "2"]).status.success());
+    assert!(work.run(&["overview", "2", "--first-side", "right"]).status.success());
 }
 
 #[test]

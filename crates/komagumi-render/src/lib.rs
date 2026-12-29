@@ -14,7 +14,7 @@ use komagumi_core::Scene;
 use komagumi_core::compose::outline;
 use komagumi_core::fit::Fit;
 use komagumi_core::layout::Polygon;
-use komagumi_core::scene::{Color as Tint, Item, Segment};
+use komagumi_core::scene::{Color as Tint, Item, Segment, Shadow};
 use tiny_skia::{
     Color, FillRule, IntSize, LineJoin, Mask, Paint, Path as SkPath, PathBuilder, Pixmap, PixmapPaint, Stroke,
     Transform,
@@ -169,7 +169,8 @@ fn draw(
         .then(|| Pixmap::new(width as u32, height as u32))
         .flatten()
         .ok_or(Error::TooLarge { width, height })?;
-    pixmap.fill(Color::WHITE);
+    let Tint([r, g, b]) = scene.background;
+    pixmap.fill(Color::from_rgba8(r, g, b, 255));
     let to_px = Transform::from_row(scale, 0.0, 0.0, scale, -left * scale, -top * scale);
 
     for item in &scene.items {
@@ -181,7 +182,22 @@ fn draw(
                 let image = scaled(path, part).map_err(fail)?;
                 place(&mut pixmap, &image, part, clip, fit, to_px);
             }
-            Item::Shapes { paths, stroke, fill } => {
+            // 透ける塗りでは、線を塗りで隠せないので、図形の外側だけに引く
+            Item::Shapes { paths, stroke, fill: Some(fill), opacity } if *opacity < 1.0 => {
+                let Some(whole) = path_of(&paths.concat()) else { continue };
+                if let Some((line, color)) = stroke {
+                    let mut mask =
+                        Mask::new(pixmap.width(), pixmap.height()).ok_or(Error::TooLarge { width, height })?;
+                    mask.fill_path(&whole, FillRule::Winding, true, to_px);
+                    mask.invert();
+                    let stroke = Stroke { width: line * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
+                    pixmap.stroke_path(&whole, &ink(*color), &stroke, to_px, Some(&mask));
+                }
+                let mut paint = ink(*fill);
+                paint.shader.apply_opacity(*opacity);
+                pixmap.fill_path(&whole, &paint, FillRule::Winding, to_px, None);
+            }
+            Item::Shapes { paths, stroke, fill, .. } => {
                 let paths: Vec<SkPath> = paths.iter().filter_map(|p| path_of(p)).collect();
                 if let Some((width, color)) = stroke {
                     // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
@@ -198,14 +214,28 @@ fn draw(
                     }
                 }
             }
-            Item::Glyphs { glyphs, color, outline, .. } => {
+            Item::Glyphs { glyphs, color, outlines, shadow, .. } => {
                 let paths: Vec<SkPath> =
                     glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
-                if let Some((width, color)) = outline {
-                    // 線の内側の半分は文字で隠れるので、倍の太さで引く
-                    let stroke = Stroke { width: width * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
+                // 線の内側の半分は文字で隠れるので、倍の太さで引く
+                let edge = |width: f32| Stroke { width: width * 2.0, line_join: LineJoin::Round, ..Stroke::default() };
+                if let Some(Shadow { offset: [x, y], color, opacity }) = *shadow {
+                    // 重なった所が濃くならないよう、別の絵に描いてから重ねる
+                    let mut layer =
+                        Pixmap::new(pixmap.width(), pixmap.height()).ok_or(Error::TooLarge { width, height })?;
+                    let (to, paint) = (to_px.pre_translate(x, y), ink(color));
                     for p in &paths {
-                        pixmap.stroke_path(p, &ink(*color), &stroke, to_px, None);
+                        if let Some((width, _)) = outlines.first() {
+                            layer.stroke_path(p, &paint, &edge(*width), to, None);
+                        }
+                        layer.fill_path(p, &paint, FillRule::Winding, to, None);
+                    }
+                    let paint = PixmapPaint { opacity, ..PixmapPaint::default() };
+                    pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, Transform::identity(), None);
+                }
+                for (width, color) in outlines {
+                    for p in &paths {
+                        pixmap.stroke_path(p, &ink(*color), &edge(*width), to_px, None);
                     }
                 }
                 for p in &paths {
@@ -214,7 +244,7 @@ fn draw(
             }
         }
     }
-    // 背景が不透明な白なので、アルファは捨ててよい
+    // 背景が不透明なので、アルファは捨ててよい
     let rgb = pixmap.data().as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
     Ok(Rendered { width: pixmap.width(), height: pixmap.height(), dpi: options.dpi, rgb })
 }

@@ -25,6 +25,8 @@ border = 0.8             # 枠線の太さ
 border_color = "#000000" # 枠線の色。フキダシの線も同じ色になる
 margin = { top = 14, bottom = 14, left = 13, right = 13 }
 gutter = { rows = 6, panels = 3 }
+background_color = "#ffffff" # 紙の色
+page_number = false      # ページ番号。true か { start = 1, position = "outer" }
 
 [styles.normal]          # フキダシの style で名前を指定する
 font = "antique"         # antique / gothic / 作品フォルダからのフォントファイルのパス
@@ -54,6 +56,72 @@ outline_color = "#ffffff"
 ```
 
 色は `"#384250"` のように、`#` と16進数6桁で書く。カラーの絵には、真っ黒より濃い灰色の枠線がなじむことがある。その場合は `[page]` に `border_color = "#384250"` と書く。フキダシの線だけを別の色にするなら `balloon_border_color` も書く。白黒で印刷する作品では、色を付けない。
+
+明るい絵の上の淡い色の文字は、フチを二重にするか、影を付けると読みやすい。
+
+```toml
+[styles.sfx-bright]
+font = "gothic"
+size = 44
+color = "#ffd94a"
+outline = 0.6                    # 内側のフチ（白）
+outer_outline = 0.4              # その外に重ねるフチの太さ（mm）
+outer_outline_color = "#b8620a"
+shadow = { offset = [0.8, 0.8], color = "#000000", opacity = 0.3 } # ずらす量 [右, 下]（mm）、色、濃さ。ぼかしはない
+letter_spacing = 0.1             # 字間に足す長さ（文字の大きさに対する割合）。負の値で詰める
+```
+
+### フキダシの塗りと線
+
+フキダシの中の色、線、角の丸みも、書体スタイルに書く。フキダシでは `style` でその名前を指定する（フキダシに直接は書けない）。
+
+```toml
+[styles.title]                   # 角の丸い、淡い緑の題名の帯
+font = "gothic"
+size = 30
+fill_color = "#d8f2ea"
+corner_radius = 6
+border_color = "#5fae98"
+
+[styles.narration]               # 線のない、半透明のナレーション
+font = "antique"
+size = 16
+fill_color = "#fff3c4"
+fill_opacity = 0.8
+border_width = 0
+corner_radius = 2
+```
+
+| 項目 | 意味 | 省略時 |
+| --- | --- | --- |
+| `fill_color` | 中の色 | `"#ffffff"` |
+| `fill_opacity` | 中の色の濃さ（0〜1）。小さいほど、下の絵が透ける。線と文字は透けない | `1` |
+| `border_color` | 線の色 | `[page]` の `balloon_border_color` |
+| `border_width` | 線の太さ（mm）。`0` で線なし | `0.5` |
+| `corner_radius` | 角の丸みの半径（mm）。`shape = "box"` だけで使う。大きくすると、両端が丸い帯になる | `0` |
+
+`shape = "none"`（文字だけ）では、どれも使わない。
+
+### 紙の色とページ番号
+
+`background_color` は、余白のほか、絵のないコマと、絵の透明な所にも出る。1ページだけ変えるときは、そのページの `[layout]` に書く。
+
+`page_number = true` で、下の余白の外側にページ番号（ノンブル）が入る。細かく決めるときは、次のように書く。
+
+```toml
+[page]
+page_number = { start = 1, position = "outer", style = "number" }
+```
+
+- `start`：`pages/001.toml` に入れる番号
+- `position`：`outer`（見開きの外側）/ `center`（中央）/ `inner`（見開きの内側）
+- `style`：書体スタイル。省略すると12級で、紙の色に合わせて黒か白になる
+
+番号は一番上に描く。題名のページなどで消すときは、そのページの `[layout]` に `page_number = false` と書く。
+
+外側がどちらかは、1ページ目を置く側で決まる。省略すると、1ページ目が1人で始まり、2と3が向かい合う冊子の形になる。1と2を向かい合わせるときは、右から読む作品なら `first_side = "right"`、左から読む作品なら `first_side = "left"` と `[page]` に書く。
+
+### 漢字とかなの書体
 
 漢字とかなで書体を分けられる。`font` は英数字と、指定のない文字に使う。句読点やかっこは `kana` に含む。
 
@@ -102,7 +170,13 @@ text = """
 | `slant` | 下の境界の傾き（mm）。正の値で左が下がり、右が上がる。最後の段では無視 |
 | `lean` | コマの境界の傾き（mm）。正の値で「／」の向き。境界の数だけ書く |
 
-段のほかに、`[layout]` には `top` も書ける。1段目の上に、余白のほかに空ける高さ（mm）で、題名を置くときに使う（下の「題名」を参照）。
+段のほかに、`[layout]` には次の項目も書ける。
+
+| 項目 | 意味 | 省略時 |
+| --- | --- | --- |
+| `top` | 1段目の上に、余白のほかに空ける高さ（mm）。題名を置くときに使う（下の「題名」を参照） | `0` |
+| `background_color` | このページだけの紙の色。回想のページを `"#1e242c"` にするなど | `komagumi.toml` の値 |
+| `page_number` | `false` で、このページの番号を消す | `true` |
 
 ### [[panel]]
 
@@ -129,9 +203,10 @@ text = """
 | `at` | 中心の位置。コマの左上が0,0、右下が1,1（`keepout` の `rect` は画像に対する割合なので、値は一致しない。下の「位置の決め方」を参照）。`bleed` で広げた部分は含めないので、そこに置くときは0未満や1より大きい値を書く | 必須 |
 | `text` | セリフ。改行した所で行が変わる。1行6〜8字くらいが読みやすい。ルビも書ける（下を参照） | 必須 |
 | `shape` | `ellipse`（楕円）/ `burst`（叫びのトゲ）/ `cloud`（考えごとの雲。しっぽは泡になる）/ `box`（ナレーションの四角）/ `none`（文字だけ） | `ellipse` |
-| `style` | `komagumi.toml` の書体スタイル | `normal` |
+| `style` | `komagumi.toml` の書体スタイル。文字の色、フキダシの塗りと線、角の丸みもここで決まる | `normal` |
 | `size` | 大きさ `[幅, 高さ]`（mm） | 文字量から自動 |
 | `tail_to` | しっぽの先。同じコマの `keepout` の `label` か、`at` と同じ基準の位置 `[横, 縦]` | しっぽなし |
+| `tail_gap` | しっぽの先と `keepout` の間（mm）。`tail_to` に `label` を書いたときだけ効く | 相手の大きさから自動 |
 | `font_scale` | 文字の倍率 | `1` |
 | `wrap` | 1行の字数の上限。`0` で自動の改行をやめる | 自動 |
 | `horizontal` | `true` で横書きにする。行は中央にそろう | `false` |
@@ -142,7 +217,7 @@ text = """
 `at` と `tail_to` はコマに対する割合、`focus` と `keepout` は画像に対する割合で書く。画像はコマに合わせて切り抜かれるので、絵の中の同じ点でも値が違う。
 
 - `komagumi show 1 --json` の `panels` にある `keepout` は、顔などの位置を `at` と同じ基準の `[左, 上, 右, 下]` に直したもの。これを避けて `at` を決める
-- `komagumi render 1 --grid` で、コマごとに `at` の0.1ごとの線が重なる。`--ids` と一緒に使える
+- `komagumi render 1 --grid` で、コマごとに `at` の0.1ごとの線が重なる。`.2` などの数字は、コマの上と左の外側に出る。`--ids` と一緒に使える
 
 ### 描き文字
 
@@ -210,6 +285,7 @@ text = "もっと奥に"
 ```
 
 - `rect` は眉からあごまでを、髪を含めずに囲む
+- フキダシが顔に近いときは、しっぽが自動で短くなり、先が `rect` の縁に少しだけかかることもある。間を自分で決めるなら `tail_gap = 1` のように書く
 - 1つのコマに2人いるときは、`label` を別の名前にする
 - 画像の外にいる人を指すときなどは、`tail_to = [0.50, 0.75]` のように位置で書く
 
@@ -248,7 +324,7 @@ text = "もっと奥に"
 1. `komagumi check` で検査し、エラーと注意を直す
 2. `komagumi render 1` で描き、画像を目で見る。`--panel p1` でコマ1つを拡大し、`--ids` でIDと `keepout` の範囲を、`--grid` で `at` の目盛りを重ねられる
 3. 顔や手が隠れていたら `at` を動かす。人物が切れていたら `focus` と `zoom` を変える
-4. ページが2つ以上あれば、`komagumi overview` で全ページを見開きの形に並べ、流れを見る。`overview 2 3` のように絞ると大きく写る
+4. ページが2つ以上あれば、`komagumi overview` で全ページを見開きの形に並べ、流れを見る。`overview 2 3` のように絞ると大きく写る。`--first-side right` か `left` で、1ページ目を置く側を変えて見られる
 5. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
 6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる
 
@@ -273,7 +349,7 @@ text = "もっと奥に"
 | `reading-order` | 同じコマの中で、書いた順と読む順が逆のフキダシ | 注意 |
 | `text-too-small` | 12級より小さい文字 | 注意 |
 | `tail-target` | コマの外か、フキダシの中を指すしっぽ | 注意 |
-| `balloon-overlap` | 重なったり触れたりしているフキダシ、文字の隠れた描き文字 | 注意 |
+| `balloon-overlap` | 重なったり触れたりしているフキダシ、文字の隠れた描き文字、ページ番号にかかったもの | 注意 |
 | `tail-crosses-balloon` | 別のフキダシや、下にある描き文字にかかったしっぽ | 注意 |
 | `balloon-near-edge` | ページの端から3mm以内にあるフキダシの形 | 注意 |
 | `text-across-panel` | コマの外にはみ出した描き文字（`shape = "none"`）と、コマの枠にかかった題名 | 注意 |

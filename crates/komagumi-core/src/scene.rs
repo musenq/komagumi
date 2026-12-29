@@ -15,6 +15,8 @@ pub struct Scene {
     /// 仕上がり寸法（mm）
     pub size: [f32; 2],
     pub bleed: f32,
+    /// 紙の色。塗り足しまで塗る
+    pub background: Color,
     /// 下から順に描く
     pub items: Vec<Item>,
     pub fonts: Fonts,
@@ -34,15 +36,37 @@ pub enum Item {
         /// 線の太さ（mm）と色
         stroke: Option<(f32, Color)>,
         fill: Option<Color>,
+        /// 塗りの濃さ（0〜1）。線は透けない
+        opacity: f32,
     },
     Glyphs {
         glyphs: Vec<Glyph>,
         /// 字形の元の文字。PDFから文字を取り出せるようにする
         text: String,
         color: Color,
-        /// フチの太さ（mm）と色。全部の字形のフチを引いてから、文字を塗る
-        outline: Option<(f32, Color)>,
+        /// 文字の縁からの太さ（mm）と色。外側のフチから順に、全部の字形のフチを引いてから、文字を塗る
+        outlines: Vec<(f32, Color)>,
+        shadow: Option<Shadow>,
     },
+}
+
+/// 文字とフチの下に、ずらして敷く影
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Shadow {
+    /// ずらす量 [右, 下]（mm）
+    pub offset: [f32; 2],
+    /// 影の色
+    pub color: Color,
+    /// 影の濃さ（0〜1）
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: f32,
+}
+
+impl Default for Shadow {
+    fn default() -> Self {
+        Self { offset: [0.6, 0.6], color: Color::BLACK, opacity: 0.3 }
+    }
 }
 
 /// 赤、緑、青。原稿には `"#384250"` か `"#345"` の形で書く
@@ -57,6 +81,12 @@ impl Color {
     /// 0が黒、255が白
     pub const fn gray(v: u8) -> Self {
         Self([v; 3])
+    }
+
+    /// この色の上で読める、黒か白
+    pub fn contrast(self) -> Self {
+        let [r, g, b] = self.0.map(f32::from);
+        if r * 0.3 + g * 0.59 + b * 0.11 < 128.0 { Self::WHITE } else { Self::BLACK }
     }
 }
 

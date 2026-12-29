@@ -381,7 +381,7 @@ text = "やあ"
         let tip = b2.tip.unwrap();
         // コマの中央（右下）へ向く
         assert!(tip[0] > b2.center[0] && tip[1] > b2.center[1]);
-        assert!(crate::balloon::tail(b2.shape, b2.center, b2.radius, tip).is_some());
+        assert!(crate::balloon::tail(b2.form(), b2.center, b2.radius, tip).is_some());
     }
 
     #[test]

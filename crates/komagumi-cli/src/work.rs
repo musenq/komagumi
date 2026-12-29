@@ -9,7 +9,7 @@ use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::font::Fonts;
 use komagumi_core::history::{self, Target};
-use komagumi_core::manuscript::{BOOK_FILE, Direction, parse_book};
+use komagumi_core::manuscript::{BOOK_FILE, Direction, Side, parse_book};
 use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Page, Project, arrange, compose, lock, starter};
@@ -103,11 +103,18 @@ pub struct Overview {
     pub page_width: u32,
 }
 
-/// ページを見開きの形に並べて、1枚の絵にする。解像度は、並べた大きさ（mm）から `dpi` で決める
-pub fn overview(root: &Path, pages: Vec<u32>, dpi: impl Fn([f32; 2]) -> f32) -> anyhow::Result<Overview> {
-    let (project, numbers) = open(root, pages)?;
-    let setup = &project.book.page;
-    let plan = lay_out(&numbers, setup.size, setup.direction)?;
+/// ページを見開きの形に並べて、1枚の絵にする。`first_side` は1ページ目を置く側で、省くと作品の設定。解像度は、並べた大きさ（mm）から `dpi` で決める
+pub fn overview(
+    root: &Path,
+    pages: Vec<u32>,
+    first_side: Option<Side>,
+    dpi: impl Fn([f32; 2]) -> f32,
+) -> anyhow::Result<Overview> {
+    let (mut project, numbers) = open(root, pages)?;
+    let setup = &mut project.book.page;
+    // ページ番号の左右も、並べ方に合わせる
+    let first_side = *setup.first_side.insert(first_side.unwrap_or(setup.first_side()));
+    let plan = lay_out(&numbers, setup.size, setup.direction, first_side)?;
     let options = Options { dpi: dpi(plan.scene.size), area: Area::Trim };
     let mut image = render(&plan.scene, options)?;
     let mut pages = Vec::new();

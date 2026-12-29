@@ -150,6 +150,8 @@ pub struct Setting<'a> {
     /// 1行の字数の上限
     pub wrap: Wrap,
     pub horizontal: bool,
+    /// 字間に足す長さ（文字の大きさに対する割合）
+    pub spacing: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +298,12 @@ impl Block {
         }
         let reach = |i: usize| self.shapes(0.0).iter().flat_map(|s| &s.0).map(|p| p[i].abs()).fold(0.0, f32::max);
         (self.width, self.height) = (reach(0) * 2.0, reach(1) * 2.0);
+    }
+
+    /// 文字の大きさを `k` 倍にしたときの、占める範囲。字形は変えない
+    pub(crate) fn scaled(&self, k: f32) -> Self {
+        let lines = self.lines.iter().map(|l| l.map(|v| v * k)).collect();
+        Self { lines, width: self.width * k, height: self.height * k, ..self.clone() }
     }
 
     /// `lines` の座標の点が、回したあとに来る位置
@@ -605,6 +613,8 @@ fn substitute(fonts: &[Font], font: usize, c: char, missing: &mut Vec<(char, usi
 /// 戻り値の2つ目は行の長さ
 fn column(setting: &Setting, units: &[Unit], block: &mut Block) -> (Vec<Glyph>, f32) {
     let size = setting.size;
+    // 最後の文字のあとに足した分。行とルビの長さには数えない
+    let trailing = size * setting.spacing;
     // 行の進む向きに `along`、ルビの付く側に `across` だけずらす
     let shifted = |g: Glyph, along: f32, across: f32| {
         let [x, y] = g.origin;
@@ -634,11 +644,12 @@ fn column(setting: &Setting, units: &[Unit], block: &mut Block) -> (Vec<Glyph>, 
 
         let (mut base, mut base_length) = (Vec::new(), 0.0);
         place_runs(setting, &unit.runs, &mut base_length, &mut base, block);
+        base_length -= trailing;
         let small = size * RUBY;
         let (mut marks, mut ruby_length) = (Vec::new(), 0.0);
         let face = Face { scale: 1.0, shift: 0.0, ..setting.kana };
         let place = if setting.horizontal { place_across } else { place_upright };
-        place(setting.fonts, face, small, ruby, &mut ruby_length, &mut marks, block);
+        place(setting.fonts, face, [small, 0.0], ruby, &mut ruby_length, &mut marks, block);
 
         // 読みのほうが長いときは、隣のかなに少しかけ、残りは親文字の前後を空ける
         let excess = (ruby_length - base_length).max(0.0);
@@ -658,21 +669,21 @@ fn column(setting: &Setting, units: &[Unit], block: &mut Block) -> (Vec<Glyph>, 
         let ruby_top = base_top - excess / 2.0 + gap / 2.0;
         let x = size * (1.0 + RUBY) / 2.0;
         out.extend(marks.into_iter().enumerate().map(|(k, g)| shifted(g, ruby_top + gap * k as f32, x)));
-        y = base_top + base_length + after;
+        y = base_top + base_length + after + trailing;
         i += 1;
     }
-    (out, y)
+    (out, if units.is_empty() { y } else { y - trailing })
 }
 
 fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>, block: &mut Block) {
-    let size = setting.size;
+    let (size, gap) = (setting.size, setting.size * setting.spacing);
     let base = setting.base.font;
     let font = &setting.fonts[base];
     if setting.horizontal {
         for run in runs {
             let (Run::Upright(s) | Run::TateChuYoko(s) | Run::Sideways(s)) = run;
             for (face, part) in by_face(setting, s) {
-                place_across(setting.fonts, face, size, part, y, out, block);
+                place_across(setting.fonts, face, [size, gap], part, y, out, block);
             }
         }
         return;
@@ -681,7 +692,7 @@ fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>
         match run {
             Run::Upright(s) => {
                 for (face, part) in by_face(setting, s) {
-                    place_upright(setting.fonts, face, size, part, y, out, block);
+                    place_upright(setting.fonts, face, [size, gap], part, y, out, block);
                 }
             }
             Run::TateChuYoko(s) => {
@@ -696,7 +707,7 @@ fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>
                     out.push(Glyph { font: base, id: g.id, origin, matrix: [size * k, 0.0, 0.0, -size], text });
                     x += g.advance[0] * k;
                 }
-                *y += size;
+                *y += size + gap;
             }
             Run::Sideways(s) => {
                 let (glyphs, start) = prepare(setting.fonts, base, s, false, block);
@@ -704,7 +715,7 @@ fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>
                 for (g, text) in with_range(&glyphs, start, block.text.len()) {
                     let origin = [baseline + g.offset[1] * size, *y + g.offset[0] * size];
                     out.push(Glyph { font: base, id: g.id, origin, matrix: [0.0, size, size, 0.0], text });
-                    *y += g.advance[0] * size;
+                    *y += g.advance[0] * size + gap;
                 }
             }
         }
@@ -724,11 +735,17 @@ fn by_face<'a>(setting: &Setting, text: &'a str) -> Vec<(Face, &'a str)> {
     out
 }
 
-/// 横書きで左から並べる。`x` は書き始めの位置で、行の中心がy=0
+/// 「――」や「〜〜」のように、次の文字と1本につながる線か。間を空けると切れて見える
+fn joined(text: &str, [start, end]: [usize; 2]) -> bool {
+    let line = text[start..end].chars().next_back().filter(|c| "―—─〜～".contains(*c));
+    line.is_some() && text[end..].chars().next() == line
+}
+
+/// 横書きで左から並べる。`gap` は字間に足す長さ、`x` は書き始めの位置で、行の中心がy=0
 fn place_across(
     fonts: &[Font],
     face: Face,
-    size: f32,
+    [size, gap]: [f32; 2],
     text: &str,
     x: &mut f32,
     out: &mut Vec<Glyph>,
@@ -743,14 +760,14 @@ fn place_across(
         let left = *x + g.advance[0] * (size - em) / 2.0;
         let origin = [left + g.offset[0] * em, (BASELINE - g.offset[1]) * em];
         out.push(Glyph { font: face.font, id: g.id, origin, matrix: [em, 0.0, 0.0, -em], text });
-        *x += g.advance[0] * size;
+        *x += g.advance[0] * size + if joined(&block.text, text) { 0.0 } else { gap };
     }
 }
 
 fn place_upright(
     fonts: &[Font],
     face: Face,
-    size: f32,
+    [size, gap]: [f32; 2],
     text: &str,
     y: &mut f32,
     out: &mut Vec<Glyph>,
@@ -764,6 +781,7 @@ fn place_upright(
         let origin = [g.offset[0] * em + face.shift * size, top - g.offset[1] * em];
         out.push(Glyph { font: face.font, id: g.id, origin, matrix: [em, 0.0, 0.0, -em], text });
         *y -= g.advance[1] * size;
+        *y += if joined(&block.text, text) { 0.0 } else { gap };
     }
 }
 
@@ -834,6 +852,7 @@ pub(crate) mod tests {
             line_height: 1.4,
             wrap: Wrap::Auto,
             horizontal: false,
+            spacing: 0.0,
         }
     }
 
@@ -843,6 +862,25 @@ pub(crate) mod tests {
 
     fn wrapped(s: &str, n: u32) -> Vec<String> {
         typeset(&Setting { wrap: Wrap::At(n), ..setting(&fonts()) }, s).line_texts
+    }
+
+    #[test]
+    fn letters_can_be_spread_and_packed() {
+        let set = |text: &str, spacing, horizontal| {
+            typeset(&Setting { spacing, horizontal, wrap: Wrap::Never, ..setting(&fonts()) }, text)
+        };
+        // 文字の大きさは5mm。間は文字と文字の間だけに入る
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
+        close(set("あいう", 0.2, false).height, 17.0);
+        close(set("あいう", -0.1, true).width, 14.0);
+        close(set("あ10う", 0.2, false).height, 17.0);
+        // ルビは親文字の広がりに合わせ、間も同じだけ空く
+        close(set("海《うみ》辺", 0.2, false).height, 11.0);
+        // 折る字数は変わらず、つながった線は切れない
+        close(set("あ――い", 0.2, false).height, 22.0);
+        let b = set("あい\nう", 0.2, true);
+        close(b.lines[0][0], -5.5);
+        assert_eq!(set("", 0.2, false).height, 0.0);
     }
 
     #[test]

@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use komagumi_core::Scene;
 use komagumi_core::compose::outline;
-use komagumi_core::scene::{Color, Glyph, Item, Segment};
+use komagumi_core::overlay::rectangle;
+use komagumi_core::scene::{Color, Glyph, Item, Segment, Shadow};
 use krilla::Document;
 use krilla::color::{luma, rgb};
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use krilla::metadata::{Metadata, TextDirection};
+use krilla::num::NormalizedF32;
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, FillRule, LineJoin, Stroke};
 use krilla::surface::Surface;
@@ -95,6 +97,10 @@ impl Pdf {
         let mut page = self.document.start_page_with(settings);
         let mut surface = page.surface();
         surface.push_transform(&Transform::from_row(PT, 0.0, 0.0, PT, bleed * PT, bleed * PT));
+        let area = [-bleed, -bleed, scene.size[0] + bleed, scene.size[1] + bleed];
+        if scene.background != Color::WHITE {
+            draw(&mut surface, path_of(&rectangle(area)).as_slice(), Some(ink(scene.background)), None);
+        }
         for item in &scene.items {
             match item {
                 Item::Image { path, clip, fit, .. } => {
@@ -113,7 +119,23 @@ impl Pdf {
                     surface.pop();
                     surface.pop();
                 }
-                Item::Shapes { paths, stroke, fill } => {
+                // 透ける塗りでは、線を塗りで隠せないので、図形の外側だけに引く
+                Item::Shapes { paths, stroke, fill: Some(fill), opacity } if *opacity < 1.0 => {
+                    let Some(whole) = path_of(&paths.concat()) else { continue };
+                    let whole = [whole];
+                    if let Some((width, color)) = stroke {
+                        // 紙を覆う四角から図形を抜いた形で、1つずつ切り抜く
+                        let around = rectangle([-1e4, -1e4, 1e4, 1e4]);
+                        let holes: Vec<_> =
+                            paths.iter().filter_map(|p| path_of(&[around.as_slice(), p].concat())).collect();
+                        holes.iter().for_each(|p| surface.push_clip_path(p, &FillRule::EvenOdd));
+                        draw(&mut surface, &whole, None, Some(pen(*color, width * 2.0, LineJoin::Round)));
+                        holes.iter().for_each(|_| surface.pop());
+                    }
+                    let fill = Fill { opacity: normal(*opacity), rule: FillRule::NonZero, ..ink(*fill) };
+                    draw(&mut surface, &whole, Some(fill), None);
+                }
+                Item::Shapes { paths, stroke, fill, .. } => {
                     let paths: Vec<_> = paths.iter().filter_map(|p| path_of(p)).collect();
                     if let Some((width, color)) = stroke {
                         // 塗る図形の線は、内側の半分が塗りで隠れるぶん太く引く
@@ -125,11 +147,26 @@ impl Pdf {
                         draw(&mut surface, &paths, Some(ink(*color)), None);
                     }
                 }
-                Item::Glyphs { glyphs, text, color, outline } => {
-                    if let Some((width, color)) = outline {
-                        let paths: Vec<_> =
-                            glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect();
-                        draw(&mut surface, &paths, None, Some(pen(*color, width * 2.0, LineJoin::Round)));
+                Item::Glyphs { glyphs, text, color, outlines, shadow } => {
+                    let paths: Vec<_> = if outlines.is_empty() && shadow.is_none() {
+                        vec![]
+                    } else {
+                        glyph::paths(&scene.fonts.list, glyphs).iter().filter_map(|p| path_of(p)).collect()
+                    };
+                    let edge = |(width, color): (f32, Color)| Some(pen(color, width * 2.0, LineJoin::Round));
+                    if let Some(Shadow { offset: [x, y], color, opacity }) = *shadow {
+                        // 重なった所が濃くならないよう、まとめてから透かす
+                        surface.push_transform(&Transform::from_translate(x, y));
+                        surface.push_opacity(normal(opacity));
+                        if let Some((width, _)) = outlines.first() {
+                            draw(&mut surface, &paths, None, edge((*width, color)));
+                        }
+                        draw(&mut surface, &paths, Some(ink(color)), None);
+                        surface.pop();
+                        surface.pop();
+                    }
+                    for outline in outlines {
+                        draw(&mut surface, &paths, None, edge(*outline));
                     }
                     surface.set_stroke(None);
                     surface.set_fill(Some(ink(*color)));
@@ -197,6 +234,11 @@ fn paint(Color([r, g, b]): Color) -> krilla::paint::Paint {
 
 fn ink(color: Color) -> Fill {
     Fill { paint: paint(color), ..Fill::default() }
+}
+
+/// 0〜1に収めた濃さ
+fn normal(opacity: f32) -> NormalizedF32 {
+    NormalizedF32::new(opacity.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE)
 }
 
 fn pen(color: Color, width: f32, line_join: LineJoin) -> Stroke {

@@ -2,19 +2,21 @@
 
 use std::path::PathBuf;
 
+use crate::balloon::{Form, Toward};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point, Polygon};
-use crate::manuscript::{FacePart, Shape, Style, TailTo, WHOLE_PAGE, inside};
-use crate::scene::{Color, Glyph, Item, Scene, Segment};
+use crate::manuscript::{FacePart, NumberPosition, NumberSetup, Shape, Side, Style, TailTo, WHOLE_PAGE, inside};
+use crate::scene::{Color, Glyph, Item, Scene, Segment, Shadow};
 use crate::text::{Block, Face, Setting, Wrap, typeset};
 use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
 
 /// 1級の長さ（mm）
 pub const Q: f32 = 0.25;
-/// フキダシの線の太さ（mm）
-const OUTLINE: f32 = 0.5;
+/// ページ番号の大きさ（級）と、絵の上でも読めるようにするフチ（mm）
+const NUMBER_SIZE: f32 = 12.0;
+const NUMBER_OUTLINE: f32 = 0.5;
 
 /// 置き終わったコマ
 pub struct PlacedPanel {
@@ -26,30 +28,78 @@ pub struct PlacedPanel {
     pub keepout: Vec<(String, [f32; 4])>,
 }
 
+/// 文字の色と飾り
+#[derive(Debug, Clone)]
+pub struct Ink {
+    pub color: Color,
+    /// フチの、文字の縁からの太さと色。外側から順
+    pub outlines: Vec<(f32, Color)>,
+    pub shadow: Option<Shadow>,
+}
+
+impl Ink {
+    fn new(style: &Style) -> Self {
+        let (inner, outer) = (style.outline, style.outer_outline);
+        let outer = (outer > 0.0).then_some((inner + outer, style.outer_outline_color));
+        let inner = (inner > 0.0).then_some((inner, style.outline_color));
+        Self { color: style.color, outlines: outer.into_iter().chain(inner).collect(), shadow: style.shadow }
+    }
+}
+
+/// フキダシの塗りと線
+#[derive(Debug, Clone, Copy)]
+pub struct Skin {
+    pub fill: Color,
+    pub opacity: f32,
+    /// 線の太さと色
+    pub border: Option<(f32, Color)>,
+}
+
+/// 置き終わったページ番号
+pub struct PlacedNumber {
+    pub center: Point,
+    pub text: Block,
+    pub ink: Ink,
+}
+
+impl PlacedNumber {
+    /// 文字の範囲
+    pub(crate) fn area(&self) -> Polygon {
+        let ([x, y], w, h) = (self.center, self.text.width / 2.0, self.text.height / 2.0);
+        Polygon(vec![[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]])
+    }
+}
+
 /// 置き終わったフキダシ。位置と長さはページ上のmm
+#[derive(Clone)]
 pub struct PlacedBalloon {
     pub id: String,
     pub panel: String,
     pub shape: Shape,
+    /// 四角の、角の丸み
+    pub corner: f32,
     pub center: Point,
     /// 幅と高さの半分
     pub radius: Point,
     /// 文字の大きさ
     pub font_size: f32,
     pub text: Block,
-    pub color: Color,
-    /// 文字のフチの太さと色
-    pub outline: Option<(f32, Color)>,
+    pub ink: Ink,
+    pub skin: Skin,
     /// しっぽの先
     pub tip: Option<Point>,
-    /// しっぽの先を名前で書いたときの、相手の範囲 [左, 上, 右, 下]
-    pub toward: Option<[f32; 4]>,
+    /// しっぽの先を名前で書いたときの相手
+    pub toward: Option<Toward>,
 }
 
 impl PlacedBalloon {
     /// `p1/b1` の形の名前
     pub fn target(&self) -> String {
         format!("{}/{}", self.panel, self.id)
+    }
+
+    pub fn form(&self) -> Form {
+        Form { shape: self.shape, corner: self.corner }
     }
 
     /// 文字の範囲 [左, 上, 右, 下]
@@ -72,11 +122,14 @@ pub struct Arrangement {
     /// 枠線の太さ
     pub border: f32,
     pub border_color: Color,
-    pub balloon_border_color: Color,
+    /// 紙の色
+    pub background: Color,
     /// 紙の仕上がりの形。`panel = "page"` のフキダシの基準
     pub(crate) page: PanelShape,
     pub panels: Vec<PlacedPanel>,
     pub balloons: Vec<PlacedBalloon>,
+    /// ページ番号
+    pub number: Option<PlacedNumber>,
     pub fonts: Fonts,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -152,6 +205,8 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
     let [w, h] = setup.size;
     let whole = Polygon(vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
     let whole = PanelShape { clip: whole.clone(), frame: whole };
+    let line = setup.balloon_border_color.unwrap_or(setup.border_color);
+    let background = page.layout.background_color.unwrap_or(setup.background_color);
     let mut balloons = Vec::new();
     for b in &page.balloons {
         let panel = panels.iter().find(|p| p.id == b.panel);
@@ -163,9 +218,11 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         let size = style.size * Q * b.font_scale;
         let set = |wrap| {
             let [base, kanji, kana] = faces;
-            let (line_height, horizontal) = (style.line_height, b.horizontal);
-            typeset(&Setting { fonts: &fonts.list, base, kanji, kana, size, line_height, wrap, horizontal }, &b.text)
+            let (line_height, horizontal, spacing) = (style.line_height, b.horizontal, style.letter_spacing);
+            let fonts = &fonts.list;
+            typeset(&Setting { fonts, base, kanji, kana, size, line_height, wrap, horizontal, spacing }, &b.text)
         };
+        let form = Form { shape: b.shape, corner: style.corner_radius };
         let mut text = set(match b.wrap {
             // ナレーションと描き文字は、短ければ1行のほうが読みやすい
             None if matches!(b.shape, Shape::Box | Shape::None) => Wrap::Auto,
@@ -175,15 +232,15 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         });
         text.turn(b.angle);
         let radius = match b.size {
-            None => balloon::auto_radius(b.shape, &text, size),
+            None => balloon::auto_radius(form, &text, size),
             Some([w, h]) => {
                 let r = [w / 2.0, h / 2.0];
                 // 大きさが決まっているときは、収まる折り方を探す
-                if b.wrap.is_none() && !b.text.trim_end().contains('\n') && !balloon::contains(b.shape, r, &text) {
+                if b.wrap.is_none() && !b.text.trim_end().contains('\n') && !balloon::contains(form, r, &text) {
                     text = (3..=16)
                         .map(|n| set(Wrap::At(n)))
                         .chain([text])
-                        .min_by(|a, c| balloon::fullness(b.shape, r, a).total_cmp(&balloon::fullness(b.shape, r, c)))
+                        .min_by(|a, c| balloon::fullness(form, r, a).total_cmp(&balloon::fullness(form, r, c)))
                         .unwrap_or_default();
                 }
                 r
@@ -192,38 +249,52 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         let center = base.frame.at(b.at);
         let toward = match &b.tail_to {
             Some(TailTo::Keepout(label)) => {
-                panel.and_then(|p| p.keepout.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
+                let found = panel.and_then(|p| p.keepout.iter().find(|(l, _)| l == label));
+                found.map(|(_, rect)| Toward { rect: *rect, gap: b.tail_gap })
             }
             _ => None,
         };
         let tip = match b.tail_to {
             Some(TailTo::At(t)) => Some(base.frame.at(t)),
-            _ => toward.map(|rect| balloon::tip_before(b.shape, center, radius, rect, &base.clip)),
+            _ => toward.map(|to| balloon::tip_before(form, center, radius, to, &base.clip)),
         };
         balloons.push(PlacedBalloon {
             id: b.id.clone(),
             panel: b.panel.clone(),
             shape: b.shape,
+            corner: style.corner_radius,
             center,
             radius,
             font_size: size,
             text,
-            color: style.color,
-            outline: (style.outline > 0.0).then_some((style.outline, style.outline_color)),
+            ink: Ink::new(style),
+            skin: Skin {
+                fill: style.fill_color,
+                opacity: style.fill_opacity,
+                border: (style.border_width > 0.0).then(|| (style.border_width, style.border_color.unwrap_or(line))),
+            },
             tip,
             toward,
         });
     }
+
+    let number = match setup.page_number.as_ref().and_then(|n| n.setup()) {
+        Some(how) if page.layout.page_number && page.number > 0 => {
+            Some(number(project, page.number, &how, background, &mut fonts)?)
+        }
+        _ => None,
+    };
 
     let mut arrangement = Arrangement {
         size: setup.size,
         bleed: setup.bleed,
         border: setup.border,
         border_color: setup.border_color,
-        balloon_border_color: setup.balloon_border_color.unwrap_or(setup.border_color),
+        background,
         page: whole,
         panels,
         balloons,
+        number,
         fonts,
         diagnostics,
     };
@@ -232,6 +303,58 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
     // エラーを先に。同じ重さの中では、見つけた順のまま
     arrangement.diagnostics.sort_by_key(|d| d.severity);
     Ok(arrangement)
+}
+
+/// ページ番号を、下の余白の真ん中の高さに置く
+fn number(
+    project: &Project,
+    page: u32,
+    how: &NumberSetup,
+    background: Color,
+    fonts: &mut Fonts,
+) -> Result<PlacedNumber> {
+    /// 裁断のずれを見込み、文字を置かない幅（mm）
+    const SAFE: f32 = 3.0;
+    let (setup, styles) = (&project.book.page, &project.book.styles);
+    let style = match &how.style {
+        Some(name) => styles[name].clone(),
+        None => Style {
+            color: background.contrast(),
+            // 紙と同じ色なので、断ち切りの絵の上でだけ見える
+            outline: NUMBER_OUTLINE,
+            outline_color: background,
+            ..Style::plain(&styles["normal"].font, NUMBER_SIZE)
+        },
+    };
+    let [base, kanji, kana] = faces(&style, project, fonts)?;
+    let text = typeset(
+        &Setting {
+            fonts: &fonts.list,
+            base,
+            kanji,
+            kana,
+            size: style.size * Q,
+            line_height: style.line_height,
+            wrap: Wrap::Never,
+            horizontal: true,
+            spacing: style.letter_spacing,
+        },
+        &(page - 1).saturating_add(how.start).to_string(),
+    );
+    let ([w, h], margin) = (setup.size, &setup.margin);
+    let side = setup.first_side().of(page);
+    let left = match how.position {
+        NumberPosition::Center => None,
+        NumberPosition::Outer => Some(side == Side::Left),
+        NumberPosition::Inner => Some(side == Side::Right),
+    };
+    let (half, bottom) = (text.width / 2.0, h - SAFE - text.height / 2.0);
+    let x = match left {
+        None => w / 2.0,
+        Some(true) => margin.left.max(SAFE) + half,
+        Some(false) => w - margin.right.max(SAFE) - half,
+    };
+    Ok(PlacedNumber { center: [x, (h - margin.bottom / 2.0).min(bottom)], text, ink: Ink::new(&style) })
 }
 
 /// 英数字、漢字、かなの書体
@@ -263,7 +386,7 @@ pub struct Guides {
 
 /// 配置からシーンを作る
 pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
-    let marks = overlay::items(&mut a, guides)?;
+    let marks = overlay::marks(&mut a, guides)?;
     let mut items = Vec::new();
     for p in &a.panels {
         if let Some((path, fit)) = &p.image {
@@ -272,21 +395,28 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     }
     let borders: Vec<_> = a.panels.iter().filter(|p| p.border).map(|p| outline(&p.shape.clip.0)).collect();
     if a.border > 0.0 && !borders.is_empty() {
-        items.push(Item::Shapes { paths: borders, stroke: Some((a.border, a.border_color)), fill: None });
+        items.push(Item::Shapes { paths: borders, stroke: Some((a.border, a.border_color)), fill: None, opacity: 1.0 });
     }
+    items.extend(marks.under);
     for b in a.balloons {
-        if let Some(body) = balloon::body(b.shape, b.center, b.radius) {
-            let tail = b.tip.and_then(|tip| balloon::tail(b.shape, b.center, b.radius, tip));
+        if let Some(body) = balloon::body(b.form(), b.center, b.radius) {
+            let tail = b.tip.and_then(|tip| balloon::tail(b.form(), b.center, b.radius, tip));
             let paths = std::iter::once(body).chain(tail.into_iter().flatten()).collect();
-            let stroke = Some((OUTLINE, a.balloon_border_color));
-            items.push(Item::Shapes { paths, stroke, fill: Some(Color::WHITE) });
+            let Skin { fill, opacity, border } = b.skin;
+            items.push(Item::Shapes { paths, stroke: border, fill: Some(fill), opacity });
         }
-        let [x, y] = b.center;
-        let glyphs = b.text.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + x, g.origin[1] + y], ..*g }).collect();
-        items.push(Item::Glyphs { glyphs, text: b.text.text, color: b.color, outline: b.outline });
+        items.push(letters(b.center, b.text, b.ink));
     }
-    items.extend(marks);
-    Ok(Scene { size: a.size, bleed: a.bleed, items, fonts: a.fonts, diagnostics: a.diagnostics })
+    items.extend(a.number.map(|n| letters(n.center, n.text, n.ink)));
+    items.extend(marks.over);
+    let Arrangement { size, bleed, background, fonts, diagnostics, .. } = a;
+    Ok(Scene { size, bleed, background, items, fonts, diagnostics })
+}
+
+/// `center` を中心に置いた文字
+fn letters([x, y]: Point, text: Block, ink: Ink) -> Item {
+    let glyphs = text.glyphs.iter().map(|g| Glyph { origin: [g.origin[0] + x, g.origin[1] + y], ..*g }).collect();
+    Item::Glyphs { glyphs, text: text.text, color: ink.color, outlines: ink.outlines, shadow: ink.shadow }
 }
 
 pub fn outline(points: &[Point]) -> Vec<Segment> {
