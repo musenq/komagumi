@@ -27,7 +27,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 ## 配布
 
-`Cargo.toml` の版を上げてコミットし、`v0.1.0` のように同じ版のタグをプッシュすると、`.github/workflows/release.yml` がReleasesに下書きを作る。公開は人が行う。タグなしで手動で動かすと、ファイルを作って試すだけ。中身と確かめ方は `dist/package.sh`。
+`Cargo.toml` と `docs/manual.md` の版を上げてコミットし、`v0.1.0` のように同じ版のタグをプッシュすると、`.github/workflows/release.yml` がReleasesに下書きを作る。公開は人が行う。タグなしで手動で動かすと、ファイルを作って試すだけ。中身と確かめ方は `dist/package.sh`。
 
 ライブラリを足して `dist/about.toml` にないライセンスで止まったら、同梱してよいか確かめてから足す。
 

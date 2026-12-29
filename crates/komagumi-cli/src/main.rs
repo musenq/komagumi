@@ -21,7 +21,7 @@ use work::UsedFonts;
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
 #[derive(Parser)]
-#[command(version, about)]
+#[command(name = "komagumi", version, about)]
 struct Cli {
     /// 作品フォルダ
     #[arg(short, long, global = true, default_value = ".")]
@@ -374,6 +374,9 @@ fn record_fonts(root: &Path) -> anyhow::Result<bool> {
 fn new(dir: &Path) -> anyhow::Result<()> {
     work::create(dir)?;
     println!("{} に作品を作りました", dir.display());
-    println!("次は: komagumi -p {} render 1", dir.display());
+    // 空白のある名前でも、そのまま貼って動くようにする
+    let dir = dir.display().to_string();
+    let dir = if dir.contains(char::is_whitespace) { format!("\"{dir}\"") } else { dir };
+    println!("次は: komagumi -p {dir} render");
     Ok(())
 }

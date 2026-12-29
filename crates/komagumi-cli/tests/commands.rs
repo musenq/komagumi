@@ -198,6 +198,8 @@ fn the_manual_makes_a_page() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manual = read(&repository.join("docs/manual.md")).replace("\r\n", "\n");
     let blocks: Vec<&str> = manual.split("```toml\n").skip(1).map(|rest| rest.split("```").next().unwrap()).collect();
+    let version = String::from_utf8(Work::new("version").run(&["--version"]).stdout).unwrap();
+    assert!(manual.contains(&format!("`{}`", version.trim())), "説明書の版の表示と違う: {version}");
     let [panels, balloons, fixed] = blocks[..] else { panic!("手順のTOMLは3つのはず: {}", blocks.len()) };
 
     let work = Work::new("manual");
