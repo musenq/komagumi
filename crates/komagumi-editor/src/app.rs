@@ -7,11 +7,13 @@ use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Color32, Event, Key, Modifiers, Rect, RichText, ViewportCommand, pos2, vec2};
 use komagumi_core::Diagnostic;
 use komagumi_core::diagnostic::Severity;
+use komagumi_core::edit::Edit;
 use komagumi_core::history::{self, Neighbors, Step, Target};
 use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_render::Rendered;
 
 use crate::editing::{Editing, Problem, Synced};
+use crate::fixing;
 use crate::ime::{FILTER, Ime};
 use crate::loader::{Book, Change, Draft, Kind, Mark, PageView, Picture, Update};
 use crate::worker::{Request, Worker};
@@ -64,6 +66,8 @@ struct Work {
     /// 変換が終わったら保存する
     save_later: bool,
     neighbors: Neighbors,
+    /// 選んだ直し方。書きかけを保存したときは、検査し直すまで待つ
+    fixing: Option<(u32, Edit)>,
     /// 元に戻せなかった理由など
     notice: Option<String>,
     /// 保存できないまま閉じようとした
@@ -82,6 +86,10 @@ struct PageState {
     /// 原稿を読めず、前の絵を出している
     stale: bool,
     diagnostics: Vec<Diagnostic>,
+    /// 検査した原稿の版
+    version: String,
+    /// 検査する前に受け取っていた、最後の頼みの番号
+    seen: u64,
 }
 
 impl PageState {
@@ -126,6 +134,7 @@ impl App {
             since: 0,
             save_later: false,
             neighbors: Neighbors::default(),
+            fixing: None,
             notice: None,
             closing: false,
         });
@@ -222,7 +231,10 @@ impl Work {
                     }
                     self.book = Some(book);
                 }
-                Update::Page(page) => self.receive_page(ctx, *page),
+                Update::Page(page) => {
+                    self.receive_page(ctx, *page);
+                    self.fix_now();
+                }
                 Update::Picture(picture) => self.receive_picture(ctx, &picture),
                 Update::History(page, neighbors) => {
                     if page == self.selected {
@@ -236,6 +248,8 @@ impl Work {
     fn receive_page(&mut self, ctx: &egui::Context, page: PageView) {
         let state = self.pages.entry(page.number).or_default();
         state.diagnostics = page.diagnostics;
+        state.version = page.version;
+        state.seen = page.seen;
         state.stale = page.drawn.is_none();
         let Some(drawn) = page.drawn else { return };
         state.size = drawn.size;
@@ -347,6 +361,29 @@ impl Work {
         }
         let done = history::travel(&self.root, Target::Page(self.selected), None, step);
         self.notice = done.err().map(|e| e.to_string());
+        self.rescan();
+    }
+
+    /// 検査結果の候補を使って直す
+    fn fix(&mut self, ctx: &egui::Context, page: u32, edit: Edit) {
+        self.notice = None;
+        if self.save(ctx) {
+            self.fixing = Some((page, edit));
+            self.fix_now();
+        }
+    }
+
+    /// 選んだ直し方を使う。今の原稿を検査した結果に、同じ候補がまだあるときだけ直す
+    fn fix_now(&mut self) {
+        let Some((page, edit)) = &self.fixing else { return };
+        let Some(state) = self.pages.get(page).filter(|s| s.seen >= self.since) else { return };
+        let done = if state.diagnostics.iter().any(|d| d.fixes.contains(edit)) {
+            fixing::apply(&self.root, *page, &state.version, edit)
+        } else {
+            Err(fixing::CHANGED.into())
+        };
+        self.notice = done.err();
+        self.fixing = None;
         self.rescan();
     }
 
@@ -537,7 +574,7 @@ impl Work {
             ui.label(RichText::new("検査結果").strong());
             ui.label(format!("エラー {errors}件、注意 {warnings}件"));
         });
-        let mut clicked = None;
+        let (mut clicked, mut chosen) = (None, None);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             // エラーを先に出す
             for severity in [Severity::Error, Severity::Warning] {
@@ -561,10 +598,25 @@ impl Work {
                                 clicked = Some((*number, d.target.clone()));
                             }
                         });
+                        if picked && !d.fixes.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_space(48.0);
+                                for fix in &d.fixes {
+                                    let button = ui.button(fixing::label(fix));
+                                    if button.on_hover_text("押すとすぐに直します。「元に戻す」で戻せます").clicked()
+                                    {
+                                        chosen = Some((*number, fix.clone()));
+                                    }
+                                }
+                            });
+                        }
                     }
                 }
             }
         });
+        if let Some((number, edit)) = chosen {
+            self.fix(ui.ctx(), number, edit);
+        }
         if let Some((number, target)) = clicked {
             let same = self.picked.as_ref() == Some(&(number, target.clone()));
             if self.leave(ui.ctx()) {
@@ -1048,6 +1100,32 @@ mod tests {
         assert_eq!(s.work().picked, Some((2, "p2/b2".into())));
         assert_eq!((s.work().selected, s.editing().text.as_str()), (2, "こんにちは"));
         assert!(page(&s.app, 2).rect_of("p2/b2").is_some());
+    }
+
+    #[test]
+    fn chosen_fix_is_applied_after_the_text_is_saved() {
+        let work = testing::Work::new("fix");
+        work.write("pages/001.toml", &PAGE.replace("id = \"b2\"", "id = \"b2\"\nfont_scale = 0.4"));
+        let mut s = Screen::new(&work);
+        let fix = page(&s.app, 1).diagnostics[0].fixes[0].clone();
+        s.edit(1, "p1/b1");
+        s.write("！");
+        let ctx = s.ctx.clone();
+        s.app.work.as_mut().unwrap().fix(&ctx, 1, fix.clone());
+        s.until(|a| page(a, 1).diagnostics.is_empty());
+        let saved = file(&work, 1);
+        assert!(saved.contains("おはよう！") && !saved.contains("font_scale = 0.4"), "{saved}");
+        assert_eq!(s.work().notice, None);
+        // 直した場所は強調する
+        s.until(|a| page(a, 1).changes.iter().any(|c| c.target == "p2/b2"));
+        // もう候補にない直し方は使わない
+        s.app.work.as_mut().unwrap().fix(&ctx, 1, fix);
+        assert_eq!(file(&work, 1), saved);
+        assert!(s.work().notice.is_some());
+        // 直したぶんだけを戻せる
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        s.until(|a| !page(a, 1).diagnostics.is_empty());
+        assert!(file(&work, 1).contains("おはよう！"));
     }
 
     #[test]

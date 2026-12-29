@@ -484,7 +484,10 @@ fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32, hang: bool) -> V
             // 最後の行は、短くてもよいが、長くはしない
             let short = (target - line).powi(2) * if end == n && line < target { 0.5 } else { 1.0 };
             // 「う。」のように、最後に1文字だけ残さない
-            let orphan = if end == n && start > 0 && letters(&units[start..]) < 2 { ORPHAN } else { 0.0 };
+            let rest = end == n && start > 0 && letters(&units[start..]) < 2;
+            // 「……」だけの行も作らない
+            let marks = end < n && letters(&units[start..blank]) == 0;
+            let orphan = if rest || marks { ORPHAN } else { 0.0 };
             let score = best[start].0 + short + penalty + orphan + inside;
             if score < best[end].0 {
                 best[end] = (score, start);
@@ -889,6 +892,17 @@ pub(crate) mod tests {
             "明日の七時、/校門に集合。/一分でも遅れたら/先に行く",
         ] {
             assert_eq!(in_balloon(&expected.replace('/', "")), expected);
+        }
+    }
+
+    #[test]
+    fn a_line_is_not_made_of_marks_alone() {
+        assert_eq!(in_balloon("……やっぱり、ここにいたね"), "……やっぱり、/ここに/いたね");
+        for text in
+            ["――そうして二人は帰りました", "……でも、本当はずっと待っていたんだ……", "えっ……まさか、あの人だったの!?"]
+        {
+            let lines = in_balloon(text);
+            assert!(lines.split('/').all(|l| l.chars().any(|c| !NOT_AT_START.contains(c))), "{lines}");
         }
     }
 

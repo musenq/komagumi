@@ -1905,6 +1905,7 @@ dependencies = [
  "komagumi-core",
  "komagumi-render",
  "rfd",
+ "serde_json",
 ]
 
 [[package]]

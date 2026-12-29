@@ -48,6 +48,8 @@ pub struct PageView {
     pub number: u32,
     /// 読む前に受け取っていた、最後の頼みの番号
     pub seen: u64,
+    /// 読んだ原稿の版。ファイルを読めないときは空
+    pub version: String,
     /// 絵と置いたもの。原稿を読めないときはない
     pub drawn: Option<Drawn>,
     pub diagnostics: Vec<Diagnostic>,
@@ -272,10 +274,11 @@ fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, dra
     // 描いている間に変わったファイルは、次に調べたときに気づけるよう、描く前の値を覚える
     known.stamp = page_stamp(project, source.as_deref().ok(), &known.files);
 
-    let unreadable = |e| PageView { number, seen: 0, drawn: None, diagnostics: vec![Diagnostic::unreadable(&e)] };
+    let version = source.as_deref().map(edit::version).unwrap_or_default();
+    let view = |drawn, diagnostics| PageView { number, seen: 0, version, drawn, diagnostics };
     let (placed, page) = match source.and_then(|s| place(project, number, &s, draft)) {
         Ok(found) => found,
-        Err(e) => return unreadable(e),
+        Err(e) => return view(None, vec![Diagnostic::unreadable(&e)]),
     };
     let marks = marks(&placed, &page);
     let mut changes = known.marks.as_ref().map(|old| compare(old, &marks)).unwrap_or_default();
@@ -284,22 +287,17 @@ fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, dra
     let mut diagnostics = placed.diagnostics.clone();
     let scene = match compose::scene(placed, false) {
         Ok(scene) => scene,
-        Err(e) => return unreadable(e),
+        Err(e) => return view(None, vec![Diagnostic::unreadable(&e)]),
     };
     match draw(&scene, number, dpi, draft.is_none()) {
         Ok((thumb, picture)) => {
             known.marks = Some(marks.clone());
-            PageView {
-                number,
-                seen: 0,
-                drawn: Some(Drawn { size: scene.size, thumb, picture, marks, changes }),
-                diagnostics,
-            }
+            view(Some(Drawn { size: scene.size, thumb, picture, marks, changes }), diagnostics)
         }
         Err(e) => {
             let hint = "画像を開けるか確かめて、書き出し直してください";
             diagnostics.insert(0, Diagnostic::new(Rule::ImageUnreadable, "page", e.to_string(), hint));
-            PageView { number, seen: 0, drawn: None, diagnostics }
+            view(None, diagnostics)
         }
     }
 }

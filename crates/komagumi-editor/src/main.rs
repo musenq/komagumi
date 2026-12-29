@@ -3,6 +3,7 @@
 
 mod app;
 mod editing;
+mod fixing;
 mod ime;
 mod loader;
 #[cfg(test)]
