@@ -16,7 +16,7 @@ use komagumi_core::{Diagnostic, Page, Project, Result, Scene, arrange};
 use komagumi_render::{Area, Cache, Options, Rendered, render, render_with};
 
 /// 一覧に並べる小さい絵の解像度
-const THUMB_DPI: f32 = 40.0;
+const THUMB_DPI: f32 = 60.0;
 
 /// 画面に知らせること
 pub enum Update {

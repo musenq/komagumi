@@ -29,8 +29,11 @@ const WARNING: Color32 = Color32::from_rgb(170, 110, 0);
 const CHANGED: Color32 = Color32::from_rgb(230, 120, 0);
 const PICKED: Color32 = Color32::from_rgb(40, 110, 220);
 
-/// 一覧の絵の幅
-const THUMB: f32 = 96.0;
+/// 一覧の幅の、初めの値と範囲
+const LIST: f32 = 136.0;
+const LIST_RANGE: [f32; 2] = [90.0, 420.0];
+/// 一覧の絵の右に空ける、スクロールバーのぶん
+const BAR: f32 = 14.0;
 /// ページの周りの余白（mm）
 const MARGIN: f32 = 4.0;
 /// 大きい絵の解像度の範囲と刻み。拡大の途中で何度も描き直さないよう、粗く刻む
@@ -238,7 +241,11 @@ impl Work {
                 ui.colored_label(ERROR, error);
             });
         }
-        egui::Panel::left("pages").resizable(false).exact_size(THUMB + 40.0).show(ui, |ui| self.list(ui));
+        egui::Panel::left("pages")
+            .resizable(true)
+            .default_size(LIST)
+            .size_range(LIST_RANGE[0]..=LIST_RANGE[1])
+            .show(ui, |ui| self.list(ui));
         egui::Panel::right("text").resizable(true).default_size(260.0).show(ui, |ui| self.words(ui, ime));
         egui::Panel::bottom("check").resizable(true).default_size(150.0).show(ui, |ui| self.results(ui));
         egui::CentralPanel::default().show(ui, |ui| self.page(ui));
@@ -672,11 +679,12 @@ impl Work {
         let mut clicked = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(6.0);
+            let width = (ui.available_width() - BAR).max(20.0);
             for number in numbers {
                 let state = self.pages.get(&number);
                 let selected = number == self.selected;
                 let [w, h] = state.map(|s| s.size).filter(|s| s[0] > 0.0).unwrap_or([182.0, 257.0]);
-                let size = vec2(THUMB, THUMB * h / w);
+                let size = vec2(width, width * h / w);
                 let response = ui
                     .vertical(|ui| {
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -1497,6 +1505,29 @@ mod tests {
         s.drag([x, y], [0.5, 0.0]);
         s.until(|a| page(a, 1).fresh());
         assert_eq!(file(&work, 1), PAGE);
+    }
+
+    #[test]
+    fn page_list_can_be_widened() {
+        let work = testing::Work::new("list");
+        let mut s = Screen::new(&work);
+        // 一覧の端は、ページを出す範囲の中央の動きから分かる
+        let middle = |s: &Screen| s.at(s.work().visible.center().into()).x;
+        let start = middle(&s);
+        let edge = |s: &Screen| LIST + (middle(s) - start) * 2.0;
+        for (by, expected) in [(100.0, LIST + 100.0), (900.0, LIST_RANGE[1]), (-900.0, LIST_RANGE[0])] {
+            let from = pos2(edge(&s), 400.0);
+            s.send(vec![Event::PointerMoved(from)]);
+            s.button(from, true);
+            let to = from + vec2(by, 0.0);
+            s.send(vec![Event::PointerMoved(to)]);
+            s.button(to, false);
+            // 離したあとも、絵の大きさに押されて動かない
+            for _ in 0..5 {
+                s.send(vec![]);
+            }
+            assert!((edge(&s) - expected).abs() < 3.0, "{by}: {} != {expected}", edge(&s));
+        }
     }
 
     #[test]
