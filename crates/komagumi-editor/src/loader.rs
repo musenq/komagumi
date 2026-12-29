@@ -1,0 +1,443 @@
+//! 作品を読んで描く。ファイルが変わったら、変わったページだけを読み直す。作品には何も書かない。
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use komagumi_core::compose::{self, Arrangement};
+use komagumi_core::diagnostic::Rule;
+use komagumi_core::lock::LOCK_FILE;
+use komagumi_core::manuscript::{BOOK_FILE, Direction};
+use komagumi_core::{Diagnostic, Project, Scene, arrange};
+use komagumi_render::{Area, Options, Rendered, render};
+
+/// 一覧に並べる小さい絵の解像度
+const THUMB_DPI: f32 = 40.0;
+
+/// 画面に知らせること
+pub enum Update {
+    Book(Book),
+    Page(Box<PageView>),
+    Picture(Picture),
+}
+
+/// 作品全体。`komagumi.toml` かページの並びが変わるたびに届く
+pub struct Book {
+    pub title: String,
+    pub rtl: bool,
+    pub pages: Vec<u32>,
+    /// `komagumi.toml` を読めない理由。このときページは前のまま
+    pub error: Option<String>,
+}
+
+pub struct PageView {
+    pub number: u32,
+    /// 絵と置いたもの。原稿を読めないときはない
+    pub drawn: Option<Drawn>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub struct Drawn {
+    /// 仕上がりの大きさ（mm）
+    pub size: [f32; 2],
+    pub thumb: Rendered,
+    /// 見ているページなら、大きい絵も一緒に渡す。絵と印がずれて見えないようにするため
+    pub picture: Option<Picture>,
+    /// 下から描く順
+    pub marks: Vec<Mark>,
+    /// 前に読んだときから変わったもの。初めて読んだときは空
+    pub changes: Vec<Change>,
+}
+
+pub struct Picture {
+    pub page: u32,
+    pub image: Rendered,
+}
+
+/// 置いたコマかフキダシ
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    /// 検査結果の対象と同じ名前。コマは `p1`、フキダシは `p1/b1`
+    pub target: String,
+    /// ページ上のmmで [左, 上, 右, 下]
+    pub rect: [f32; 4],
+    /// セリフ
+    pub text: Option<String>,
+    /// 見た目が変わると変わる値
+    look: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub target: String,
+    /// 消えたものは、前にあった場所
+    pub rect: [f32; 4],
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// 1ページについて覚えておくこと
+#[derive(Default)]
+struct Known {
+    stamp: u64,
+    /// 原稿のほかに、絵に関わるファイル
+    files: Vec<PathBuf>,
+    /// 最後に読めたときに置いたもの
+    marks: Option<Vec<Mark>>,
+}
+
+pub struct Loader {
+    root: PathBuf,
+    project: Option<Project>,
+    book_stamp: Option<u64>,
+    known: BTreeMap<u32, Known>,
+    /// 読み直すページ
+    dirty: BTreeSet<u32>,
+    /// 見ているページと、必要な解像度
+    view: Option<(u32, f32)>,
+    /// 大きい絵を描き直すか
+    redraw: bool,
+}
+
+impl Loader {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            project: None,
+            book_stamp: None,
+            known: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            view: None,
+            redraw: false,
+        }
+    }
+
+    pub fn look_at(&mut self, page: u32, dpi: f32) {
+        self.redraw |= self.view != Some((page, dpi));
+        self.view = Some((page, dpi));
+    }
+
+    /// ファイルの変化を調べる。作品全体が変わっていたら返す
+    pub fn scan(&mut self) -> Option<Update> {
+        let stamp = book_stamp(&self.root);
+        let changed = self.book_stamp.replace(stamp) != Some(stamp);
+        let update = changed.then(|| Update::Book(self.open()));
+        if let Some(project) = &self.project {
+            for (n, known) in &self.known {
+                if known.stamp != page_stamp(project, *n, &known.files) {
+                    self.dirty.insert(*n);
+                }
+            }
+        }
+        update
+    }
+
+    fn open(&mut self) -> Book {
+        let opened = Project::open(&self.root).and_then(|p| p.page_numbers().map(|n| (p, n)));
+        let error = match opened {
+            Ok((project, numbers)) => {
+                self.known.retain(|n, _| numbers.contains(n));
+                self.dirty.retain(|n| numbers.contains(n));
+                for n in numbers {
+                    self.known.entry(n).or_insert_with(|| {
+                        self.dirty.insert(n);
+                        Known::default()
+                    });
+                }
+                self.project = Some(project);
+                None
+            }
+            Err(e) => Some(e.to_string()),
+        };
+        let setup = self.project.as_ref().map(|p| &p.book);
+        Book {
+            title: setup.map(|b| b.title.clone()).unwrap_or_default(),
+            rtl: setup.is_none_or(|b| b.page.direction == Direction::Rtl),
+            pages: self.known.keys().copied().collect(),
+            error,
+        }
+    }
+
+    /// 残っている仕事を1つ進める。見ているページを先にする
+    pub fn step(&mut self) -> Option<Update> {
+        let project = self.project.as_ref()?;
+        let viewed = self.view.filter(|(n, _)| self.known.contains_key(n));
+        let next = viewed.map(|v| v.0).filter(|n| self.dirty.contains(n));
+        if next.is_none()
+            && let Some((page, dpi)) = viewed
+            && std::mem::take(&mut self.redraw)
+        {
+            // 読めない原稿は、ページを読んだときに知らせてある
+            let scene = project.page(page).and_then(|p| compose::compose(project, &p)).ok()?;
+            let image = render(&scene, Options { dpi, area: Area::Trim }).ok()?;
+            return Some(Update::Picture(Picture { page, image }));
+        }
+        let number = next.or_else(|| self.dirty.first().copied())?;
+        self.dirty.remove(&number);
+        let dpi = viewed.filter(|v| v.0 == number).map(|v| v.1);
+        let known = self.known.get_mut(&number)?;
+        let page = load(project, number, known, dpi);
+        if dpi.is_some() {
+            self.redraw = false;
+        }
+        Some(Update::Page(Box::new(page)))
+    }
+
+    pub fn busy(&self) -> bool {
+        let redraw = self.redraw && self.view.is_some_and(|(n, _)| self.known.contains_key(&n));
+        self.project.is_some() && (redraw || !self.dirty.is_empty())
+    }
+}
+
+fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>) -> PageView {
+    let page = project.page(number);
+    if let Ok(page) = &page {
+        known.files = page.panels.iter().filter_map(|p| Some(project.root.join(p.image.as_ref()?))).collect();
+    }
+    // 描いている間に変わったファイルは、次に調べたときに気づけるよう、描く前の値を覚える
+    known.stamp = page_stamp(project, number, &known.files);
+
+    let placed = match page.and_then(|p| arrange(project, &p)) {
+        Ok(a) => a,
+        Err(e) => return PageView { number, drawn: None, diagnostics: vec![Diagnostic::unreadable(&e)] },
+    };
+    let marks = marks(&placed);
+    let changes = known.marks.as_ref().map(|old| compare(old, &marks)).unwrap_or_default();
+    let mut diagnostics = placed.diagnostics.clone();
+    let scene = match compose::scene(placed, false) {
+        Ok(scene) => scene,
+        Err(e) => return PageView { number, drawn: None, diagnostics: vec![Diagnostic::unreadable(&e)] },
+    };
+    match draw(&scene, number, dpi) {
+        Ok((thumb, picture)) => {
+            known.marks = Some(marks.clone());
+            PageView { number, drawn: Some(Drawn { size: scene.size, thumb, picture, marks, changes }), diagnostics }
+        }
+        Err(e) => {
+            let hint = "画像を開けるか確かめて、書き出し直してください";
+            diagnostics.insert(0, Diagnostic::new(Rule::ImageUnreadable, "page", e.to_string(), hint));
+            PageView { number, drawn: None, diagnostics }
+        }
+    }
+}
+
+fn draw(scene: &Scene, page: u32, dpi: Option<f32>) -> Result<(Rendered, Option<Picture>), komagumi_render::Error> {
+    let draw = |dpi| render(scene, Options { dpi, area: Area::Trim });
+    let picture = dpi.map(|dpi| draw(dpi).map(|image| Picture { page, image })).transpose()?;
+    Ok((draw(THUMB_DPI)?, picture))
+}
+
+fn marks(a: &Arrangement) -> Vec<Mark> {
+    let panels = a.panels.iter().map(|p| {
+        let image = p.image.as_ref().map(|(path, fit)| (file_stamp(path), *fit));
+        Mark {
+            target: p.id.clone(),
+            rect: p.shape.clip.bounds(),
+            text: None,
+            look: hash(&format!("{:?}", (&p.shape.clip, p.border, image))),
+        }
+    });
+    let balloons = a.balloons.iter().map(|b| {
+        let ([l, t, r, bottom], [x, y], [w, h]) = (b.text_rect(), b.center, b.radius);
+        let glyphs: Vec<_> =
+            b.text.glyphs.iter().map(|g| (&a.fonts.list[g.font].name, g.id, g.origin, g.matrix)).collect();
+        Mark {
+            target: b.target(),
+            // 描き文字は、形がなくても文字の範囲がある
+            rect: [l.min(x - w), t.min(y - h), r.max(x + w), bottom.max(y + h)],
+            text: Some(b.text.line_texts.concat()),
+            look: hash(&format!("{:?}", (b.shape, b.center, b.radius, b.tip, b.outline, glyphs))),
+        }
+    });
+    panels.chain(balloons).collect()
+}
+
+fn compare(old: &[Mark], new: &[Mark]) -> Vec<Change> {
+    let find = |marks: &[Mark], target: &str| marks.iter().position(|m| m.target == target);
+    let change = |m: &Mark, kind| Change { target: m.target.clone(), rect: m.rect, kind };
+    let removed = old.iter().filter(|m| find(new, &m.target).is_none()).map(|m| change(m, Kind::Removed));
+    let rest = new.iter().filter_map(|m| match find(old, &m.target) {
+        None => Some(change(m, Kind::Added)),
+        Some(i) => (old[i].look != m.look).then(|| change(m, Kind::Changed)),
+    });
+    rest.chain(removed).collect()
+}
+
+fn hash(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 中身を読まずに、書き換えられたかを見分ける
+fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// `komagumi.toml` かページの並びが変わると変わる値
+fn book_stamp(root: &Path) -> u64 {
+    let mut names: Vec<_> =
+        std::fs::read_dir(root.join("pages")).into_iter().flatten().filter_map(|e| Some(e.ok()?.file_name())).collect();
+    names.sort_unstable();
+    hash(&(std::fs::read(root.join(BOOK_FILE)).ok(), names))
+}
+
+/// ページの絵に関わるものが変わると変わる値
+fn page_stamp(project: &Project, number: u32, files: &[PathBuf]) -> u64 {
+    let styles = project.book.styles.values();
+    let fonts = styles.flat_map(|s| {
+        let parts = [&s.kanji, &s.kana].into_iter().flatten().filter_map(|p| p.font.as_ref());
+        std::iter::once(&s.font).chain(parts)
+    });
+    let fonts: Vec<_> = fonts.map(|f| file_stamp(&project.root.join(f))).collect();
+    let files: Vec<_> = files.iter().map(|f| file_stamp(f)).collect();
+    let texts = [project.page_path(number), project.root.join(LOCK_FILE)].map(|p| std::fs::read(p).ok());
+    hash(&(texts, fonts, files, format!("{:?}", project.book)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::testing::{PAGE, Work};
+
+    /// 変化を調べ、仕事がなくなるまで進める
+    fn settle(loader: &mut Loader) -> (Option<Book>, Vec<PageView>, Vec<Picture>) {
+        let (mut book, mut pages, mut pictures) = (None, vec![], vec![]);
+        let mut take = |u| match u {
+            Update::Book(b) => book = Some(b),
+            Update::Page(p) => pages.push(*p),
+            Update::Picture(p) => pictures.push(p),
+        };
+        if let Some(u) = loader.scan() {
+            take(u);
+        }
+        while loader.busy() {
+            if let Some(u) = loader.step() {
+                take(u);
+            }
+        }
+        (book, pages, pictures)
+    }
+
+    fn changes(page: &PageView) -> Vec<(&str, Kind)> {
+        page.drawn.as_ref().unwrap().changes.iter().map(|c| (c.target.as_str(), c.kind)).collect()
+    }
+
+    #[test]
+    fn viewed_page_comes_first() {
+        let work = Work::new("first");
+        let mut loader = Loader::new(work.0.clone());
+        loader.look_at(2, 60.0);
+        let (book, pages, pictures) = settle(&mut loader);
+        let book = book.unwrap();
+        assert_eq!((book.title.as_str(), book.pages.as_slice(), book.error), ("試し", &[1, 2][..], None));
+        assert_eq!(pages.iter().map(|p| p.number).collect::<Vec<_>>(), [2, 1]);
+        // 見ているページの大きい絵は、ページと一緒に届く
+        assert!(pages[0].drawn.as_ref().unwrap().picture.is_some());
+        assert!(pages[1].drawn.as_ref().unwrap().picture.is_none());
+        assert!(pictures.is_empty());
+        assert!(changes(&pages[0]).is_empty());
+        // 何も変わらなければ、何もしない
+        let (book, pages, _) = settle(&mut loader);
+        assert!(book.is_none() && pages.is_empty());
+    }
+
+    #[test]
+    fn only_the_changed_page_is_read_again() {
+        let work = Work::new("changed");
+        let mut loader = Loader::new(work.0.clone());
+        settle(&mut loader);
+        let added = "[[balloon]]\nid = \"b3\"\npanel = \"p2\"\nat = [0.2, 0.2]\ntext = \"や\"\n";
+        let edited = PAGE.replace("おはよう", "おやすみ").replace("id = \"b2\"", "id = \"b9\"") + added;
+        work.write("pages/001.toml", &edited);
+        let (book, pages, _) = settle(&mut loader);
+        assert!(book.is_none());
+        assert_eq!(pages.len(), 1);
+        let expected =
+            [("p1/b1", Kind::Changed), ("p2/b9", Kind::Added), ("p2/b3", Kind::Added), ("p2/b2", Kind::Removed)];
+        assert_eq!(changes(&pages[0]), expected);
+        // 見た目が変わらない書き換えは、変わった場所にしない
+        work.write("pages/001.toml", &format!("# メモ\n{edited}"));
+        assert!(changes(&settle(&mut loader).1[0]).is_empty());
+    }
+
+    #[test]
+    fn broken_page_is_compared_with_the_last_good_one() {
+        let work = Work::new("broken");
+        let mut loader = Loader::new(work.0.clone());
+        settle(&mut loader);
+        work.write("pages/002.toml", "schema = ");
+        let pages = settle(&mut loader).1;
+        assert!(pages[0].drawn.is_none());
+        assert_eq!(pages[0].diagnostics[0].rule, Rule::InvalidManuscript);
+        work.write("pages/002.toml", &PAGE.replace("こんにちは", "こんばんは"));
+        assert_eq!(changes(&settle(&mut loader).1[0]), [("p2/b2", Kind::Changed)]);
+    }
+
+    #[test]
+    fn book_and_page_list_are_followed() {
+        let work = Work::new("book");
+        let mut loader = Loader::new(work.0.clone());
+        settle(&mut loader);
+        // 書き間違いの間は、前のページを残す
+        work.write(BOOK_FILE, "schema = 1\ntitle = ");
+        let (book, pages, _) = settle(&mut loader);
+        let book = book.unwrap();
+        assert!(book.error.is_some() && book.pages == [1, 2] && pages.is_empty());
+        // 書体を変えると、全部のページが変わる
+        work.write(BOOK_FILE, "schema = 1\ntitle = \"試し\"\n[styles.normal]\nfont = \"gothic\"\nsize = 20\n");
+        let (book, pages, _) = settle(&mut loader);
+        assert!(book.unwrap().error.is_none());
+        assert_eq!(changes(&pages[0]), [("p1/b1", Kind::Changed), ("p2/b2", Kind::Changed)]);
+        assert_eq!(pages.len(), 2);
+
+        fs::remove_file(work.0.join("pages/001.toml")).unwrap();
+        work.write("pages/003.toml", PAGE);
+        let (book, pages, _) = settle(&mut loader);
+        assert_eq!(book.unwrap().pages, [2, 3]);
+        assert_eq!(pages.iter().map(|p| p.number).collect::<Vec<_>>(), [3]);
+    }
+
+    #[test]
+    fn picture_that_appears_later_is_noticed() {
+        let work = Work::new("image");
+        let source = PAGE.replacen("id = \"p1\"", "id = \"p1\"\nimage = \"cut.png\"", 1);
+        work.write("pages/001.toml", &source);
+        let mut loader = Loader::new(work.0.clone());
+        let pages = settle(&mut loader).1;
+        assert_eq!(pages[0].diagnostics[0].rule, Rule::ImageUnreadable);
+        let gray = Rendered { width: 30, height: 40, dpi: 72.0, rgb: vec![128; 30 * 40 * 3] };
+        gray.save_png(&work.0.join("cut.png")).unwrap();
+        let pages = settle(&mut loader).1;
+        assert_eq!(changes(&pages[0]), [("p1", Kind::Changed)]);
+        assert!(pages[0].diagnostics.iter().all(|d| d.rule != Rule::ImageUnreadable));
+    }
+
+    #[test]
+    fn nothing_is_written() {
+        let work = Work::new("readonly");
+        let mut loader = Loader::new(work.0.clone());
+        loader.look_at(1, 60.0);
+        settle(&mut loader);
+        let mut names: Vec<_> = fs::read_dir(&work.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, [BOOK_FILE, "pages"]);
+    }
+
+    #[test]
+    fn folder_without_a_work() {
+        let mut loader = Loader::new(std::env::temp_dir().join("komagumi-editor-none"));
+        let (book, pages, _) = settle(&mut loader);
+        assert!(book.unwrap().error.unwrap().contains("komagumi.toml") && pages.is_empty());
+    }
+}

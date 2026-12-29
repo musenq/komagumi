@@ -86,14 +86,7 @@ pub fn check(root: &Path, pages: Vec<u32>) -> anyhow::Result<Report> {
         let source = project.page_source(page);
         let version = source.as_ref().ok().map(|s| version(s));
         let result = source.and_then(|s| project.parse_page(page, &s)).and_then(|p| arrange(&project, &p));
-        let diagnostics = result.map(|a| a.diagnostics).unwrap_or_else(|e| {
-            vec![Diagnostic::new(
-                Rule::InvalidManuscript,
-                "page",
-                e.to_string(),
-                "komagumi format で書き方を確かめてください",
-            )]
-        });
+        let diagnostics = result.map_or_else(|e| vec![Diagnostic::unreadable(&e)], |a| a.diagnostics);
         PageReport { page, version, diagnostics }
     };
     let pages: Vec<_> = pages.into_iter().map(check_page).collect();

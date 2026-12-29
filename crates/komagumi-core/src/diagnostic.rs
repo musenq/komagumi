@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use crate::Error;
 use crate::edit::Edit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -114,6 +115,11 @@ impl Diagnostic {
     pub fn new(rule: Rule, target: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
         let severity = rule.severity();
         Self { rule, severity, target: target.into(), message: message.into(), hint: hint.into(), fixes: vec![] }
+    }
+
+    /// 原稿を読めないとき
+    pub fn unreadable(e: &Error) -> Self {
+        Self::new(Rule::InvalidManuscript, "page", e.to_string(), "komagumi format で書き方を確かめてください")
     }
 
     pub fn fix(mut self, edit: impl Into<Option<Edit>>) -> Self {

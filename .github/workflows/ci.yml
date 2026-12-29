@@ -29,6 +29,8 @@ jobs:
           path: |
             target/release/komagumi
             target/release/komagumi.exe
+            target/release/komagumi-editor
+            target/release/komagumi-editor.exe
             examples/sample/out/*.png
             examples/sample/out/book.pdf
 
