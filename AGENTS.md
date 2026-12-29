@@ -40,4 +40,6 @@ cargo test --workspace
 cargo run --release -- -p examples/sample render   # examples/sample/out/ の画像を目で見る
 ```
 
+GitHub Actionsの時間は限られているので、確認は手元で済ませ、プッシュはまとめる。プッシュで動くCIはLinuxだけ。配布のタグを付ける前と、OSごとに違う所を変えたときは、CIを手動で動かして3つのOSで確かめる。
+
 見た目を意図して変えたときは、見本ページを目で確かめてから、環境変数 `UPDATE_GOLDEN=1` を付けて `cargo test` を実行し、基準画像を更新する。PowerShellでは `$env:UPDATE_GOLDEN=1; cargo test; Remove-Item Env:UPDATE_GOLDEN`。

@@ -1,15 +1,26 @@
+# 非公開の間は使える時間に限りがあり、macOSはLinuxの約10倍、Windowsは約1.7倍の速さで減る。
+# - プッシュしたときは、Linuxだけで確かめる
+# - 手動で動かすと、3つのOSで確かめる。配布のタグを付ける前や、OSごとに違う所を変えたときに使う
 name: CI
 on:
   push:
     branches: [main]
+    # テストで使わない文書だけの変更では動かさない（manual.md と format.md はテストで使う）
+    paths-ignore: [README.md, AGENTS.md, CLAUDE.md, docs/roadmap.md, docs/design.md, "experiments/**"]
   pull_request:
+  workflow_dispatch:
+
+# 続けてプッシュしたら、古いほうを止める
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
