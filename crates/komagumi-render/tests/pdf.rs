@@ -16,7 +16,7 @@ fn sample() -> Project {
 }
 
 fn pdf(project: &Project, pages: &[u32]) -> Vec<u8> {
-    let mut pdf = Pdf::new(PdfOptions { title: project.book.title.clone(), rtl: true, bleed: true });
+    let mut pdf = Pdf::new(PdfOptions { title: project.book.title.clone(), rtl: true, bleed: true, lossless: false });
     for n in pages {
         pdf.add_page(&compose(project, &project.page(*n).unwrap()).unwrap()).unwrap();
     }
@@ -139,4 +139,41 @@ fn images_land_in_the_same_place() {
     std::fs::remove_dir_all(&project.root).unwrap();
     assert!(pdf.windows(10).any(|w| w == b"/DCTDecode"), "JPEGのまま埋め込まれていない");
     assert!(worst < SAME, "明るさが最大{worst}違います");
+}
+
+/// 写真のような絵はJPEGにして小さくし、見た目は変えない。小さくならない線画と、`lossless` のときはそのまま
+#[test]
+fn large_images_are_made_smaller() {
+    let mut project = sample();
+    project.root = std::env::temp_dir().join(format!("komagumi-small-{}", std::process::id()));
+    std::fs::create_dir_all(&project.root).unwrap();
+    // なめらかな色に、細かいざらつきを足す
+    let noise = |x: u32, y: u32| (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) as u8 % 12;
+    image::RgbImage::from_fn(900, 1200, |x, y| {
+        image::Rgb([(x / 5) as u8 + noise(x, y), (y / 6) as u8 + noise(y, x), 120 + noise(x + y, x)])
+    })
+    .save(project.root.join("photo.png"))
+    .unwrap();
+    image::RgbImage::from_fn(900, 1200, |x, _| image::Rgb([if x % 300 < 150 { 0 } else { 255 }; 3]))
+        .save(project.root.join("line.png"))
+        .unwrap();
+    let write = |name: &str, lossless| {
+        let source = format!(
+            "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
+             image = \"{name}\"\n"
+        );
+        let scene = compose(&project, &project.parse_page(1, &source).unwrap()).unwrap();
+        let mut pdf = Pdf::new(PdfOptions { bleed: true, lossless, ..PdfOptions::default() });
+        pdf.add_page(&scene).unwrap();
+        (pdf.finish().unwrap(), scene)
+    };
+    let jpeg = |pdf: &[u8]| pdf.windows(10).any(|w| w == b"/DCTDecode");
+    let ((small, scene), (full, _), (line, _)) =
+        (write("photo.png", false), write("photo.png", true), write("line.png", false));
+    let worst = difference(&small, &[scene]);
+    std::fs::remove_dir_all(&project.root).unwrap();
+    // 文字も線もない絵なので、もっと近いはず
+    assert!(worst < 5.0, "明るさが最大{worst}違います");
+    assert!(jpeg(&small) && !jpeg(&full) && !jpeg(&line));
+    assert!(small.len() * 2 < full.len(), "{} / {}", small.len(), full.len());
 }

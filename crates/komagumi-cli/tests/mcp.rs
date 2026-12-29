@@ -140,6 +140,7 @@ fn tools_are_described() {
         "get_book",
         "get_format",
         "get_page",
+        "render_overview",
         "render_page",
     ];
     assert_eq!(names, expected);
@@ -212,6 +213,24 @@ fn a_page_comes_back_as_an_image() {
     let (w, h) = jpeg_size(&c.call("render_page", json!({ "page": 1, "panel": "p2" })));
     assert!(w.max(h) > 900 && w < h, "{w}×{h}");
     assert!(c.fails("render_page", json!({ "page": 1, "panel": "p9" })).contains("p1, p2, p3"));
+    assert!(!c.root.join("out").exists() && !c.root.join("fonts.lock").exists(), "見るだけで書き込んだ");
+}
+
+#[test]
+fn all_pages_come_back_side_by_side() {
+    let mut c = Client::with_project("overview");
+    for _ in 0..4 {
+        c.ok("create_page", json!({}));
+    }
+    let all = c.call("render_overview", json!({}));
+    let (w, h) = jpeg_size(&all);
+    assert!(w.max(h).abs_diff(1500) <= 1, "{w}×{h}");
+    let about: Value = serde_json::from_str(all["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(about, json!({ "pages": [1, 2, 3, 4, 5], "complete": true }));
+    // 見開き1つなら横長になる
+    let (w, h) = jpeg_size(&c.call("render_overview", json!({ "pages": [3, 2] })));
+    assert!(w > h, "{w}×{h}");
+    assert!(c.fails("render_overview", json!({ "pages": [9] })).contains("009.toml"));
     assert!(!c.root.join("out").exists() && !c.root.join("fonts.lock").exists(), "見るだけで書き込んだ");
 }
 

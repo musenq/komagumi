@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use komagumi_core::compose::scene;
-use komagumi_core::diagnostic::Severity;
+use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, Request, apply_request, version};
 use komagumi_core::edit_book::apply_book_request;
 use komagumi_core::manuscript::BOOK_FILE;
@@ -17,7 +17,7 @@ use komagumi_core::{Diagnostic, Project, arrange, lock, schema};
 use komagumi_render::{Area, Options, render};
 use serde::de::DeserializeOwned;
 
-use work::UsedFonts;
+use work::{Export, UsedFonts};
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
 #[derive(Parser)]
@@ -39,6 +39,17 @@ enum Command {
     },
     /// ページをPNGに書き出す
     Render(RenderArgs),
+    /// 全ページを見開きの形に並べて、1枚の画像にする（流れの確認用）
+    Overview {
+        /// ページ番号。省略すると全ページ
+        pages: Vec<u32>,
+        /// 書き出し先のファイル。省略すると out/overview.png
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// 解像度。大きくすると細かい所まで見える
+        #[arg(long, default_value_t = 60.0, value_parser = dpi)]
+        dpi: f32,
+    },
     /// 1冊のPDFに書き出す
     Export {
         /// ページ番号。省略すると全ページ
@@ -49,6 +60,9 @@ enum Command {
         /// 塗り足しまで含めて書き出す（印刷用）
         #[arg(long)]
         bleed: bool,
+        /// 絵を劣化させずに入れる。省略すると、小さくなる絵を高画質のJPEGにする
+        #[arg(long)]
+        lossless: bool,
     },
     /// 原稿を検査する。エラーがあると終了コードが1になる
     Check {
@@ -160,7 +174,8 @@ fn main() -> anyhow::Result<ExitCode> {
     let ok = match cli.command {
         Command::New { dir } => new(&dir).map(|()| true),
         Command::Render(args) => render_pages(root, args),
-        Command::Export { pages, output, bleed } => export(root, pages, output, bleed),
+        Command::Overview { pages, output, dpi } => overview(root, pages, output, dpi),
+        Command::Export { pages, output, bleed, lossless } => export(root, Export { pages, output, bleed, lossless }),
         Command::Check { pages, json } => check(root, pages, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Show { page: Target::Book, json } => show_book(root, json),
@@ -228,8 +243,24 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
     Ok(ok)
 }
 
-fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool) -> anyhow::Result<bool> {
-    let result = work::export(root, pages, output, bleed)?;
+fn overview(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, dpi: f32) -> anyhow::Result<bool> {
+    let result = work::overview(root, pages, |_| dpi)?;
+    let path = output.unwrap_or_else(|| root.join("out").join("overview.png"));
+    work::create_parent(&path)?;
+    result.image.save_png(&path)?;
+    // 流れを見るためのものなので、絵が欠けたことだけを知らせる。ほかは check で調べる
+    let mut ok = true;
+    for p in &result.pages {
+        let missing: Vec<_> = p.diagnostics.iter().filter(|d| d.rule == Rule::ImageUnreadable).cloned().collect();
+        print_diagnostics(p.page, &missing);
+        ok &= missing.is_empty();
+    }
+    println!("{}（{}ページ、{}×{}px）", path.display(), result.pages.len(), result.image.width, result.image.height);
+    Ok(ok)
+}
+
+fn export(root: &Path, options: Export) -> anyhow::Result<bool> {
+    let result = work::export(root, options)?;
     for p in &result.pages {
         print_diagnostics(p.page, &p.diagnostics);
     }

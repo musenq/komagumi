@@ -269,6 +269,34 @@ fn balloons_that_touch() {
 }
 
 #[test]
+fn a_tail_across_another_balloon() {
+    let two = |tail: &str, rest: &str, at: [f32; 2]| {
+        let long = balloon("b1", [0.8, 0.3], &format!("{tail}\ntext = \"はい\""));
+        let other = balloon("b2", at, &format!("{rest}\ntext = \"いいえ\""));
+        [long.clone() + &other, other + &long].map(|b| page("", &b))
+    };
+    let work = Work::new("crossing");
+    let across = "tail_to = [0.2, 0.3]";
+    // 書く順がどちらでも、しっぽの持ち主に知らせる
+    let [below, _] = two(across, "", [0.5, 0.3]);
+    let d = work.fixed(Rule::TailCrossesBalloon, &below);
+    assert!(d.target == "p1/b1" && d.message.contains("p1/b2") && d.fixes.len() == 2, "{d:?}");
+    let [_, above] = two(across, "", [0.5, 0.3]);
+    assert!(work.check(&above).iter().any(|d| d.rule == Rule::TailCrossesBalloon));
+    // 考えごとの泡も同じ
+    let cloud = format!("shape = \"cloud\"\n{across}");
+    assert!(work.check(&two(&cloud, "", [0.5, 0.3])[0]).iter().any(|d| d.rule == Rule::TailCrossesBalloon));
+    // 横切らないとき、しっぽがないとき
+    for (tail, at) in [(across, [0.5, 0.5]), ("", [0.5, 0.3])] {
+        assert_eq!(work.check(&two(tail, "", at)[0]), []);
+    }
+    // 描き文字は、しっぽが上に描かれて隠れるときだけ
+    let [text_on_top, tail_on_top] = two(across, "shape = \"none\"", [0.5, 0.3]);
+    assert_eq!(work.check(&text_on_top), []);
+    work.fixed(Rule::TailCrossesBalloon, &tail_on_top);
+}
+
+#[test]
 fn balloon_near_the_edge() {
     let work = Work::new("edge");
     for at in [[1.02, 0.5], [0.5, -0.01]] {

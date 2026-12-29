@@ -25,6 +25,7 @@ komagumi new my-manga             # 作品フォルダを作る
 komagumi -p my-manga render       # 全ページを out/ に書き出す
 komagumi -p my-manga render 1 --dpi 600 --bleed   # 印刷用（塗り足し込み）
 komagumi -p my-manga export       # 全ページを1冊のPDFにする
+komagumi -p my-manga overview     # 全ページを見開きの形に並べた画像にする
 komagumi -p my-manga check        # 文字のはみ出しなどを検査する（--json でAI向け）
 komagumi -p my-manga show 1       # 計算後の位置を見る
 komagumi -p my-manga apply 1 edits.json   # 編集命令をまとめて適用する
@@ -70,6 +71,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 - 縦書き：縦中横、漢字がゴシックでかながアンチックの書体を内蔵。絵の上に置く文字には白フチを付けられる
 - ルビ、禁則を守った自動改行、漢字とかなの書体の使い分け
 - PNGとPDFの書き出し（塗り足しを指定できる）。PDFの文字は文字のまま埋め込む
+- 全ページを見開きの形に並べた一覧
 - コメントを残したままの編集。人が先に直していたら上書きしない
 - フォントの記録。中身が変わったら知らせる
 - 文字のはみ出し、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す

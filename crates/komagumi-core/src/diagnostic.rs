@@ -44,6 +44,8 @@ pub enum Rule {
     TailTarget,
     /// フキダシや描き文字が重なっている
     BalloonOverlap,
+    /// しっぽが別のフキダシを横切る
+    TailCrossesBalloon,
     /// フキダシの形が裁断で切れる
     BalloonNearEdge,
     /// 描き文字がコマの境をまたぐ
@@ -83,6 +85,7 @@ impl Rule {
             Self::TextTooSmall => "text-too-small",
             Self::TailTarget => "tail-target",
             Self::BalloonOverlap => "balloon-overlap",
+            Self::TailCrossesBalloon => "tail-crosses-balloon",
             Self::BalloonNearEdge => "balloon-near-edge",
             Self::TextAcrossPanel => "text-across-panel",
             Self::FontChanged => "font-changed",
@@ -127,7 +130,13 @@ mod tests {
 
     #[test]
     fn names_match_the_json() {
-        for rule in [Rule::InvalidManuscript, Rule::TextOverflow, Rule::BalloonNearEdge, Rule::FontChanged] {
+        for rule in [
+            Rule::InvalidManuscript,
+            Rule::TextOverflow,
+            Rule::TailCrossesBalloon,
+            Rule::BalloonNearEdge,
+            Rule::FontChanged,
+        ] {
             assert_eq!(serde_json::to_value(rule).unwrap(), rule.name());
         }
     }

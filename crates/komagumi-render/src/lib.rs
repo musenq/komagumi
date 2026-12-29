@@ -127,6 +127,16 @@ pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
 }
 
 impl Rendered {
+    /// 別の絵を、左上が `at`（px）になるように置く。はみ出す所は切る
+    pub fn paste(&mut self, other: &Self, [x, y]: [u32; 2]) {
+        let width = other.width.min(self.width.saturating_sub(x)) as usize * 3;
+        for row in 0..other.height.min(self.height.saturating_sub(y)) {
+            let from = (row * other.width) as usize * 3;
+            let to = ((y + row) * self.width + x) as usize * 3;
+            self.rgb[to..to + width].copy_from_slice(&other.rgb[from..from + width]);
+        }
+    }
+
     /// AIや画面に渡すための、小さいJPEG
     pub fn jpeg(&self, quality: u8) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();

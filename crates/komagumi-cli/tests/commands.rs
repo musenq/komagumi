@@ -142,6 +142,18 @@ fn writing_out_records_the_fonts() {
 }
 
 #[test]
+fn pages_can_be_seen_side_by_side() {
+    let work = Work::new("overview");
+    assert!(work.run(&["add"]).status.success() && work.run(&["overview"]).status.success());
+    assert!(work.0.join("out/overview.png").exists() && !work.0.join("fonts.lock").exists());
+    // 絵が欠けたら、失敗として終わる
+    replace(&work.page(), "# image", "image");
+    let out = work.run(&["overview"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("image-unreadable"));
+    assert!(work.run(&["overview", "2"]).status.success());
+}
+
+#[test]
 fn a_panel_can_be_drawn_alone_with_ids() {
     let work = Work::new("panel");
     assert!(work.run(&["render", "1", "--panel", "p2", "--ids"]).status.success());

@@ -14,6 +14,7 @@ pub mod layout;
 pub mod lock;
 pub mod manuscript;
 pub mod overlay;
+pub mod overview;
 pub mod scene;
 pub mod schema;
 pub mod show;

@@ -48,6 +48,7 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
         tail(a, i, source, drawn, &keepouts, &mut out);
         covers(a, i, source, &keepouts, &mut out);
         overlap(a, i, &keepouts, &mut out);
+        crossing(a, i, &keepouts, &mut out);
     }
     order(a, project.book.page.direction, &mut out);
     out.extend(lock::check(&project.root, &a.fonts));
@@ -380,6 +381,12 @@ fn tip_from(a: &Arrangement, b: &PlacedBalloon, center: Point) -> Option<Point> 
     }
 }
 
+/// しっぽの形
+fn tail_parts(b: &PlacedBalloon, center: Point, tip: Option<Point>) -> Vec<Polygon> {
+    let tail = tip.and_then(|tip| balloon::tail(b.shape, center, b.radius, tip)).unwrap_or_default();
+    tail.iter().map(|p| flatten(p)).collect()
+}
+
 /// しっぽが中央にかかる `keepout`。端に少しかかるのは、相手を指すために普通のこと
 fn tail_hits<'a>(
     b: &PlacedBalloon,
@@ -387,8 +394,7 @@ fn tail_hits<'a>(
     tip: Option<Point>,
     keepouts: &'a [Keepout],
 ) -> Vec<&'a Keepout<'a>> {
-    let tail = tip.and_then(|tip| balloon::tail(b.shape, center, b.radius, tip)).unwrap_or_default();
-    let parts: Vec<_> = tail.iter().map(|p| flatten(p)).collect();
+    let parts = tail_parts(b, center, tip);
     keepouts
         .iter()
         .filter(|k| {
@@ -453,7 +459,7 @@ fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout],
                     "at か tail_to を動かして、しっぽが横切らないようにしてください"
                 },
             )
-            .fix(if own && !already { stop } else { move_clear(a, index, keepouts, 0) }),
+            .fix(if own && !already { stop } else { move_clear(a, index, keepouts, 0, crossed(a, index, b.center, b.tip).len()) }),
         );
     }
 }
@@ -492,6 +498,71 @@ impl Solid {
     }
 }
 
+/// しっぽが通る所。考えごとの泡は、泡と泡の間もつなげて考える
+fn tail_way(b: &PlacedBalloon, center: Point, tip: Option<Point>) -> Vec<Polygon> {
+    /// 泡をつなぐ帯の、幅の半分（mm）
+    const HALF: f32 = 0.5;
+    let mut parts = tail_parts(b, center, tip);
+    if let (Shape::Cloud, false, Some(tip)) = (b.shape, parts.is_empty(), tip) {
+        let d = [tip[0] - center[0], tip[1] - center[1]];
+        let k = HALF / d[0].hypot(d[1]);
+        let [nx, ny] = [-d[1] * k, d[0] * k];
+        let side = |p: Point, s: f32| [p[0] + nx * s, p[1] + ny * s];
+        parts.push(Polygon(vec![side(center, 1.0), side(tip, 1.0), side(tip, -1.0), side(center, -1.0)]));
+    }
+    parts
+}
+
+/// 上に描くしっぽが下のフキダシを隠すか、上のフキダシがしっぽを途中で切るか
+fn cut(a: &Arrangement, (i, tail): (usize, &[Polygon]), (j, other): (usize, &Solid)) -> bool {
+    let hits = |shape: &Polygon| tail.iter().any(|t| t.overlaps(shape));
+    match &other.body {
+        Some(body) => hits(body),
+        // しっぽの上に描く文字は、そのまま読める
+        None => i > j && a.balloons[j].shape == Shape::None && other.lines.iter().any(hits),
+    }
+}
+
+/// `index` を `center` に置いたとき、しっぽとフキダシが交わる相手。自分のしっぽも、相手のしっぽも数える
+fn crossed(a: &Arrangement, index: usize, center: Point, tip: Option<Point>) -> Vec<usize> {
+    let b = &a.balloons[index];
+    let (own, solid) = (tail_way(b, center, tip), Solid::new(b, center));
+    let others = a.balloons.iter().enumerate().filter(|(j, _)| *j != index);
+    others
+        .filter(|(j, o)| {
+            cut(a, (index, &own), (*j, &Solid::new(o, o.center)))
+                || cut(a, (*j, &tail_way(o, o.center, o.tip)), (index, &solid))
+        })
+        .map(|(j, _)| j)
+        .collect()
+}
+
+fn crossing(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
+    let b = &a.balloons[index];
+    let (own, solid) = (tail_way(b, b.center, b.tip), Solid::new(b, b.center));
+    let across = a.balloons.iter().enumerate().find(|(j, o)| {
+        let other = Solid::new(o, o.center);
+        // フキダシどうしが重なっているなら、そちらの注意で直せる
+        let apart = if *j < index { !other.clashes(&solid) } else { !solid.clashes(&other) };
+        *j != index && apart && cut(a, (index, &own), (*j, &other))
+    });
+    let Some((j, other)) = across else { return };
+    let hits = |i: usize| {
+        let b = &a.balloons[i];
+        tail_hits(b, b.center, b.tip, keepouts).len()
+    };
+    out.push(
+        Diagnostic::new(
+            Rule::TailCrossesBalloon,
+            b.target(),
+            format!("しっぽが「{}」にかかっています", other.target()),
+            "どちらかの at を動かすか、tail_to の向きを変えて、しっぽが横切らないようにしてください",
+        )
+        .fix(move_clear(a, index, keepouts, hits(index), 0))
+        .fix(move_clear(a, j, keepouts, hits(j), 0)),
+    );
+}
+
 fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
     let b = &a.balloons[index];
     let solid = Solid::new(b, b.center);
@@ -510,19 +581,26 @@ fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Di
 /// フキダシを、近くの空いた所へ動かす編集命令
 fn move_away(a: &Arrangement, index: usize, keepouts: &[Keepout]) -> Option<Edit> {
     let b = &a.balloons[index];
-    // しっぽの先が原因の重なりは、動かしても残る。別の注意で直せるので、増えなければよい
-    move_clear(a, index, keepouts, tail_hits(b, b.center, b.tip, keepouts).len())
+    // しっぽが原因の重なりは、動かしても残る。別の注意で直せるので、増えなければよい
+    let (hits, crossing) = (tail_hits(b, b.center, b.tip, keepouts).len(), crossed(a, index, b.center, b.tip).len());
+    move_clear(a, index, keepouts, hits, crossing)
 }
 
-/// しっぽが中央にかかる `keepout` を `hits` 個以下にする置き場所を探す
-fn move_clear(a: &Arrangement, index: usize, keepouts: &[Keepout], hits: usize) -> Option<Edit> {
+/// しっぽが中央にかかる `keepout` を `hits` 個以下に、しっぽと交わるフキダシを `crossing` 個以下にする置き場所を探す
+fn move_clear(a: &Arrangement, index: usize, keepouts: &[Keepout], hits: usize, crossing: usize) -> Option<Edit> {
     let b = &a.balloons[index];
     let panel = a.panel(&b.panel)?;
-    free_place(a, index, panel, keepouts, hits).map(|place| set(&b.id, "at", place))
+    free_place(a, index, panel, keepouts, [hits, crossing]).map(|place| set(&b.id, "at", place))
 }
 
 /// 見せたい範囲にも他のフキダシにも重ならない、一番近い置き場所。`at` の値で返す
-fn free_place(a: &Arrangement, index: usize, panel: &PlacedPanel, keepouts: &[Keepout], hits: usize) -> Option<Value> {
+fn free_place(
+    a: &Arrangement,
+    index: usize,
+    panel: &PlacedPanel,
+    keepouts: &[Keepout],
+    [hits, crossing]: [usize; 2],
+) -> Option<Value> {
     let b = &a.balloons[index];
     let shape = cover_shape(b);
     let [l, t, r, bottom] = panel.shape.frame.bounds();
@@ -543,6 +621,7 @@ fn free_place(a: &Arrangement, index: usize, panel: &PlacedPanel, keepouts: &[Ke
                 std::cmp::Ordering::Equal => true,
                 std::cmp::Ordering::Greater => !solid.clashes(o),
             })
+            && crossed(a, index, p, tip).len() <= crossing
     };
     (1..=60).find_map(|ring| {
         (0..24).find_map(|i| {

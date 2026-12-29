@@ -8,9 +8,11 @@ use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::font::Fonts;
 use komagumi_core::manuscript::{BOOK_FILE, Direction, parse_book};
+use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
 use komagumi_render::pdf::{self, Pdf};
+use komagumi_render::{Area, Options, Rendered, render};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -92,6 +94,34 @@ pub fn check(root: &Path, pages: Vec<u32>) -> anyhow::Result<Report> {
     Ok(Report { errors: count(Severity::Error), warnings: count(Severity::Warning), pages })
 }
 
+pub struct Overview {
+    pub image: Rendered,
+    /// 並べたページ
+    pub pages: Vec<PageReport>,
+    /// 1ページの幅（px）
+    pub page_width: u32,
+}
+
+/// ページを見開きの形に並べて、1枚の絵にする。解像度は、並べた大きさ（mm）から `dpi` で決める
+pub fn overview(root: &Path, pages: Vec<u32>, dpi: impl Fn([f32; 2]) -> f32) -> anyhow::Result<Overview> {
+    let (project, numbers) = open(root, pages)?;
+    let setup = &project.book.page;
+    let plan = lay_out(&numbers, setup.size, setup.direction)?;
+    let options = Options { dpi: dpi(plan.scene.size), area: Area::Trim };
+    let mut image = render(&plan.scene, options)?;
+    let mut pages = Vec::new();
+    let mut page_width = 0;
+    for (page, at) in plan.pages {
+        let source = project.page_source(page)?;
+        let scene = compose(&project, &project.parse_page(page, &source)?)?;
+        let drawn = render(&scene, options)?;
+        page_width = drawn.width;
+        image.paste(&drawn, at.map(|v| (v / 25.4 * options.dpi).round() as u32));
+        pages.push(PageReport { page, version: Some(version(&source)), diagnostics: scene.diagnostics });
+    }
+    Ok(Overview { image, pages, page_width })
+}
+
 pub struct Exported {
     pub path: PathBuf,
     pub pages: Vec<PageReport>,
@@ -99,11 +129,22 @@ pub struct Exported {
     pub complete: bool,
 }
 
+/// PDFの作り方
+#[derive(Default)]
+pub struct Export {
+    pub pages: Vec<u32>,
+    /// 省略すると out/book.pdf
+    pub output: Option<PathBuf>,
+    pub bleed: bool,
+    pub lossless: bool,
+}
+
 /// 1冊のPDFに書き出す
-pub fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool) -> anyhow::Result<Exported> {
+pub fn export(root: &Path, options: Export) -> anyhow::Result<Exported> {
+    let Export { pages, output, bleed, lossless } = options;
     let (project, numbers) = open(root, pages)?;
     let rtl = project.book.page.direction == Direction::Rtl;
-    let mut pdf = Pdf::new(pdf::Options { title: project.book.title.clone(), rtl, bleed });
+    let mut pdf = Pdf::new(pdf::Options { title: project.book.title.clone(), rtl, bleed, lossless });
     let mut fonts = UsedFonts::default();
     let mut pages = Vec::new();
     for page in numbers {

@@ -17,7 +17,7 @@ use krilla::paint::{Fill, FillRule, LineJoin, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 
-use crate::{Error, glyph, load};
+use crate::{Error, Rendered, glyph, load};
 
 /// 1mmの長さ（ポイント）
 const PT: f32 = 72.0 / 25.4;
@@ -29,7 +29,12 @@ pub struct Options {
     pub rtl: bool,
     /// 塗り足しまで含めるか。仕上がりの位置はTrimBoxに入れる
     pub bleed: bool,
+    /// 画像を劣化させずに埋め込む。偽なら、小さくなる画像を高画質のJPEGにする
+    pub lossless: bool,
 }
+
+/// 並べて見比べても、違いがまず分からない画質
+const JPEG_QUALITY: u8 = 90;
 
 /// PDFを組み立てる。ページを1つずつ渡すので、全ページのシーンを同時に持たなくてよい
 pub struct Pdf {
@@ -60,7 +65,7 @@ impl Pdf {
             if let Item::Image { panel, path, .. } = item
                 && !self.images.contains_key(path)
             {
-                let image = image(path).map_err(|message| Error::Image {
+                let image = image(path, self.options.lossless).map_err(|message| Error::Image {
                     panel: panel.clone(),
                     path: path.display().to_string(),
                     message,
@@ -189,13 +194,21 @@ fn pen(Gray(v): Gray, width: f32, line_join: LineJoin) -> Stroke {
 }
 
 /// 撮影の向きの情報がないJPEGは、圧縮し直さずにそのまま埋め込む
-fn image(path: &Path) -> Result<Image, String> {
+fn image(path: &Path, lossless: bool) -> Result<Image, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     if image::guess_format(&data).is_ok_and(|f| f == image::ImageFormat::Jpeg) && !turned(&data) {
         return Image::from_jpeg(data.into(), true);
     }
     let pixels = load(path)?;
     let (w, h) = pixels.dimensions();
+    // JPEGは透明を持てない。線画のように、元のファイルより大きくなる絵もそのままにする
+    if !lossless && pixels.pixels().all(|p| p[3] == 255) {
+        let rgb = pixels.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let jpeg = Rendered { width: w, height: h, dpi: 0.0, rgb }.jpeg(JPEG_QUALITY).map_err(|e| e.to_string())?;
+        if jpeg.len() < data.len() {
+            return Image::from_jpeg(jpeg.into(), true);
+        }
+    }
     Ok(Image::from_rgba8(pixels.into_raw(), w, h))
 }
 

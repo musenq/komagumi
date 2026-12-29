@@ -34,7 +34,7 @@ const INSTRUCTIONS: &str = "\
 2. get_page で原稿と計算後の位置を読み、render_page で絵を見る。ids を true にするとIDが重なる
 3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
-5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる
+5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
 ページを足すときは create_page、判型や書体スタイルを変えるときは get_book と apply_book_edits を使う。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
@@ -48,6 +48,8 @@ const LONG_SIDE: f32 = 1500.0;
 /// コマを拡大するときの解像度の上限
 const MAX_DPI: f32 = 300.0;
 const JPEG_QUALITY: u8 = 85;
+/// 一覧で、これより幅が狭いと絵の中身を見分けにくい（px）
+const SMALL_PAGE: u32 = 180;
 
 pub fn serve(root: &Path) -> anyhow::Result<()> {
     let server = Server { root: root.into(), busy: Arc::default() };
@@ -137,12 +139,21 @@ struct ExportArgs {
     /// 塗り足しまで含める（印刷用）
     #[serde(default)]
     bleed: bool,
+    /// 真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、小さくなる絵を高画質のJPEGにする
+    #[serde(default)]
+    lossless: bool,
 }
 
 type Answer = anyhow::Result<CallToolResult>;
 
 fn text(value: &Value) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+}
+
+/// 説明と、JPEGの画像
+fn picture(about: &Value, jpeg: &[u8]) -> CallToolResult {
+    let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    CallToolResult::success(vec![ContentBlock::text(about.to_string()), ContentBlock::image(data, "image/jpeg")])
 }
 
 fn failure(message: impl Into<String>) -> CallToolResult {
@@ -325,11 +336,28 @@ impl Server {
                 "shown_mm": shown.map(|v| komagumi_core::edit::round(v, 1)),
                 "diagnostics": problems,
             });
-            let data = base64::engine::general_purpose::STANDARD.encode(image);
-            Ok(CallToolResult::success(vec![
-                ContentBlock::text(about.to_string()),
-                ContentBlock::image(data, "image/jpeg"),
-            ]))
+            Ok(picture(&about, &image))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "全ページ（pages で絞れる）を見開きの形に並べた1枚の画像を返す。ファイルには保存しない。\
+            ページをまたいだ流れ、コマ割りの変化、めくりを確かめるときに使う。文字や細かい所は render_page で見る",
+        annotations(title = "全ページを並べて見る", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn render_overview(&self, Parameters(PagesArgs { pages }): Parameters<PagesArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let fit = |[w, h]: [f32; 2]| (LONG_SIDE / w.max(h) * 25.4).min(MAX_DPI);
+            let done = work::overview(root, pages, fit)?;
+            let mut about = json!({
+                "pages": done.pages.iter().map(|p| p.page).collect::<Vec<_>>(),
+                "complete": done.pages.iter().all(|p| work::complete(&p.diagnostics)),
+            });
+            if done.page_width < SMALL_PAGE {
+                about["note"] = "1ページが小さいので、pages で範囲を絞ると見やすくなります".into();
+            }
+            Ok(picture(&about, &done.image.jpeg(JPEG_QUALITY)?))
         })
         .await
     }
@@ -344,9 +372,10 @@ impl Server {
             open_world_hint = false
         )
     )]
-    async fn export(&self, Parameters(ExportArgs { pages, bleed }): Parameters<ExportArgs>) -> CallToolResult {
+    async fn export(&self, Parameters(args): Parameters<ExportArgs>) -> CallToolResult {
         self.run(move |root| {
-            let done = work::export(root, pages, None, bleed)?;
+            let ExportArgs { pages, bleed, lossless } = args;
+            let done = work::export(root, work::Export { pages, output: None, bleed, lossless })?;
             let mut result = json!({
                 "path": done.path.display().to_string(),
                 "complete": done.complete,

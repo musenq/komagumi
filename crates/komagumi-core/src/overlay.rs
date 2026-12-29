@@ -31,26 +31,26 @@ pub fn items(a: &mut Arrangement) -> Result<Vec<Item>> {
         for (label, rect) in &p.keepout {
             out.push(Item::Shapes { paths: frame(*rect), stroke: Some(LINE), fill: Some(Gray(255)) });
             // 枠のすぐ下に付け、中の絵を隠さない
-            tag(&mut out, font, index, label, [(rect[0] + rect[2]) / 2.0, rect[3] + BESIDE], a.size);
+            tag(&mut out, font, index, label, SIZE, [(rect[0] + rect[2]) / 2.0, rect[3] + BESIDE], a.size);
         }
     }
     for p in &a.panels {
         // 左上に最も近い頂点の内側
         let corner = p.shape.clip.0.iter().copied().min_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
         if let Some([x, y]) = corner {
-            tag(&mut out, font, index, &p.id, [x.max(0.0) + 6.0, y.max(0.0) + 5.0], a.size);
+            tag(&mut out, font, index, &p.id, SIZE, [x.max(0.0) + 6.0, y.max(0.0) + 5.0], a.size);
         }
     }
     for b in &a.balloons {
         let half = b.radius[1].max(b.text.height / 2.0);
         // 文字だけのものは、文字にかからないように上へ離す
         let gap = if b.shape == Shape::None { BESIDE } else { 0.0 };
-        tag(&mut out, font, index, &b.id, [b.center[0], b.center[1] - half - gap], a.size);
+        tag(&mut out, font, index, &b.id, SIZE, [b.center[0], b.center[1] - half - gap], a.size);
     }
     Ok(out)
 }
 
-fn rectangle([l, t, r, b]: [f32; 4]) -> Vec<Segment> {
+pub(crate) fn rectangle([l, t, r, b]: [f32; 4]) -> Vec<Segment> {
     crate::compose::outline(&[[l, t], [r, t], [r, b], [l, b]])
 }
 
@@ -67,19 +67,19 @@ fn frame([l, t, r, b]: [f32; 4]) -> Vec<Vec<Segment>> {
     .to_vec()
 }
 
-/// 白い札に横書きで名前を書く。`center` が札の中心。ページの外には出さない
-fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, center: Point, page: Point) {
+/// 白い札に横書きで名前を書く。`size` は文字の大きさ、`center` は札の中心。ページの外には出さない
+pub(crate) fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, size: f32, center: Point, page: Point) {
     let Ok(face) = FontRef::from_index(&font.data, 0) else { return };
-    let (map, metrics) = (face.charmap(), face.glyph_metrics(Size::new(SIZE), LocationRef::default()));
+    let (map, metrics) = (face.charmap(), face.glyph_metrics(Size::new(size), LocationRef::default()));
     let letters: Vec<_> = name
         .char_indices()
         .map(|(i, c)| {
             let id = map.map(c).unwrap_or_default();
-            (id, metrics.advance_width(id).unwrap_or(SIZE), [i, i + c.len_utf8()])
+            (id, metrics.advance_width(id).unwrap_or(size), [i, i + c.len_utf8()])
         })
         .collect();
     let width: f32 = letters.iter().map(|l| l.1).sum();
-    let half = [width / 2.0 + PAD, font.cap_height * SIZE / 2.0 + PAD];
+    let half = [width / 2.0 + PAD, font.cap_height * size / 2.0 + PAD];
     let [x, y] = [0, 1].map(|i| {
         let edge = half[i] + LINE;
         center[i].min(page[i] - edge).max(edge)
@@ -90,13 +90,13 @@ fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, center: Point
         fill: Some(Gray(255)),
     });
     let mut at = x - width / 2.0;
-    let baseline = y + font.cap_height * SIZE / 2.0;
+    let baseline = y + font.cap_height * size / 2.0;
     let glyphs = letters
         .into_iter()
         .map(|(id, advance, text)| {
             let origin = [at, baseline];
             at += advance;
-            Glyph { font: index, id: id.to_u32(), origin, matrix: [SIZE, 0.0, 0.0, -SIZE], text }
+            Glyph { font: index, id: id.to_u32(), origin, matrix: [size, 0.0, 0.0, -size], text }
         })
         .collect();
     out.push(Item::Glyphs { glyphs, text: name.into(), outline: 0.0 });

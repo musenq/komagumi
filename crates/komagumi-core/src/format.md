@@ -174,7 +174,8 @@ text = "もっと奥に"
 1. `komagumi check` で検査し、エラーと注意を直す
 2. `komagumi render 1` で描き、画像を目で見る。`--panel p1` でコマ1つを拡大し、`--ids` でIDと `keepout` の範囲を重ねられる
 3. 顔や手が隠れていたら `at` を動かす。人物が切れていたら `focus` と `zoom` を変える
-4. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
+4. ページが2つ以上あれば、`komagumi overview` で全ページを見開きの形に並べ、流れを見る。`overview 2 3` のように絞ると大きく写る
+5. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
 
 重なり、紙の端、コマの境の注意は、わざとそうしたのなら残してよい。
 
@@ -197,6 +198,7 @@ text = "もっと奥に"
 | `text-too-small` | 12級より小さい文字 | 注意 |
 | `tail-target` | コマの外か、フキダシの中を指すしっぽ | 注意 |
 | `balloon-overlap` | 重なったり触れたりしているフキダシ、文字の隠れた描き文字 | 注意 |
+| `tail-crosses-balloon` | 別のフキダシや、下にある描き文字にかかったしっぽ | 注意 |
 | `balloon-near-edge` | ページの端から3mm以内にあるフキダシの形 | 注意 |
 | `text-across-panel` | コマの外にはみ出した描き文字（`shape = "none"`） | 注意 |
 | `font-changed` | `fonts.lock` の記録と違うフォント。このままでよければ `komagumi lock` | 注意 |

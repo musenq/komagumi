@@ -126,6 +126,7 @@ text = """
 | `reading-order` | 読む順が逆になる | 右上からの順と原稿の順の食い違い | 警告 |
 | `text-too-small` | 小さすぎる文字 | 仕上がり寸法での級数 | 警告 |
 | `tail-target` | しっぽが話者に届かない | しっぽの先がコマの外、またはフキダシの内側 | 警告 |
+| `tail-crosses-balloon` | しっぽが別のフキダシを横切る | しっぽの形と、ほかのフキダシの形が重なる | 警告 |
 
 結果は人向けの文と、AI向けのJSONの両方で返す。JSONには場所と直し方の候補を入れる。
 
@@ -158,6 +159,7 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | `komagumi apply 1 edits.json` | `apply_edits` | 複数の編集をまとめて適用する |
 | `komagumi check` | `check` | 自動検査 |
 | `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大（`--panel`）と、IDの表示（`--ids`）も可 |
+| `komagumi overview` | `render_overview` | 全ページを見開きの形に並べた1枚の画像にする |
 | `komagumi export` | `export` | 全ページを1冊のPDFに書き出す |
 | `komagumi lock` | | 使っているフォントを記録し直す |
 | `komagumi format` | `get_format`（リソースとしても公開） | 原稿の書き方と例 |
