@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use komagumi_core::adjust::Sheet;
 use komagumi_core::compose::{self, Arrangement};
 use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::{self, Edit};
@@ -26,13 +27,21 @@ pub enum Update {
     History(u32, Neighbors),
 }
 
-/// 書きかけのセリフ。保存する前に、絵で確かめるために使う
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 書きかけのセリフや、動かしている途中のもの。保存する前に、絵で確かめるために使う
+#[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
     pub page: u32,
-    /// フキダシのID
-    pub id: String,
-    pub text: String,
+    pub edits: Vec<Edit>,
+}
+
+impl Draft {
+    /// 変えるもののID
+    fn targets(&self) -> impl Iterator<Item = &str> {
+        self.edits.iter().filter_map(|e| match e {
+            Edit::Set { target, .. } | Edit::Move { target, .. } | Edit::Remove { target } => Some(target.as_str()),
+            Edit::Add { .. } => None,
+        })
+    }
 }
 
 /// 作品全体。`komagumi.toml` かページの並びが変わるたびに届く
@@ -64,6 +73,10 @@ pub struct Drawn {
     pub picture: Option<Picture>,
     /// 下から描く順
     pub marks: Vec<Mark>,
+    /// 絵のとおりの配置
+    pub sheet: Sheet,
+    /// ファイルにあるとおりの原稿
+    pub page: Page,
     /// 前に読んだときから変わったもの。初めて読んだときは空。この画面で書いたものは入れない
     pub changes: Vec<Change>,
 }
@@ -116,7 +129,7 @@ struct Known {
     files: Vec<PathBuf>,
     /// 最後に読めたときに置いたもの
     marks: Option<Vec<Mark>>,
-    /// この画面で書いたフキダシのID
+    /// この画面で変えたもののID。コマ割りは `layout`
     own: BTreeSet<String>,
 }
 
@@ -153,14 +166,21 @@ impl Loader {
         }
     }
 
-    /// 書きかけのセリフを絵に入れる。`None` で、ファイルのとおりに戻す
+    /// 変わっていなくても、このページを読み直す
+    pub fn reread(&mut self, page: u32) {
+        if self.known.contains_key(&page) {
+            self.dirty.insert(page);
+        }
+    }
+
+    /// まだ保存していない変更を絵に入れる。`None` で、ファイルのとおりに戻す
     pub fn set_draft(&mut self, draft: Option<Draft>) {
         if self.draft == draft {
             return;
         }
         for d in [&self.draft, &draft].into_iter().flatten() {
             if let Some(known) = self.known.get_mut(&d.page) {
-                known.own.insert(d.id.clone());
+                known.own.extend(d.targets().map(str::to_owned));
                 self.dirty.insert(d.page);
             }
         }
@@ -231,7 +251,8 @@ impl Loader {
         {
             // 読めない原稿は、ページを読んだときに知らせてある
             let source = project.page_source(page).ok()?;
-            let scene = compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.0, false).ok()?;
+            let scene =
+                compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, false).ok()?;
             let image = render(&scene, Options { dpi, area: Area::Trim }).ok()?;
             return Some(Update::Picture(Picture { page, image }));
         }
@@ -254,16 +275,31 @@ impl Loader {
     }
 }
 
-/// 配置と、ファイルにあるとおりの原稿
-fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) -> Result<(Arrangement, Page)> {
+struct Placed {
+    arrangement: Arrangement,
+    sheet: Sheet,
+    /// ファイルにあるとおりの原稿
+    page: Page,
+}
+
+fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) -> Result<Placed> {
     let page = project.parse_page(number, source)?;
+    let setup = &project.book.page;
     let drafted = draft.filter(|d| d.page == number).and_then(|d| {
-        let values = [("text".to_owned(), d.text.as_str().into())].into_iter().collect();
-        let edited = edit::apply(source, &[Edit::Set { target: d.id.clone(), values }]).ok()?;
+        let edited = edit::apply(source, &d.edits).ok()?;
         // 書きかけで読めなくなるときは、ファイルのとおりに描く
-        arrange(project, &project.parse_page(number, &edited).ok()?).ok()
+        let page = project.parse_page(number, &edited).ok()?;
+        let arrangement = arrange(project, &page).ok()?;
+        Some((Sheet::new(&arrangement, &page, setup, &edited), arrangement))
     });
-    Ok((drafted.map_or_else(|| arrange(project, &page), Ok)?, page))
+    let (sheet, arrangement) = match drafted {
+        Some(found) => found,
+        None => {
+            let arrangement = arrange(project, &page)?;
+            (Sheet::new(&arrangement, &page, setup, source), arrangement)
+        }
+    };
+    Ok(Placed { arrangement, sheet, page })
 }
 
 fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, draft: Option<&Draft>) -> PageView {
@@ -276,14 +312,16 @@ fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, dra
 
     let version = source.as_deref().map(edit::version).unwrap_or_default();
     let view = |drawn, diagnostics| PageView { number, seen: 0, version, drawn, diagnostics };
-    let (placed, page) = match source.and_then(|s| place(project, number, &s, draft)) {
+    let Placed { arrangement: placed, sheet, page } = match source.and_then(|s| place(project, number, &s, draft)) {
         Ok(found) => found,
         Err(e) => return view(None, vec![Diagnostic::unreadable(&e)]),
     };
     let marks = marks(&placed, &page);
     let mut changes = known.marks.as_ref().map(|old| compare(old, &marks)).unwrap_or_default();
-    changes.retain(|c| c.target.rsplit('/').next().is_none_or(|id| !known.own.contains(id)));
-    known.own.retain(|id| draft.is_some_and(|d| d.id == *id));
+    // コマを変えると、中のフキダシも動く
+    let own = |c: &Change| known.own.contains("layout") || c.target.split('/').any(|id| known.own.contains(id));
+    changes.retain(|c| !own(c));
+    known.own.retain(|id| draft.is_some_and(|d| d.targets().any(|t| t == id)));
     let mut diagnostics = placed.diagnostics.clone();
     let scene = match compose::scene(placed, false) {
         Ok(scene) => scene,
@@ -292,7 +330,7 @@ fn load(project: &Project, number: u32, known: &mut Known, dpi: Option<f32>, dra
     match draw(&scene, number, dpi, draft.is_none()) {
         Ok((thumb, picture)) => {
             known.marks = Some(marks.clone());
-            view(Some(Drawn { size: scene.size, thumb, picture, marks, changes }), diagnostics)
+            view(Some(Drawn { size: scene.size, thumb, picture, marks, sheet, page, changes }), diagnostics)
         }
         Err(e) => {
             let hint = "画像を開けるか確かめて、書き出し直してください";
@@ -326,13 +364,11 @@ fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
         }
     });
     let balloons = a.balloons.iter().map(|b| {
-        let ([l, t, r, bottom], [x, y], [w, h]) = (b.text_rect(), b.center, b.radius);
         let glyphs: Vec<_> =
             b.text.glyphs.iter().map(|g| (&a.fonts.list[g.font].name, g.id, g.origin, g.matrix)).collect();
         Mark {
             target: b.target(),
-            // 描き文字は、形がなくても文字の範囲がある
-            rect: [l.min(x - w), t.min(y - h), r.max(x + w), bottom.max(y + h)],
+            rect: b.rect(),
             text: page.balloons.iter().find(|p| p.id == b.id).map(|p| p.text.clone()),
             look: hash(&format!("{:?}", (b.shape, b.center, b.radius, b.tip, b.outline, glyphs))),
         }
@@ -509,7 +545,10 @@ mod tests {
         let mut loader = Loader::new(work.0.clone());
         loader.look_at(1, 60.0);
         let before = settle(&mut loader).1.remove(0).drawn.unwrap();
-        let draft = |text: &str| Some(Draft { page: 1, id: "b1".into(), text: text.into() });
+        let draft = |text: &str| {
+            let values = [("text".to_owned(), text.into())].into_iter().collect();
+            Some(Draft { page: 1, edits: vec![Edit::Set { target: "b1".into(), values }] })
+        };
         loader.set_draft(draft("おはよう\nございます"));
         let pages = settle(&mut loader).1;
         assert_eq!(pages.len(), 1);

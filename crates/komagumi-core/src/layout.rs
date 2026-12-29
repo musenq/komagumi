@@ -30,6 +30,12 @@ impl Polygon {
         [b[0] + (b[2] - b[0]) * r[0], b[1] + (b[3] - b[1]) * r[1]]
     }
 
+    /// ページ上の位置を、コマに対する割合に変える
+    pub fn ratio(&self, p: Point) -> Point {
+        let [l, t, r, b] = self.bounds();
+        [(p[0] - l) / (r - l), (p[1] - t) / (b - t)]
+    }
+
     /// 点が形の内側にあるか
     pub fn contains(&self, [x, y]: Point) -> bool {
         let mut inside = false;
@@ -70,7 +76,20 @@ pub struct PanelShape {
 }
 
 /// 2点を通る直線
-type Line = [Point; 2];
+pub type Line = [Point; 2];
+
+/// 動かせるコマの境界
+#[derive(Debug, Clone, PartialEq)]
+pub struct Border {
+    /// 何段目か（0から）。段の境界なら、この段と次の段の間
+    pub row: usize,
+    /// コマの境界なら、左と右のコマが `panels` の何番目か
+    pub between: Option<[usize; 2]>,
+    /// すき間の中央の線
+    pub line: Line,
+    /// 1mmぶんの、`height` か `widths` の値
+    pub per_mm: f32,
+}
 
 fn cross(a: Line, b: Line) -> Point {
     let (d1, d2) = ([a[1][0] - a[0][0], a[1][1] - a[0][1]], [b[1][0] - b[0][0], b[1][1] - b[0][1]]);
@@ -92,7 +111,16 @@ fn quad(t: Line, b: Line, l: Line, r: Line) -> [Point; 4] {
 const OVERSHOOT: f32 = 2.0;
 
 pub fn panels(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> BTreeMap<String, PanelShape> {
+    build(page, setup, found).0
+}
+
+pub fn borders(page: &Page, setup: &PageSetup) -> Vec<Border> {
+    build(page, setup, &mut vec![]).1
+}
+
+fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeMap<String, PanelShape>, Vec<Border>) {
     let mut out = BTreeMap::new();
+    let mut borders = Vec::new();
     let (m, [w, h]) = (setup.margin, setup.size);
     let (left, top, right, bottom) = (m.left, m.top, w - m.right, h - m.bottom);
     let rows = &page.layout.rows;
@@ -172,8 +200,16 @@ pub fn panels(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> BT
             }
             out.insert(id.clone(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });
 
+            if let (false, Some(&right)) = (end, order.get(k + 1)) {
+                let line = shift(edge, setup.gutter.panels / 2.0, 0.0);
+                borders.push(Border { row: i, between: Some([j, right]), line, per_mm: sum / free });
+            }
             side = shift(edge, setup.gutter.panels, 0.0);
             x += setup.gutter.panels;
+        }
+        if i != last {
+            let line = shift(lower, 0.0, setup.gutter.rows / 2.0);
+            borders.push(Border { row: i, between: None, line, per_mm: total / usable });
         }
         upper = shift(lower, 0.0, setup.gutter.rows);
         y += setup.gutter.rows;
@@ -184,7 +220,7 @@ pub fn panels(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> BT
             out.insert(p.id.clone(), PanelShape { clip: shape.clone(), frame: shape });
         }
     }
-    out
+    (out, borders)
 }
 
 #[cfg(test)]

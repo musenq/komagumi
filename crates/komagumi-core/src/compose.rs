@@ -58,6 +58,12 @@ impl PlacedBalloon {
         let ([x, y], w, h) = (self.center, self.text.width / 2.0, self.text.height / 2.0);
         [x - w, y - h, x + w, y + h]
     }
+
+    /// 形と文字を合わせた範囲 [左, 上, 右, 下]。描き文字は、形がなくても文字の範囲がある
+    pub fn rect(&self) -> [f32; 4] {
+        let ([l, t, r, b], [x, y], [w, h]) = (self.text_rect(), self.center, self.radius);
+        [l.min(x - w), t.min(y - h), r.max(x + w), b.max(y + h)]
+    }
 }
 
 /// 1ページの配置

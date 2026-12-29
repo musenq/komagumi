@@ -65,8 +65,7 @@ fn pair(p: Point) -> Value {
 
 /// ページ上の位置を、`at` と `tail_to` の値に変える
 fn ratio(panel: &PlacedPanel, p: Point) -> Point {
-    let [l, t, r, b] = panel.shape.frame.bounds();
-    [(p[0] - l) / (r - l), (p[1] - t) / (b - t)]
+    panel.shape.frame.ratio(p)
 }
 
 fn image<'a>(

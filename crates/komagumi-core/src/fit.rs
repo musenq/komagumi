@@ -68,6 +68,24 @@ impl Fit {
         mirror([0, 1].map(|i| ((p[i] - self.corner[i]) / self.scale + self.start[i]) / self.image[i]), self.flip)
     }
 
+    /// コマの中心に置く点を、画像の端より外が見えない範囲に収める
+    fn keep_inside(&self, focus: Point) -> Point {
+        [0, 1].map(|i| {
+            let half = (self.view[i] / self.image[i] / 2.0).min(0.5);
+            focus[i].clamp(half, 1.0 - half)
+        })
+    }
+
+    fn middle(&self) -> Point {
+        [0, 1].map(|i| self.corner[i] + self.view[i] * self.scale / 2.0)
+    }
+
+    /// 絵をページ上で `by`（mm）だけ動かすときの `focus`
+    pub fn moved(&self, by: Point) -> Point {
+        let middle = self.middle();
+        self.keep_inside(self.to_image([middle[0] - by[0], middle[1] - by[1]]))
+    }
+
     /// 画像に対する割合の四角 [左, 上, 幅, 高さ] を、ページ上の [左, 上, 右, 下] に変える
     pub fn rect_to_page(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
         let [l, t] = self.to_page([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)]);

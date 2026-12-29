@@ -1,0 +1,446 @@
+//! 画面でつかんで動かした結果を、原稿の編集命令に変える。
+
+use serde_json::{Map, Value, json};
+
+use crate::Page;
+use crate::compose::Arrangement;
+use crate::edit::{Edit, round};
+use crate::fit::Fit;
+use crate::layout::{Border, Line, Point, Polygon, borders};
+use crate::manuscript::{PageSetup, Shape};
+
+/// 割合で書く値の桁。B5の幅で0.2mmほど
+const DIGITS: i32 = 3;
+/// これより小さいコマにはしない（mm）
+const MIN_PANEL: f32 = 10.0;
+
+/// つかめるもの。フキダシとコマはIDで指す
+#[derive(Debug, Clone, PartialEq)]
+pub enum Grip {
+    Balloon(String),
+    /// しっぽの先
+    Tail(String),
+    /// コマの中の絵
+    Image(String),
+    Border(Border),
+}
+
+/// 動かした結果
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drag {
+    pub edit: Edit,
+    /// 実際に動く長さ（mm）。コマの境界は、コマがつぶれる手前で止まる
+    pub by: Point,
+}
+
+/// つかんで動かすのに使う、1ページの配置
+#[derive(Debug, Clone)]
+pub struct Sheet {
+    panels: Vec<PanelSpot>,
+    /// 下から描く順
+    balloons: Vec<BalloonSpot>,
+    borders: Vec<Border>,
+    /// 原稿に書いてある `layout.rows`
+    rows: Value,
+}
+
+#[derive(Debug, Clone)]
+struct PanelSpot {
+    id: String,
+    clip: Polygon,
+    frame: Polygon,
+    fit: Option<Fit>,
+    zoom: f32,
+}
+
+#[derive(Debug, Clone)]
+struct BalloonSpot {
+    id: String,
+    panel: String,
+    shape: Shape,
+    center: Point,
+    radius: Point,
+    /// 文字の範囲
+    text: [f32; 4],
+    rect: [f32; 4],
+    tip: Option<Point>,
+}
+
+impl Sheet {
+    /// `source` は、`a` の元になった原稿
+    pub fn new(a: &Arrangement, page: &Page, setup: &PageSetup, source: &str) -> Self {
+        let zoom = |id: &str| page.panels.iter().find(|p| p.id == id).map_or(1.0, |p| p.zoom);
+        let panels = a.panels.iter().map(|p| PanelSpot {
+            id: p.id.clone(),
+            clip: p.shape.clip.clone(),
+            frame: p.shape.frame.clone(),
+            fit: p.image.as_ref().map(|(_, fit)| *fit),
+            zoom: zoom(&p.id),
+        });
+        let balloons = a.balloons.iter().map(|b| BalloonSpot {
+            id: b.id.clone(),
+            panel: b.panel.clone(),
+            shape: b.shape,
+            center: b.center,
+            radius: b.radius,
+            text: b.text_rect(),
+            rect: b.rect(),
+            tip: b.tip,
+        });
+        let written: Value = toml::from_str(source).unwrap_or_default();
+        Self {
+            panels: panels.collect(),
+            balloons: balloons.collect(),
+            borders: borders(page, setup),
+            rows: written["layout"]["rows"].clone(),
+        }
+    }
+
+    fn panel(&self, id: &str) -> Option<&PanelSpot> {
+        self.panels.iter().find(|p| p.id == id)
+    }
+
+    fn balloon(&self, id: &str) -> Option<&BalloonSpot> {
+        self.balloons.iter().find(|b| b.id == id)
+    }
+
+    /// しっぽの先の位置
+    pub fn tip(&self, balloon: &str) -> Option<Point> {
+        self.balloon(balloon).and_then(|b| b.tip)
+    }
+
+    /// フキダシのある範囲。[左, 上, 右, 下]
+    pub fn rect(&self, balloon: &str) -> Option<[f32; 4]> {
+        self.balloon(balloon).map(|b| b.rect)
+    }
+
+    /// 絵の拡大率。絵のないコマにはない
+    pub fn zoom_of(&self, panel: &str) -> Option<f32> {
+        self.panel(panel).filter(|p| p.fit.is_some()).map(|p| p.zoom)
+    }
+
+    /// `p` にあるもの。上にあるものを先に選ぶ。しっぽの先と絵は、`selected` のものだけをつかめる
+    ///
+    /// `reach` は、点や線をつかめる近さ（mm）
+    pub fn grab(&self, p: Point, reach: f32, selected: Option<&str>) -> Option<Grip> {
+        let near = |a: Point| (a[0] - p[0]).hypot(a[1] - p[1]) <= reach * 1.5;
+        if let Some(b) = selected.and_then(|id| self.balloon(id)).filter(|b| b.tip.is_some_and(near)) {
+            return Some(Grip::Tail(b.id.clone()));
+        }
+        if let Some(b) = self.balloon_at(p) {
+            return Some(Grip::Balloon(b.to_owned()));
+        }
+        let close = |b: &&Border| distance(b.line, p) <= reach;
+        if let Some(b) =
+            self.borders.iter().filter(close).min_by(|a, b| distance(a.line, p).total_cmp(&distance(b.line, p)))
+        {
+            return Some(Grip::Border(b.clone()));
+        }
+        let panel = selected.and_then(|id| self.panel(id)).filter(|s| s.fit.is_some() && s.clip.contains(p))?;
+        Some(Grip::Image(panel.id.clone()))
+    }
+
+    /// `p` にあるフキダシのID
+    pub fn balloon_at(&self, p: Point) -> Option<&str> {
+        self.balloons.iter().rev().find(|b| b.covers(p)).map(|b| b.id.as_str())
+    }
+
+    /// `p` にあるコマのID
+    pub fn panel_at(&self, p: Point) -> Option<&str> {
+        self.panels.iter().rev().find(|s| s.clip.contains(p)).map(|s| s.id.as_str())
+    }
+
+    /// `from` でつかんで `to` まで動かす
+    pub fn drag(&self, grip: &Grip, from: Point, to: Point) -> Option<Drag> {
+        let by = [to[0] - from[0], to[1] - from[1]];
+        let edit = match grip {
+            Grip::Balloon(id) => {
+                let b = self.balloon(id)?;
+                let center = [b.center[0] + by[0], b.center[1] + by[1]];
+                Some(set(id, [("at", pair(self.panel(&b.panel)?.frame.ratio(center)))]))
+            }
+            Grip::Tail(id) => {
+                let b = self.balloon(id)?;
+                let tip = b.tip?;
+                Some(set(id, [("tail_to", self.tail_at(b, [tip[0] + by[0], tip[1] + by[1]])?)]))
+            }
+            Grip::Image(id) => {
+                let fit = self.panel(id)?.fit?;
+                Some(set(id, [("focus", pair(fit.moved(by)))]))
+            }
+            Grip::Border(border) => return self.move_border(border, by),
+        };
+        Some(Drag { edit: edit?, by })
+    }
+
+    fn tail_at(&self, b: &BalloonSpot, tip: Point) -> Option<Value> {
+        Some(pair(self.panel(&b.panel)?.frame.ratio(tip)))
+    }
+
+    /// しっぽを付ける。向きは、コマの中央の側にする
+    pub fn add_tail(&self, balloon: &str) -> Option<Edit> {
+        let b = self.balloon(balloon).filter(|b| b.shape != Shape::None)?;
+        let [l, t, r, bottom] = self.panel(&b.panel)?.frame.bounds();
+        let to = [(l + r) / 2.0 - b.center[0], (t + bottom) / 2.0 - b.center[1]];
+        // 中央にあるフキダシは、下に向ける
+        let to = if (to[0] / b.radius[0]).hypot(to[1] / b.radius[1]) < 0.2 { [0.0, 1.0] } else { to };
+        // フキダシの縁から、半分の大きさぶん先まで
+        let edge = 1.5 / (to[0] / b.radius[0]).hypot(to[1] / b.radius[1]);
+        let tip = [b.center[0] + to[0] * edge, b.center[1] + to[1] * edge];
+        Some(set(balloon, [("tail_to", self.tail_at(b, tip)?)]))
+    }
+
+    /// 絵の拡大率を変える。`focus` は書いてあるままにする
+    pub fn zoom(&self, panel: &str, zoom: f32) -> Option<Edit> {
+        self.zoom_of(panel)?;
+        Some(set(panel, [("zoom", json!(round(zoom.max(1.0), 2)))]))
+    }
+
+    fn move_border(&self, border: &Border, by: Point) -> Option<Drag> {
+        let mut rows = self.rows.clone();
+        let heights: Vec<f32> =
+            rows.as_array()?.iter().map(|r| r["height"].as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
+        let moved = match border.between {
+            None => {
+                let pair = [*heights.get(border.row)?, *heights.get(border.row + 1)?];
+                let ([upper, lower], moved) = share(pair, by[1], border.per_mm)?;
+                rows[border.row]["height"] = upper;
+                rows[border.row + 1]["height"] = lower;
+                [0.0, moved]
+            }
+            Some([left, right]) => {
+                let row = rows.get_mut(border.row)?;
+                let count = row["panels"].as_array()?.len();
+                let widths = match row.get("widths").and_then(Value::as_array) {
+                    Some(w) => w.clone(),
+                    None => vec![json!(1); count],
+                };
+                let width = |i: usize| widths.get(i)?.as_f64().map(|v| v as f32);
+                let ([a, b], moved) = share([width(left)?, width(right)?], by[0], border.per_mm)?;
+                let mut widths = widths.clone();
+                widths[left] = a;
+                widths[right] = b;
+                row["widths"] = widths.into();
+                [moved, 0.0]
+            }
+        };
+        Some(Drag { edit: set("layout", [("rows", rows)]), by: moved })
+    }
+}
+
+impl BalloonSpot {
+    fn covers(&self, p: Point) -> bool {
+        let [x, y] = [0, 1].map(|i| (p[i] - self.center[i]).abs() / self.radius[i].max(0.01));
+        let [l, t, r, b] = self.text;
+        let body = match self.shape {
+            Shape::None => false,
+            Shape::Box => x <= 1.0 && y <= 1.0,
+            Shape::Ellipse | Shape::Burst | Shape::Cloud => x.hypot(y) <= 1.0,
+        };
+        body || (l <= p[0] && p[0] <= r && t <= p[1] && p[1] <= b)
+    }
+}
+
+/// 2つの大きさの合計を保って、境目を `by`（mm）動かす。値は0.2mmより細かく書ける桁に丸める。
+/// 新しい大きさと、実際に動く長さ（mm）を返す
+fn share([a, b]: [f32; 2], by: f32, per_mm: f32) -> Option<([Value; 2], f32)> {
+    let (least, total) = (MIN_PANEL * per_mm, a + b);
+    // もともと小さいコマは、それ以上小さくしない
+    let (low, high) = (least.min(a), total - least.min(b));
+    let digits = (-(per_mm * 0.2).log10()).ceil().clamp(0.0, 5.0) as i32;
+    let first = round((a + by * per_mm).clamp(low, high), digits);
+    let second = round(total - first as f32, digits);
+    (first > 0.0 && second > 0.0).then(|| ([json!(first), json!(second)], (first as f32 - a) / per_mm))
+}
+
+/// 線分と点の距離
+fn distance([a, b]: Line, p: Point) -> f32 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(f32::EPSILON);
+    let t = t.clamp(0.0, 1.0);
+    (a[0] + d[0] * t - p[0]).hypot(a[1] + d[1] * t - p[1])
+}
+
+fn pair(p: Point) -> Value {
+    json!([round(p[0], DIGITS), round(p[1], DIGITS)])
+}
+
+fn set<const N: usize>(target: &str, values: [(&str, Value); N]) -> Edit {
+    let values: Map<String, Value> = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+    Edit::Set { target: target.into(), values }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::apply;
+    use crate::manuscript::{parse_book, parse_page};
+    use crate::{Project, arrange};
+
+    const SOURCE: &str = r#"schema = 1
+
+[layout]
+rows = [
+  { height = 100, panels = ["p1", "p2"], widths = [2, 1], slant = 8 },  # 上の段
+  { height = 123, panels = ["p3"] },
+]
+
+[[panel]]
+id = "p1"
+
+[[panel]]
+id = "p2"
+
+[[panel]]
+id = "p3"
+
+[[balloon]]
+id = "b1"
+panel = "p1"
+at = [0.5, 0.5]   # 中央
+tail_to = [0.5, 0.9]
+text = "こんにちは"
+
+[[balloon]]
+id = "b2"
+panel = "p3"
+at = [0.2, 0.3]
+text = "やあ"
+"#;
+
+    fn project() -> Project {
+        Project { root: ".".into(), book: parse_book("schema = 1", "b").unwrap() }
+    }
+
+    fn placed(source: &str) -> (Arrangement, Sheet) {
+        let project = project();
+        let page = parse_page(source, "p", &project.book).unwrap();
+        let a = arrange(&project, &page).unwrap();
+        let sheet = Sheet::new(&a, &page, &project.book.page, source);
+        (a, sheet)
+    }
+
+    fn close(a: Point, b: Point) {
+        assert!((a[0] - b[0]).abs() < 0.2 && (a[1] - b[1]).abs() < 0.2, "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn balloon_follows_the_pointer() {
+        let (a, sheet) = placed(SOURCE);
+        let [x, y] = a.balloons[0].center;
+        let from = [x + 2.0, y - 3.0];
+        let grip = sheet.grab(from, 1.0, None).unwrap();
+        assert_eq!(grip, Grip::Balloon("b1".into()));
+        let edit = sheet.drag(&grip, from, [from[0] - 12.5, from[1] + 20.0]).unwrap().edit;
+        let moved = apply(SOURCE, &[edit]).unwrap();
+        // しっぽの先は動かない
+        let (b, _) = placed(&moved);
+        close(b.balloons[0].center, [x - 12.5, y + 20.0]);
+        close(b.balloons[0].tip.unwrap(), a.balloons[0].tip.unwrap());
+        assert!(moved.contains("# 中央") && moved.contains("# 上の段"));
+    }
+
+    #[test]
+    fn tail_is_grabbed_only_on_the_selected_balloon() {
+        let (a, sheet) = placed(SOURCE);
+        let tip = a.balloons[0].tip.unwrap();
+        assert_eq!(sheet.grab(tip, 1.0, None), None);
+        let grip = sheet.grab(tip, 1.0, Some("b1")).unwrap();
+        assert_eq!(grip, Grip::Tail("b1".into()));
+        let to = [tip[0] + 15.0, tip[1] - 4.0];
+        let (b, _) = placed(&apply(SOURCE, &[sheet.drag(&grip, tip, to).unwrap().edit]).unwrap());
+        close(b.balloons[0].tip.unwrap(), to);
+        close(b.balloons[0].center, a.balloons[0].center);
+    }
+
+    #[test]
+    fn added_tail_can_be_drawn() {
+        let (_, sheet) = placed(SOURCE);
+        let (b, _) = placed(&apply(SOURCE, &[sheet.add_tail("b2").unwrap()]).unwrap());
+        let b2 = &b.balloons[1];
+        let tip = b2.tip.unwrap();
+        // コマの中央（右下）へ向く
+        assert!(tip[0] > b2.center[0] && tip[1] > b2.center[1]);
+        assert!(crate::balloon::tail(b2.shape, b2.center, b2.radius, tip).is_some());
+    }
+
+    #[test]
+    fn row_border_keeps_the_total_and_the_other_items() {
+        let (a, sheet) = placed(SOURCE);
+        let line = sheet.borders.iter().find(|b| b.between.is_none()).unwrap().line;
+        let from = [(line[0][0] + line[1][0]) / 2.0, (line[0][1] + line[1][1]) / 2.0];
+        let grip = sheet.grab(from, 1.0, None).unwrap();
+        let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0] + 9.0, from[1] - 15.0]).unwrap().edit]).unwrap();
+        assert!(moved.contains("# 上の段") && moved.contains("slant = 8"), "{moved}");
+        let (b, _) = placed(&moved);
+        let top = |a: &Arrangement| a.panel("p3").unwrap().shape.frame.bounds();
+        assert!((top(&a)[1] - 15.0 - top(&b)[1]).abs() < 0.2);
+        assert!((top(&a)[3] - top(&b)[3]).abs() < 0.01);
+        // どれだけ動かしても、コマはつぶれない
+        for far in [-900.0, 900.0] {
+            let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0], from[1] + far]).unwrap().edit]).unwrap();
+            let (b, _) = placed(&moved);
+            let heights = ["p1", "p3"].map(|id| b.panel(id).unwrap().shape.frame.bounds()).map(|f| f[3] - f[1]);
+            assert!(heights.iter().all(|h| *h > MIN_PANEL - 0.5), "{heights:?}");
+        }
+    }
+
+    #[test]
+    fn panel_border_moves_both_neighbors() {
+        // rtlなので、p1が右にある。widthsを省いていても動かせる
+        for source in [SOURCE.to_owned(), SOURCE.replace(", widths = [2, 1]", "")] {
+            let (a, sheet) = placed(&source);
+            let line = sheet.borders.iter().find(|b| b.between.is_some()).unwrap().line;
+            let from = [line[0][0], (line[0][1] + line[1][1]) / 2.0];
+            let grip = sheet.grab(from, 1.0, None).unwrap();
+            let (b, _) =
+                placed(&apply(&source, &[sheet.drag(&grip, from, [from[0] + 12.0, 0.0]).unwrap().edit]).unwrap());
+            let side = |a: &Arrangement| {
+                let [p1, p2] = ["p1", "p2"].map(|id| a.panel(id).unwrap().shape.frame.bounds());
+                [p1[0], p2[2]]
+            };
+            let (before, after) = (side(&a), side(&b));
+            close([before[0] + 12.0, before[1] + 12.0], after);
+        }
+    }
+
+    fn with_image(focus: Point, zoom: f32, flip: bool) -> Sheet {
+        let clip = Polygon(vec![[10.0, 20.0], [110.0, 20.0], [110.0, 80.0], [10.0, 80.0]]);
+        let fit = Some(Fit::new([2000.0, 2400.0], &clip, focus, zoom, flip));
+        let panels = vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom }];
+        Sheet { panels, balloons: vec![], borders: vec![], rows: Value::Null }
+    }
+
+    fn written(drag: &Drag) -> Point {
+        let Edit::Set { values, .. } = &drag.edit else { panic!() };
+        [0, 1].map(|i| values["focus"][i].as_f64().unwrap() as f32)
+    }
+
+    #[test]
+    fn image_follows_the_pointer() {
+        for flip in [false, true] {
+            let sheet = with_image([0.5, 0.5], 2.0, flip);
+            assert_eq!(sheet.grab([60.0, 50.0], 1.0, None), None);
+            let grip = sheet.grab([60.0, 50.0], 1.0, Some("p1")).unwrap();
+            let seen = sheet.panels[0].fit.unwrap().to_image([60.0, 50.0]);
+            let focus = written(&sheet.drag(&grip, [60.0, 50.0], [72.0, 43.0]).unwrap());
+            let next = with_image(focus, 2.0, flip);
+            close(next.panels[0].fit.unwrap().to_page(seen), [72.0, 43.0]);
+            // 端より先へは動かず、行きすぎた値も書かない
+            let focus = written(&sheet.drag(&grip, [60.0, 50.0], [900.0, 50.0]).unwrap());
+            let stopped = with_image(focus, 2.0, flip).panels[0].fit.unwrap().center();
+            assert!((stopped[0] - focus[0]).abs() < 0.002, "{stopped:?} {focus:?}");
+        }
+    }
+
+    #[test]
+    fn zoom_never_leaves_a_gap() {
+        let sheet = with_image([0.4, 0.6], 1.5, false);
+        assert_eq!(sheet.zoom_of("p1"), Some(1.5));
+        for (given, expected) in [(2.504, 2.5), (0.1, 1.0)] {
+            let Edit::Set { target, values } = sheet.zoom("p1", given).unwrap() else { panic!() };
+            assert_eq!((target.as_str(), &json!(values)), ("p1", &json!({ "zoom": expected })));
+        }
+        assert_eq!(placed(SOURCE).1.zoom("p1", 2.0), None, "絵のないコマ");
+    }
+}

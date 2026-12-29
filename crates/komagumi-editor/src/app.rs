@@ -1,21 +1,27 @@
-//! 画面。左にページの一覧、中央にページ、右にセリフ、下に検査結果を出す。
+//! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::text_edit::TextEditState;
-use eframe::egui::{self, Color32, Event, Key, Modifiers, Rect, RichText, ViewportCommand, pos2, vec2};
-use komagumi_core::Diagnostic;
+use eframe::egui::{
+    self, Color32, CursorIcon, DragPanButtons, Event, Key, Modifiers, PointerButton, Pos2, Rect, RichText,
+    ViewportCommand, emath::TSTransform, pos2, vec2,
+};
+use komagumi_core::adjust::{Drag, Grip, Sheet};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::Edit;
 use komagumi_core::history::{self, Neighbors, Step, Target};
+use komagumi_core::layout::{Border, Line};
 use komagumi_core::manuscript::BOOK_FILE;
+use komagumi_core::{Diagnostic, Page};
 use komagumi_render::Rendered;
 
 use crate::editing::{Editing, Problem, Synced};
 use crate::fixing;
 use crate::ime::{FILTER, Ime};
 use crate::loader::{Book, Change, Draft, Kind, Mark, PageView, Picture, Update};
+use crate::moving::{self, Moving};
 use crate::worker::{Request, Worker};
 
 const ERROR: Color32 = Color32::from_rgb(200, 40, 40);
@@ -30,6 +36,12 @@ const MARGIN: f32 = 4.0;
 /// 大きい絵の解像度の範囲と刻み。拡大の途中で何度も描き直さないよう、粗く刻む
 const DPI: [f32; 2] = [75.0, 400.0];
 const DPI_STEP: f32 = 25.0;
+/// コマの境界をつかめる近さと、しっぽの先の印の大きさ（画面上の長さ）
+const REACH: f32 = 5.0;
+/// これより短い動きは、クリックとみなす（画面上の長さ）
+const SHAKE: f32 = 4.0;
+/// つまみで選べる、絵の拡大率の上限
+const MAX_ZOOM: f32 = 4.0;
 
 #[derive(Default)]
 pub struct App {
@@ -47,10 +59,12 @@ struct Work {
     picture: Option<(u32, egui::TextureHandle)>,
     /// 最後に頼んだ大きい絵
     wanted: Option<(u32, f32)>,
-    /// 検査結果で選んだもの（ページと対象）
+    /// ページか検査結果で選んだもの（ページと対象）
     picked: Option<(u32, String)>,
     /// 中央に見えている範囲（ページ上のmm）
     visible: Rect,
+    /// ページ上のmmから、画面上の位置への変換
+    view: TSTransform,
     /// ページ全体が入る大きさにするか
     fit: bool,
     /// 一覧を、選んだページまで動かす
@@ -59,10 +73,11 @@ struct Work {
     editing: Option<Editing>,
     /// 次に描くときに、セリフの欄を選ぶ
     focus: bool,
-    /// 絵に入れてもらった書きかけ
+    moving: Option<Moving>,
+    /// 最後に押したとき、何かをつかんだか。離すまで、画面は動かさない
+    grabbed: bool,
+    /// 絵に入れてもらった、まだ保存していない変更
     drafted: Option<Draft>,
-    /// 最後にファイルを書き換えたときの頼みの番号。これより前に読んだページは、セリフを合わせるのに使わない
-    since: u64,
     /// 変換が終わったら保存する
     save_later: bool,
     neighbors: Neighbors,
@@ -90,9 +105,18 @@ struct PageState {
     version: String,
     /// 検査する前に受け取っていた、最後の頼みの番号
     seen: u64,
+    /// 最後にファイルを書き換えたときの頼みの番号。これより前に読んだ結果は、もう古い
+    since: u64,
+    /// 絵のとおりの配置と、ファイルにあるとおりの原稿
+    placed: Option<(Sheet, Page)>,
 }
 
 impl PageState {
+    /// 最後に書き換えたあとで読み直してあるか
+    fn fresh(&self) -> bool {
+        self.seen >= self.since
+    }
+
     fn count(&self, severity: Severity) -> usize {
         self.diagnostics.iter().filter(|d| d.severity == severity).count()
     }
@@ -126,12 +150,14 @@ impl App {
             wanted: None,
             picked: None,
             visible: Rect::ZERO,
+            view: TSTransform::IDENTITY,
             fit: true,
             reveal: false,
             editing: None,
             focus: false,
+            moving: None,
+            grabbed: false,
             drafted: None,
-            since: 0,
             save_later: false,
             neighbors: Neighbors::default(),
             fixing: None,
@@ -216,6 +242,27 @@ impl Work {
         egui::Panel::right("text").resizable(true).default_size(260.0).show(ui, |ui| self.words(ui, ime));
         egui::Panel::bottom("check").resizable(true).default_size(150.0).show(ui, |ui| self.results(ui));
         egui::CentralPanel::default().show(ui, |ui| self.page(ui));
+        self.draft();
+    }
+
+    /// まだ保存していない変更を、絵に入れてもらう
+    fn draft(&mut self) {
+        let writing = self.editing.as_ref().filter(|e| e.dirty()).map(|e| {
+            let values = [("text".to_owned(), e.text.as_str().into())].into_iter().collect();
+            (e.page, Edit::Set { target: e.id.clone(), values })
+        });
+        let moving = self.moving.as_ref().and_then(|m| Some((m.page, m.trial()?.clone())));
+        let mut draft: Option<Draft> = None;
+        for (page, edit) in [moving, writing].into_iter().flatten() {
+            let draft = draft.get_or_insert(Draft { page, edits: vec![] });
+            if draft.page == page {
+                draft.edits.push(edit);
+            }
+        }
+        if self.drafted != draft {
+            self.worker.tell(Request::Draft(draft.clone()));
+            self.drafted = draft;
+        }
     }
 
     fn receive(&mut self, ctx: &egui::Context) {
@@ -251,9 +298,14 @@ impl Work {
         state.version = page.version;
         state.seen = page.seen;
         state.stale = page.drawn.is_none();
+        let fresh = state.fresh();
+        if fresh && self.moving.as_ref().is_some_and(|m| m.saved && m.page == page.number) {
+            self.moving = None;
+        }
         let Some(drawn) = page.drawn else { return };
         state.size = drawn.size;
         state.marks = drawn.marks;
+        state.placed = Some((drawn.sheet, drawn.page));
         // 見た目の変わらない書き換えでは、前の強調を残す
         if !drawn.changes.is_empty() {
             state.changes = drawn.changes;
@@ -265,7 +317,7 @@ impl Work {
         if let Some(picture) = drawn.picture {
             self.receive_picture(ctx, &picture);
         }
-        if page.seen >= self.since {
+        if fresh {
             self.sync(ctx, page.number);
         }
     }
@@ -325,15 +377,123 @@ impl Work {
         if let Some(mark) = state.and_then(|s| s.marks.iter_mut().find(|m| m.balloon() == Some(&editing.id))) {
             mark.text = Some(editing.text.clone());
         }
-        self.rescan();
+        let page = editing.page;
+        self.rescan(page);
         true
     }
 
-    /// ファイルを書き換えたあとに呼ぶ
-    fn rescan(&mut self) {
+    /// ページを書き換えたあとに呼ぶ
+    fn rescan(&mut self, page: u32) {
         self.drafted = None;
         self.worker.tell(Request::Draft(None));
-        self.since = self.worker.tell(Request::Rescan);
+        let since = self.worker.tell(Request::Rescan(page));
+        if let Some(state) = self.pages.get_mut(&page) {
+            state.since = since;
+        }
+    }
+
+    /// 選んでいるもののID。見ているページのものだけ
+    fn picked_id(&self) -> Option<&str> {
+        let (_, target) = self.picked.as_ref().filter(|p| p.0 == self.selected)?;
+        target.rsplit('/').next()
+    }
+
+    /// 画面で決めた変更を保存する。`base` は、決めたときに見えていた原稿
+    fn put(&mut self, page: u32, base: &Page, edit: Edit) -> bool {
+        let done = moving::save(&self.root, page, base, &edit);
+        // 自分で変えたものを、変わった場所として強調しないようにする
+        self.worker.tell(Request::Draft(Some(Draft { page, edits: vec![edit] })));
+        self.rescan(page);
+        match done {
+            Ok(saved) => {
+                self.notice = None;
+                if let Some((_, page)) = self.pages.get_mut(&page).and_then(|s| s.placed.as_mut()) {
+                    *page = saved;
+                }
+                true
+            }
+            Err(reason) => {
+                self.notice = Some(reason);
+                false
+            }
+        }
+    }
+
+    /// 押したところに動かせるものがあれば、つかむ
+    fn press(&mut self, ui: &egui::Ui, space: Rect) {
+        let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
+        let Some(pos) = pressed else { return };
+        self.grabbed = false;
+        let Some(state) = self.pages.get(&self.selected).filter(|s| space.contains(pos) && !s.stale) else { return };
+        if !state.fresh() {
+            // 前の変更を読み直すまでの一瞬は、画面も動かさずに待つ
+            self.grabbed = true;
+            return;
+        }
+        let Some((sheet, base)) = &state.placed else { return };
+        let from = on_page(self.view, pos);
+        let Some(grip) = sheet.grab(from, REACH / self.view.scaling, self.picked_id()) else { return };
+        self.grabbed = true;
+        self.moving = Some(Moving {
+            page: self.selected,
+            sheet: sheet.clone(),
+            base: base.clone(),
+            held: Some((grip, from)),
+            drag: None,
+            saved: false,
+        });
+    }
+
+    /// つかんだものを、ポインターに合わせて動かす。離したら保存する
+    fn follow(&mut self, ui: &egui::Ui, dragged: bool) {
+        let Some(Moving { held: Some((grip, from)), drag, saved: false, .. }) = &self.moving else { return };
+        let (grip, from, started) = (grip.clone(), *from, drag.is_some());
+        let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        if let Some(to) = pos.map(|p| on_page(self.view, p)) {
+            let far = (to[0] - from[0]).hypot(to[1] - from[1]) * self.view.scaling >= SHAKE;
+            if !started && dragged && far && !self.start(ui.ctx(), &grip) {
+                self.moving = None;
+                return;
+            }
+            if let Some(m) = self.moving.as_mut().filter(|_| started || (dragged && far)) {
+                m.drag = m.sheet.drag(&grip, from, to);
+            }
+        }
+        if !down {
+            self.settle();
+        }
+    }
+
+    /// 動かし始める。書きかけのセリフを保存し、動かすフキダシを選ぶ
+    fn start(&mut self, ctx: &egui::Context, grip: &Grip) -> bool {
+        self.notice = None;
+        let page = self.selected;
+        let id = match grip {
+            Grip::Balloon(id) | Grip::Tail(id) => id,
+            Grip::Image(_) | Grip::Border(_) => return self.save(ctx),
+        };
+        let marks = self.pages.get(&page).map(|s| s.marks.as_slice()).unwrap_or_default();
+        let Some(target) = marks.iter().find(|m| m.balloon() == Some(id)).map(|m| m.target.clone()) else {
+            return false;
+        };
+        self.edit(ctx, page, &target);
+        // 続けてキーで戻したりできるよう、セリフの欄は選ばない
+        self.focus = false;
+        self.editing.as_ref().is_some_and(|e| e.page == page && e.id == *id) && self.save(ctx)
+    }
+
+    /// 動かした結果を保存する
+    fn settle(&mut self) {
+        let Some(moving) = self.moving.as_mut().filter(|m| !m.saved) else { return };
+        let Some(edit) = moving.trial().cloned() else {
+            self.moving = None;
+            return;
+        };
+        moving.saved = true;
+        let (page, base) = (moving.page, moving.base.clone());
+        if !self.put(page, &base, edit) {
+            self.moving = None;
+        }
     }
 
     /// 保存して、欄を閉じる
@@ -359,9 +519,10 @@ impl Work {
         if !self.save(ctx) {
             return;
         }
+        self.moving = None;
         let done = history::travel(&self.root, Target::Page(self.selected), None, step);
         self.notice = done.err().map(|e| e.to_string());
-        self.rescan();
+        self.rescan(self.selected);
     }
 
     /// 検査結果の候補を使って直す
@@ -376,15 +537,16 @@ impl Work {
     /// 選んだ直し方を使う。今の原稿を検査した結果に、同じ候補がまだあるときだけ直す
     fn fix_now(&mut self) {
         let Some((page, edit)) = &self.fixing else { return };
-        let Some(state) = self.pages.get(page).filter(|s| s.seen >= self.since) else { return };
+        let page = *page;
+        let Some(state) = self.pages.get(&page).filter(|s| s.fresh()) else { return };
         let done = if state.diagnostics.iter().any(|d| d.fixes.contains(edit)) {
-            fixing::apply(&self.root, *page, &state.version, edit)
+            fixing::apply(&self.root, page, &state.version, edit)
         } else {
             Err(fixing::CHANGED.into())
         };
         self.notice = done.err();
         self.fixing = None;
-        self.rescan();
+        self.rescan(page);
     }
 
     /// ページを移る。保存できないセリフがあれば、そこに残る
@@ -400,6 +562,7 @@ impl Work {
         }
         self.neighbors = Neighbors::default();
         self.notice = None;
+        self.moving = None;
         // 見終わったページの強調は消す
         if let Some(old) = self.pages.get_mut(&self.selected) {
             old.changes.clear();
@@ -432,6 +595,9 @@ impl Work {
             None => (true, true),
         };
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+        if self.moving.as_ref().is_some_and(|m| m.trial().is_some()) && key(Modifiers::NONE, Key::Escape) {
+            self.moving = None;
+        }
         if redo && (key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y)) {
             self.travel(ctx, Step::Redo);
         } else if undo && !ui.input(|i| i.modifiers.shift) && key(Modifiers::COMMAND, Key::Z) {
@@ -630,14 +796,89 @@ impl Work {
         }
     }
 
-    /// 選んだフキダシのセリフ
-    fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime) {
-        ui.add_space(4.0);
-        ui.label(RichText::new("セリフ").strong());
-        let Some(editing) = &mut self.editing else {
-            ui.weak("フキダシをクリックすると、ここでセリフを直せます");
+    /// 選んだコマの絵
+    fn image(&mut self, ui: &mut egui::Ui, id: &str) {
+        ui.label(RichText::new("コマの絵").strong());
+        ui.label(format!("{}ページ {id}", self.selected));
+        let placed = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref());
+        let Some(zoom) = placed.and_then(|(sheet, _)| sheet.zoom_of(id)) else {
+            ui.weak("このコマには絵がありません");
             return;
         };
+        // 動かしている間は、絵が描き直されるのを待たずにつまみを合わせる
+        let trial = self.moving.as_ref().and_then(|m| match &m.drag.as_ref()?.edit {
+            Edit::Set { target, values } if target == id => values.get("zoom")?.as_f64(),
+            _ => None,
+        });
+        let mut value = trial.map_or(zoom, |v| v as f32);
+        let slider = egui::Slider::new(&mut value, 1.0..=MAX_ZOOM.max(zoom))
+            .step_by(0.01)
+            .update_while_editing(false)
+            .text("拡大率");
+        let changed = ui.add(slider).changed();
+        ui.add_space(6.0);
+        ui.weak("ページの上で絵をドラッグすると、見せる位置を動かせます。拡大率が1のときは、コマからはみ出している向きにだけ動きます");
+        if changed {
+            self.zoom(id, value);
+        }
+        // つまみを離したら保存する
+        if self.moving.as_ref().is_some_and(|m| m.held.is_none()) && !ui.input(|i| i.pointer.any_down()) {
+            self.settle();
+        }
+    }
+
+    fn zoom(&mut self, id: &str, zoom: f32) {
+        let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
+        let Some(edit) = sheet.zoom(id, zoom) else { return };
+        let drag = Some(Drag { edit, by: [0.0; 2] });
+        match self.moving.as_mut().filter(|m| m.held.is_none() && !m.saved) {
+            Some(moving) => moving.drag = drag,
+            None => {
+                let (sheet, base) = (sheet.clone(), base.clone());
+                self.moving = Some(Moving { page: self.selected, sheet, base, held: None, drag, saved: false });
+            }
+        }
+    }
+
+    /// 選んだフキダシのしっぽを、付けるか消す
+    fn tail(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.editing.as_ref().map(|e| e.id.clone()) else { return };
+        let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
+        let tailed = sheet.tip(&id).is_some();
+        let (name, edit) = if tailed {
+            let values = [("tail_to".to_owned(), serde_json::Value::Null)].into_iter().collect();
+            ("しっぽを消す", Edit::Set { target: id, values })
+        } else {
+            // 形のないフキダシには、しっぽがない
+            let Some(edit) = sheet.add_tail(&id) else { return };
+            ("しっぽを付ける", edit)
+        };
+        let base = base.clone();
+        ui.add_space(6.0);
+        if ui.button(name).clicked() && self.save(ui.ctx()) {
+            self.put(self.selected, &base, edit);
+        }
+        ui.weak(if tailed {
+            "ページの上でドラッグすると、フキダシと、しっぽの先の丸い印を動かせます"
+        } else {
+            "ページの上でドラッグすると、フキダシを動かせます"
+        });
+    }
+
+    /// 選んだもの。フキダシなら、セリフを書く欄を出す
+    fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime) {
+        ui.add_space(4.0);
+        let Some(editing) = &mut self.editing else {
+            if let Some(id) = self.picked_id().map(str::to_owned) {
+                self.image(ui, &id);
+            } else {
+                ui.weak("フキダシをクリックすると、ここでセリフを直せます");
+                ui.weak("コマをクリックすると、絵の位置と大きさを変えられます");
+                ui.weak("フキダシとコマの境界は、ドラッグで動かせます");
+            }
+            return;
+        };
+        ui.label(RichText::new("セリフ").strong());
         ui.label(format!("{}ページ {}", editing.page, editing.id));
         let id = field(editing);
         let text = egui::TextEdit::multiline(&mut editing.text)
@@ -651,13 +892,6 @@ impl Work {
             response.request_focus();
         }
         ime.keep_undo(ui.ctx(), id);
-
-        let draft = Draft { page: editing.page, id: editing.id.clone(), text: editing.text.clone() };
-        let draft = editing.dirty().then_some(draft);
-        if self.drafted != draft {
-            self.worker.tell(Request::Draft(draft.clone()));
-            self.drafted = draft;
-        }
 
         let (mut save, mut undo_all) = (response.lost_focus(), false);
         match editing.problem.clone() {
@@ -706,13 +940,17 @@ impl Work {
             editing.discard();
             self.closing = false;
             forget_typing(ui.ctx(), editing);
-            self.rescan();
+            let page = editing.page;
+            self.rescan(page);
         } else if save {
             self.save(ui.ctx());
         }
+        self.tail(ui);
     }
 
     fn page(&mut self, ui: &mut egui::Ui) {
+        self.press(ui, ui.available_rect_before_wrap());
+        let id = self.picked_id().map(str::to_owned);
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => "この作品には、まだページがありません",
@@ -737,12 +975,19 @@ impl Work {
         };
         let space = ui.available_size();
         let picked = self.picked.as_ref().filter(|p| p.0 == self.selected).and_then(|p| state.rect_of(&p.1));
-        let scene = egui::Scene::new().zoom_range(0.2..=60.0).max_inner_size([w, h]);
-        let mut hovered = None;
+        let pan = if self.grabbed { !DragPanButtons::PRIMARY } else { DragPanButtons::all() };
+        let scene = egui::Scene::new().zoom_range(0.2..=60.0).max_inner_size([w, h]).drag_pan_buttons(pan);
+        let moving = self.moving.as_ref().filter(|m| m.page == self.selected);
+        let moving = moving.and_then(|m| Some((&m.sheet, &m.held.as_ref()?.0, m.drag.as_ref()?.by)));
+        // ボタンを押している間は、下にあるものを示さない
+        let idle = moving.is_none() && !ui.input(|i| i.pointer.any_down());
+        let (mut hovered, mut grip) = (None, None);
+        let view = &mut self.view;
         let mut response = scene
             .show(ui, &mut self.visible, |ui| {
                 // 1画面ピクセルぶんの長さ（mm）。枠の太さを拡大率によらず同じにする
-                let px = 1.0 / ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
+                *view = ui.ctx().layer_transform_to_global(ui.layer_id()).unwrap_or_default();
+                let px = 1.0 / view.scaling;
                 ui.allocate_rect(sheet, egui::Sense::hover());
                 let painter = ui.painter().clone().with_clip_rect(Rect::EVERYTHING);
                 egui::Image::new(texture).paint_at(ui, sheet);
@@ -759,18 +1004,43 @@ impl Work {
                 for change in &state.changes {
                     frame(change.rect, CHANGED, if change.kind == Kind::Removed { 1.0 } else { 3.0 });
                 }
+                let line = |[a, b]: Line, color, width: f32| {
+                    painter.line_segment([a.into(), b.into()], egui::Stroke::new(width * px, color));
+                };
+                let handle = |tip: [f32; 2]| {
+                    painter.circle(tip.into(), REACH * px, Color32::WHITE, egui::Stroke::new(2.0 * px, PICKED));
+                };
+                // 絵は少し遅れて描き直されるので、枠と印を先に動かす
+                let shifted = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
+                if let Some((sheet, grip, by)) = moving {
+                    match grip {
+                        Grip::Balloon(id) => _ = sheet.rect(id).map(|r| frame(shift(r, by), PICKED, 3.0)),
+                        Grip::Tail(id) => _ = sheet.tip(id).map(|tip| handle(shifted(tip, by))),
+                        Grip::Border(border) => line(border.line.map(|p| shifted(p, by)), PICKED, 3.0),
+                        Grip::Image(_) => _ = picked.map(|r| frame(r, PICKED, 3.0)),
+                    }
+                    return;
+                }
                 if let Some(rect) = picked {
                     frame(rect, PICKED, 3.0);
                 }
-                let pointer = ui
-                    .ctx()
-                    .pointer_latest_pos()
-                    .and_then(|p| Some(ui.ctx().layer_transform_from_global(ui.layer_id())? * p));
-                // 後のものほど上に描いてある
-                let pointer = pointer.filter(|p| ui.clip_rect().contains(*p));
-                hovered = pointer.and_then(|p| state.marks.iter().rev().find(|m| on_sheet(m.rect).contains(p)));
-                if let Some(mark) = hovered {
-                    frame(mark.rect, Color32::from_black_alpha(90), 1.0);
+                let Some((sheet, _)) = &state.placed else { return };
+                if let Some(tip) = id.as_ref().and_then(|id| sheet.tip(id)) {
+                    handle(tip);
+                }
+                let pointer = ui.ctx().pointer_latest_pos().map(|p| on_page(*view, p));
+                // 窓の外や、ほかの欄の上にあるときは使わない
+                let Some(p) = pointer.filter(|p| ui.clip_rect().contains((*p).into())) else { return };
+                let found = |m: &&Mark| match sheet.balloon_at(p) {
+                    Some(id) => m.balloon() == Some(id),
+                    None => sheet.panel_at(p) == Some(&m.target),
+                };
+                hovered = state.marks.iter().find(found);
+                grip = sheet.grab(p, REACH * px, id.as_deref()).filter(|_| !state.stale);
+                match &grip {
+                    _ if !idle => {}
+                    Some(Grip::Border(border)) => line(border.line, PICKED, 2.0),
+                    _ => _ = hovered.map(|m| frame(m.rect, Color32::from_black_alpha(90), 1.0)),
                 }
             })
             .response;
@@ -780,14 +1050,27 @@ impl Work {
         } else if response.changed() {
             self.fit = false;
         }
-        if let Some(mark) = hovered {
+        let icon = |grip: &Grip| match grip {
+            Grip::Border(Border { between: None, .. }) => CursorIcon::ResizeVertical,
+            Grip::Border(_) => CursorIcon::ResizeHorizontal,
+            _ => CursorIcon::Move,
+        };
+        if let Some((_, grip, _)) = moving {
+            ui.ctx().set_cursor_icon(icon(grip));
+        } else if let Some(grip) = grip.as_ref().filter(|_| response.contains_pointer()) {
+            ui.ctx().set_cursor_icon(icon(grip));
+        }
+        if idle && matches!(grip, Some(Grip::Border(_))) {
+            response = response.on_hover_text_at_pointer("ドラッグすると、コマの境界を動かせます");
+        } else if let Some(mark) = hovered.filter(|m| idle && m.target.rsplit('/').next() != id.as_deref()) {
+            // 選んだものは右に出ているので、重ねて隠さない
             let text = match &mark.text {
                 Some(text) => format!("{}ページ {}\n{text}", self.selected, mark.target),
                 None => format!("{}ページ {}", self.selected, mark.target),
             };
             response = response.on_hover_text_at_pointer(text);
         }
-        let _ = response;
+        self.follow(ui, response.dragged_by(PointerButton::Primary));
 
         // 画面のピクセルに合う解像度で描いてもらう
         let scale = (space.x / self.visible.width()).min(space.y / self.visible.height());
@@ -800,7 +1083,11 @@ impl Work {
         }
         match clicked {
             Some(Some(target)) if target.contains('/') => self.edit(ui.ctx(), self.selected, &target),
-            Some(_) => _ = self.leave(ui.ctx()),
+            Some(target) => {
+                if self.leave(ui.ctx()) {
+                    self.picked = target.map(|t| (self.selected, t));
+                }
+            }
             None => {}
         }
     }
@@ -823,6 +1110,15 @@ fn forget_typing(ctx: &egui::Context, editing: &Editing) {
 fn can_retype(ctx: &egui::Context, editing: &Editing) -> bool {
     let state = TextEditState::load(ctx, field(editing));
     state.and_then(|s| Some(s.undoer().has_redo(&(s.cursor.char_range()?, editing.text.clone())))).unwrap_or(false)
+}
+
+/// 画面上の位置を、ページ上のmmに変える
+fn on_page(view: TSTransform, p: Pos2) -> [f32; 2] {
+    (view.inverse() * p).into()
+}
+
+fn shift([l, t, r, b]: [f32; 4], [x, y]: [f32; 2]) -> [f32; 4] {
+    [l + x, t + y, r + x, b + y]
 }
 
 fn on_sheet([l, t, r, b]: [f32; 4]) -> Rect {
@@ -890,6 +1186,41 @@ mod tests {
                 let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
                 self.send(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
             }
+        }
+
+        /// ページ上のmmから、画面上の位置へ
+        fn at(&self, p: [f32; 2]) -> Pos2 {
+            self.work().view * Pos2::from(p)
+        }
+
+        fn button(&mut self, pos: Pos2, pressed: bool) {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.send(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
+        }
+
+        /// ページ上の `from` でつかみ、`by`（mm）動かす。まだ離さない
+        fn pull(&mut self, from: [f32; 2], by: [f32; 2]) -> Pos2 {
+            let ends = [self.at(from), self.at([from[0] + by[0], from[1] + by[1]])];
+            self.send(vec![Event::PointerMoved(ends[0])]);
+            self.button(ends[0], true);
+            for i in 1..=4 {
+                self.send(vec![Event::PointerMoved(ends[0].lerp(ends[1], i as f32 / 4.0))]);
+            }
+            ends[1]
+        }
+
+        fn drag(&mut self, from: [f32; 2], by: [f32; 2]) {
+            let end = self.pull(from, by);
+            self.button(end, false);
+        }
+
+        /// 書き換えたページを読み直すまで進める
+        fn reread(&mut self, number: u32) {
+            self.until(|a| page(a, number).fresh() && a.work.as_ref().unwrap().moving.is_none());
+        }
+
+        fn center(&self, target: &str) -> [f32; 2] {
+            on_sheet(page(&self.app, self.work().selected).rect_of(target).unwrap()).center().into()
         }
 
         /// フキダシを選ぶ。欄が選ばれるまで進める
@@ -1126,6 +1457,167 @@ mod tests {
         s.key_with(Key::Z, Modifiers::COMMAND);
         s.until(|a| !page(a, 1).diagnostics.is_empty());
         assert!(file(&work, 1).contains("おはよう！"));
+    }
+
+    fn read(work: &testing::Work, number: u32) -> Page {
+        komagumi_core::Project::open(&work.0).unwrap().page(number).unwrap()
+    }
+
+    #[test]
+    fn dragging_a_balloon_moves_it() {
+        let work = testing::Work::new("drag");
+        let mut s = Screen::new(&work);
+        let before = s.center("p1/b1");
+        let end = s.pull(before, [-14.0, 30.0]);
+        // 離すまでは、絵だけが変わる
+        s.until(|a| on_sheet(page(a, 1).rect_of("p1/b1").unwrap()).center().y > before[1] + 29.0);
+        assert_eq!(file(&work, 1), PAGE);
+        s.button(end, false);
+        s.reread(1);
+        let after = s.center("p1/b1");
+        assert!((after[0] - before[0] + 14.0).abs() < 0.3 && (after[1] - before[1] - 30.0).abs() < 0.3, "{after:?}");
+        assert_ne!(read(&work, 1).balloons[0].at, [0.5, 0.5]);
+        // 動かしたものが選ばれ、変わった場所にはしない。画面は動かない
+        assert_eq!((s.editing().id.as_str(), s.work().fit), ("b1", true));
+        assert!(page(&s.app, 1).changes.is_empty() && s.work().notice.is_none());
+        // 1回で戻る
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        assert_eq!(file(&work, 1), PAGE);
+    }
+
+    #[test]
+    fn dragging_elsewhere_moves_the_view() {
+        let work = testing::Work::new("pan");
+        let mut s = Screen::new(&work);
+        let (view, [x, y]) = (s.work().view, s.center("p1/b1"));
+        s.drag([x, y + 60.0], [10.0, 10.0]);
+        s.send(vec![]);
+        assert!(s.work().view != view && !s.work().fit);
+        // 押しただけや、少しずれただけでは動かさない
+        s.drag([x, y], [0.5, 0.0]);
+        s.until(|a| page(a, 1).fresh());
+        assert_eq!(file(&work, 1), PAGE);
+    }
+
+    #[test]
+    fn escape_cancels_a_drag() {
+        let work = testing::Work::new("cancel");
+        let mut s = Screen::new(&work);
+        let (from, view) = (s.center("p1/b1"), s.work().view);
+        let end = s.pull(from, [0.0, 40.0]);
+        s.key(Key::Escape);
+        s.send(vec![Event::PointerMoved(end + vec2(20.0, 20.0))]);
+        s.button(end, false);
+        s.until(|a| (on_sheet(page(a, 1).rect_of("p1/b1").unwrap()).center().y - from[1]).abs() < 0.1);
+        assert!(file(&work, 1) == PAGE && s.work().view == view);
+    }
+
+    #[test]
+    fn edits_by_others_while_dragging() {
+        let work = testing::Work::new("drag-both");
+        let mut s = Screen::new(&work);
+        // 書きかけのセリフも、別のフキダシの変更も残る
+        s.edit(1, "p2/b2");
+        s.write("！");
+        let end = s.pull(s.center("p1/b1"), [0.0, 40.0]);
+        let by_ai = file(&work, 1).replace("おはよう", "やあ");
+        assert!(by_ai.contains("こんにちは！"));
+        work.write("pages/001.toml", &by_ai);
+        s.button(end, false);
+        s.reread(1);
+        let saved = read(&work, 1);
+        assert_eq!((saved.balloons[0].text.as_str(), saved.balloons[1].text.as_str()), ("やあ", "こんにちは！"));
+        assert!(saved.balloons[0].at[1] > 0.6);
+        // 同じものが動かされていたら、上書きしない
+        let end = s.pull(s.center("p1/b1"), [0.0, -40.0]);
+        let by_ai = file(&work, 1).replacen("at = [0.5, 0.", "at = [0.4, 0.", 1);
+        work.write("pages/001.toml", &by_ai);
+        s.button(end, false);
+        assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::CHANGED)));
+        s.reread(1);
+        s.drag(s.center("p1/b1"), [0.0, -40.0]);
+        assert!(s.work().notice.is_none() && read(&work, 1).balloons[0].at[1] < 0.6);
+    }
+
+    #[test]
+    fn tail_is_added_and_dragged() {
+        let work = testing::Work::new("tail");
+        let mut s = Screen::new(&work);
+        s.edit(1, "p1/b1");
+        let tip = |a: &App| page(a, 1).placed.as_ref().unwrap().0.tip("b1");
+        assert_eq!(tip(&s.app), None);
+        let (sheet, base) = page(&s.app, 1).placed.clone().unwrap();
+        s.app.work.as_mut().unwrap().put(1, &base, sheet.add_tail("b1").unwrap());
+        s.reread(1);
+        let from = tip(&s.app).unwrap();
+        s.drag(from, [9.0, 12.0]);
+        s.reread(1);
+        let to = tip(&s.app).unwrap();
+        assert!((to[0] - from[0] - 9.0).abs() < 0.3 && (to[1] - from[1] - 12.0).abs() < 0.3, "{from:?} {to:?}");
+        assert_eq!(read(&work, 1).balloons[0].at, [0.5, 0.5]);
+    }
+
+    #[test]
+    fn borders_can_be_dragged_one_after_another() {
+        let work = testing::Work::new("border");
+        let rows = "rows = [{ height = 1, panels = [\"p1\"] }, { height = 1, panels = [\"p2\"] }]";
+        work.write("pages/001.toml", &PAGE.replace("rows = [{ height = 1, panels = [\"p1\", \"p2\"] }]", rows));
+        let mut s = Screen::new(&work);
+        let bottom = |s: &Screen| page(&s.app, 1).rect_of("p1").unwrap()[3];
+        let start = bottom(&s);
+        for _ in 0..2 {
+            let from = [s.center("p1")[0], bottom(&s) + 1.0];
+            s.drag(from, [5.0, 15.0]);
+            s.reread(1);
+        }
+        assert!((bottom(&s) - start - 30.0).abs() < 0.5);
+        assert!(page(&s.app, 1).changes.is_empty() && s.work().fit);
+    }
+
+    #[test]
+    fn picture_is_moved_and_enlarged_after_the_panel_is_picked() {
+        let work = testing::Work::new("picture");
+        let gray = Rendered { width: 300, height: 100, dpi: 72.0, rgb: vec![128; 300 * 100 * 3] };
+        gray.save_png(&work.0.join("cut.png")).unwrap();
+        work.write("pages/001.toml", &PAGE.replacen("id = \"p1\"", "id = \"p1\"\nimage = \"cut.png\"", 1));
+        let mut s = Screen::new(&work);
+        let [x, y] = s.center("p1/b1");
+        let place = [x, y + 60.0];
+        // 選ぶまでは、絵は動かない
+        s.drag(place, [10.0, 0.0]);
+        assert_eq!(read(&work, 1).panels[0].focus, [0.5, 0.5]);
+        s.send(vec![]);
+        let pos = s.at(place);
+        s.click(pos);
+        assert_eq!(s.work().picked, Some((1, "p1".into())));
+        s.drag(place, [10.0, 0.0]);
+        s.reread(1);
+        let focus = read(&work, 1).panels[0].focus;
+        assert!(focus[0] < 0.49 && focus[1] == 0.5, "{focus:?}");
+        s.app.work.as_mut().unwrap().zoom("p1", 1.8);
+        s.send(vec![]);
+        s.reread(1);
+        let panel = &read(&work, 1).panels[0];
+        assert_eq!((panel.zoom, panel.focus), (1.8, focus));
+        assert_eq!(page(&s.app, 1).placed.as_ref().unwrap().0.zoom_of("p1"), Some(1.8));
+    }
+
+    #[test]
+    fn fix_works_after_another_page_was_saved() {
+        let work = testing::Work::new("fix-other");
+        work.write("pages/002.toml", &PAGE.replace("id = \"b2\"", "id = \"b2\"\nfont_scale = 0.4"));
+        let mut s = Screen::new(&work);
+        s.edit(1, "p1/b1");
+        s.write("！");
+        s.key_with(Key::S, Modifiers::COMMAND);
+        let fix = page(&s.app, 2).diagnostics[0].fixes[0].clone();
+        let ctx = s.ctx.clone();
+        s.app.work.as_mut().unwrap().fix(&ctx, 2, fix);
+        s.until(|a| page(a, 2).diagnostics.is_empty());
+        // 戻すものがなくて何も変わらなかったあとも、使える
+        s.app.work.as_mut().unwrap().travel(&ctx, Step::Redo);
+        assert!(s.work().notice.is_some());
+        s.reread(1);
     }
 
     #[test]

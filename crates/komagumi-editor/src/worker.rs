@@ -13,10 +13,10 @@ const INTERVAL: Duration = Duration::from_millis(500);
 pub enum Request {
     /// 見ているページと、必要な解像度
     Look(u32, f32),
-    /// 書きかけのセリフを絵に入れる。`None` でやめる
+    /// まだ保存していない変更を絵に入れる。`None` でやめる
     Draft(Option<Draft>),
-    /// 作品を書き換えたので、すぐに調べる
-    Rescan,
+    /// このページを書き換えたので、すぐに読み直す。変わっていなくても、読み直した結果を知らせる
+    Rescan(u32),
 }
 
 /// 1つの作品を見張る。捨てるとスレッドも終わる
@@ -62,7 +62,10 @@ fn run(mut loader: Loader, requests: &Receiver<(u64, Request)>, updates: &Sender
                     match request {
                         Request::Look(page, dpi) => loader.look_at(page, dpi),
                         Request::Draft(draft) => loader.set_draft(draft),
-                        Request::Rescan => scanned = None,
+                        Request::Rescan(page) => {
+                            loader.reread(page);
+                            scanned = None;
+                        }
                     }
                 }
             }
