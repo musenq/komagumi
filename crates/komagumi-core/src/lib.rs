@@ -29,8 +29,16 @@ pub const FORMAT_GUIDE: &str = include_str!("format.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{path}: 読み込めません: {source}")]
-    Io { path: String, source: std::io::Error },
+    // `source` という名前にすると、原因が2回表示される
+    #[error("{path}: 読み書きできません: {cause}")]
+    Io { path: String, cause: std::io::Error },
+    #[error(
+        "{0} に作品（komagumi.toml）がありません。作品フォルダの中で実行するか、-p で作品フォルダを指定してください。\
+         新しく作るなら komagumi new（MCPでは create_project）を使います"
+    )]
+    NoProject(String),
+    #[error("{path} がありません（あるページ: {known}）。足すなら komagumi add（MCPでは create_page）を使います")]
+    NoPage { path: String, known: String },
     #[error("{path}: 書式が正しくありません\n{message}")]
     Syntax { path: String, message: String },
     #[error("{path}: {message}")]

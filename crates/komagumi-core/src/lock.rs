@@ -26,7 +26,7 @@ fn read(root: &Path) -> Result<Option<Lock>> {
     match std::fs::read_to_string(&path) {
         Ok(s) => toml::from_str(&s).map(Some).map_err(|e| Error::Syntax { path: name, message: e.to_string() }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Io { path: name, source }),
+        Err(cause) => Err(Error::Io { path: name, cause }),
     }
 }
 
@@ -78,6 +78,6 @@ pub fn update<'a>(root: &Path, used: impl IntoIterator<Item = (&'a str, &'a str)
     let name = path.display().to_string();
     let body =
         toml::to_string(&Lock { fonts }).map_err(|e| Error::Invalid { path: name.clone(), message: e.to_string() })?;
-    std::fs::write(&path, format!("{HEADER}{body}")).map_err(|source| Error::Io { path: name, source })?;
+    std::fs::write(&path, format!("{HEADER}{body}")).map_err(|cause| Error::Io { path: name, cause })?;
     Ok(true)
 }

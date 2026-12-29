@@ -6,6 +6,8 @@ AIと人が同じ原稿を扱えるマンガ組版ツール。イラストとセ
 
 原稿は[TOMLファイル](examples/sample/pages/001.toml)です。Claude Codeなどが直接書き換えて、描いて、画像を見て直せます。
 
+初めて使う人は[説明書](docs/manual.md)へ。インストールから、最初の1ページ、AIへの頼み方、書き出しまでを順に説明しています。
+
 ## ビルド
 
 [Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要です（rustupの案内に従えば入ります）。
@@ -33,7 +35,7 @@ komagumi schema page              # 原稿形式のJSON Schema（エディタの
 
 見本を描くには `komagumi -p examples/sample render`。
 
-原稿の書き方は[format.md](crates/komagumi-core/src/format.md)にあります。
+原稿の全項目は[format.md](crates/komagumi-core/src/format.md)にあります。
 
 ## AIのアプリから使う（MCP）
 

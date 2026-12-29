@@ -329,6 +329,9 @@ impl Project {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         let path = root.join(BOOK_FILE);
+        if !path.exists() {
+            return Err(Error::NoProject(root.display().to_string()));
+        }
         let book = parse_book(&read(&path)?, &path.display().to_string())?;
         Ok(Self { root, book })
     }
@@ -340,7 +343,7 @@ impl Project {
     /// `pages` にあるページ番号を小さい順に返す
     pub fn page_numbers(&self) -> Result<Vec<u32>> {
         let dir = self.root.join("pages");
-        let io = |source| Error::Io { path: dir.display().to_string(), source };
+        let io = |cause| Error::Io { path: dir.display().to_string(), cause };
         let mut numbers = Vec::new();
         for entry in std::fs::read_dir(&dir).map_err(io)? {
             let path = entry.map_err(io)?.path();
@@ -360,7 +363,15 @@ impl Project {
 
     /// ページの原稿を、書かれたまま返す
     pub fn page_source(&self, number: u32) -> Result<String> {
-        read(&self.page_path(number))
+        let path = self.page_path(number);
+        if path.exists() { read(&path) } else { Err(self.no_page(number)) }
+    }
+
+    /// 頼まれたページがないときのエラー
+    pub fn no_page(&self, number: u32) -> Error {
+        let known: Vec<_> = self.page_numbers().unwrap_or_default().iter().map(u32::to_string).collect();
+        let known = if known.is_empty() { "なし".into() } else { known.join(", ") };
+        Error::NoPage { path: self.page_path(number).display().to_string(), known }
     }
 
     /// ページを足し、その番号を返す。番号を省くと最後に足す。今あるページは書き換えない
@@ -376,10 +387,10 @@ impl Project {
         }
         self.parse_page(number, source)?;
         let path = self.page_path(number);
-        let io = |source: std::io::Error| match source.kind() {
+        let io = |cause: std::io::Error| match cause.kind() {
             // 調べたあとに、人が同じページを作った
             std::io::ErrorKind::AlreadyExists => Error::PageExists(number),
-            _ => Error::Io { path: path.display().to_string(), source },
+            _ => Error::Io { path: path.display().to_string(), cause },
         };
         std::fs::create_dir_all(&dir).map_err(io)?;
         let mut file = std::fs::File::create_new(&path).map_err(io)?;
@@ -399,7 +410,15 @@ pub fn inside(path: &Path) -> bool {
 }
 
 pub(crate) fn read(path: &Path) -> Result<String> {
-    std::fs::read_to_string(path).map_err(|source| Error::Io { path: path.display().to_string(), source })
+    std::fs::read_to_string(path).map_err(|cause| {
+        let path = path.display().to_string();
+        match cause.kind() {
+            std::io::ErrorKind::InvalidData => {
+                invalid(&path, "文字コードがUTF-8ではありません。UTF-8で保存し直してください")
+            }
+            _ => Error::Io { path, cause },
+        }
+    })
 }
 
 fn invalid(path: &str, message: impl Into<String>) -> Error {

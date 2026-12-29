@@ -33,7 +33,10 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// 新しい作品フォルダを作る
-    New { dir: PathBuf },
+    New {
+        /// 作るフォルダ
+        dir: PathBuf,
+    },
     /// ページをPNGに書き出す
     Render(RenderArgs),
     /// 1冊のPDFに書き出す

@@ -19,7 +19,10 @@ pub fn open(root: &Path, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)>
     let project = Project::open(root)?;
     let pages = if pages.is_empty() { project.page_numbers()? } else { pages };
     if pages.is_empty() {
-        bail!("pages フォルダにページがありません");
+        bail!("pages フォルダにページがありません。足すなら komagumi add（MCPでは create_page）を使います");
+    }
+    if let Some(&missing) = pages.iter().find(|&&n| !project.page_path(n).exists()) {
+        return Err(project.no_page(missing).into());
     }
     Ok((project, pages))
 }

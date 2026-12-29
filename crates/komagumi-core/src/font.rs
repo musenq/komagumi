@@ -68,7 +68,7 @@ impl Fonts {
         let data: Arc<[u8]> = match spec {
             "antique" => ANTIQUE.into(),
             "gothic" => GOTHIC.into(),
-            _ => std::fs::read(&path).map_err(|source| Error::Io { path: path.display().to_string(), source })?.into(),
+            _ => std::fs::read(&path).map_err(|cause| Error::Io { path: path.display().to_string(), cause })?.into(),
         };
         let font =
             Font::new(spec, data).map_err(|message| Error::Invalid { path: path.display().to_string(), message })?;

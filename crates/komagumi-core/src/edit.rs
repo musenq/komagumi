@@ -130,7 +130,7 @@ pub(crate) fn stale_unless(given: &str, current: &str) -> std::result::Result<()
 
 /// `source` を読んで作った `edited` を保存する
 pub(crate) fn save(path: &Path, source: &str, edited: &str) -> std::result::Result<(), ApplyError> {
-    let io = |source| Error::Io { path: path.display().to_string(), source };
+    let io = |cause| Error::Io { path: path.display().to_string(), cause };
     // 別のファイルに書いてから置き換え、途中で止まっても原稿が壊れないようにする
     let temporary = path.with_extension(format!("toml.{}.tmp", std::process::id()));
     let result = std::fs::write(&temporary, edited).map_err(io).map_err(ApplyError::from).and_then(|()| {

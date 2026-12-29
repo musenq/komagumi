@@ -168,3 +168,53 @@ fn pages_and_the_book_can_be_edited() {
     assert_eq!(work.json(true, &["show", "7", "--json"])["size"], json!([128.0, 182.0]));
     assert_eq!(work.json(false, &args)["error"]["kind"], "stale-version");
 }
+
+#[test]
+fn missing_things_say_what_to_do_next() {
+    let work = Work::new("missing");
+    let message = |args: &[&str]| {
+        let out = work.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for args in [&["render", "9"][..], &["check", "9"], &["show", "9"]] {
+        let said = message(args);
+        assert!(
+            said.contains("009.toml") && said.contains("あるページ: 1）") && said.contains("komagumi add"),
+            "{said}"
+        );
+    }
+    std::fs::write(work.page(), [0x83, 0x7d]).unwrap();
+    assert!(message(&["check"]).contains("UTF-8で保存し直してください"));
+    std::fs::remove_file(work.0.join("komagumi.toml")).unwrap();
+    let said = message(&["render"]);
+    assert!(said.contains("-p") && said.contains("komagumi new"), "{said}");
+    assert!(!said.contains("Caused by"), "{said}");
+}
+
+/// 説明書の「最初の1ページを作る」を、書いてあるとおりに進める
+#[test]
+fn the_manual_makes_a_page() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manual = read(&repository.join("docs/manual.md")).replace("\r\n", "\n");
+    let blocks: Vec<&str> = manual.split("```toml\n").skip(1).map(|rest| rest.split("```").next().unwrap()).collect();
+    let [panels, balloons, fixed] = blocks[..] else { panic!("手順のTOMLは3つのはず: {}", blocks.len()) };
+
+    let work = Work::new("manual");
+    for n in 1..=4 {
+        let name = format!("assets/cut{n:02}.png");
+        std::fs::copy(repository.join("examples/sample").join(&name), work.0.join(&name)).unwrap();
+    }
+    let check = |source: &str| {
+        std::fs::write(work.page(), source).unwrap();
+        let out = work.run(&["check"]);
+        assert!(out.status.success());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert_eq!(check(panels), "");
+    let page = format!("{panels}\n{balloons}");
+    let warning = check(&page);
+    assert!(warning.contains("covers-keepout") && manual.contains(warning.trim_end()), "{warning}");
+    assert!(page.contains("at = [0.25, 0.45]\n"));
+    assert_eq!(check(&page.replace("at = [0.25, 0.45]\n", fixed)), "");
+}
