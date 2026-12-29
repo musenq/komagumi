@@ -71,7 +71,7 @@ sudo cp komagumi-*-linux-x64/komagumi /usr/local/bin/
 komagumi --version
 ```
 
-どのPCでも、最後に `komagumi 0.1.0` のように版が表示されれば完了です。展開したフォルダには見本の絵があり、次の章で使います。
+どのPCでも、最後に `komagumi 0.2.0` のように版が表示されれば完了です。展開したフォルダには見本の絵があり、次の章で使います。
 
 ### 自分でビルドする
 

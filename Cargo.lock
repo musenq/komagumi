@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "komagumi-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "komagumi-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harfrust",
  "image",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "komagumi-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hayro",
  "image",
