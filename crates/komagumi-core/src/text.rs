@@ -3,6 +3,7 @@
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShaperFont, Tag};
 
 use crate::font::Font;
+use crate::phrase::{self, Joint};
 use crate::scene::Glyph;
 
 /// 縦書きの1行の中で、向きが同じひと続きの文字
@@ -339,9 +340,14 @@ fn length(setting: &Setting, unit: &Unit) -> f32 {
 const NOT_AT_START: &str = "、。，．,.・：；:;！？!?‼⁇⁈⁉）」』】〕〉》］｝”’)]}ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々ゝゞヽヾ…‥―—〜～";
 const NOT_AT_END: &str = "（「『【〔〈《［｛“‘([{";
 
+/// 言葉の途中で行を分けるときの、好ましくなさ
+const INSIDE_WORD: f32 = 40.0;
+
+/// 最後の行に1文字だけ残すときの、好ましくなさ
+const ORPHAN: f32 = 20.0;
+
 /// `a`のあとで行を分けるときの、好ましくなさ
-fn break_penalty(a: char, b: char) -> f32 {
-    let hiragana = |c: char| ('ぁ'..='ゖ').contains(&c);
+fn break_penalty(a: char, b: char, joint: Joint) -> f32 {
     let katakana = |c: char| ('ァ'..='ヺ').contains(&c) || c == 'ー';
     // 「……」と「――」も、2文字目が行頭禁則なので分かれない
     if NOT_AT_START.contains(b) || NOT_AT_END.contains(a) {
@@ -353,23 +359,33 @@ fn break_penalty(a: char, b: char) -> f32 {
     } else if NOT_AT_END.contains(b) {
         0.0
     } else if katakana(a) && katakana(b) {
-        30.0
-    } else if hiragana(a) && !hiragana(b) {
-        // 文節はたいてい、かなで終わって漢字かカタカナで始まる
-        0.0
-    } else if hiragana(b) {
-        // 助詞や送りがなを次の行に送らない
-        if hiragana(a) { 9.0 } else { 16.0 }
-    } else if class(a) == Class::Kanji {
-        8.0
-    } else {
+        INSIDE_WORD
+    } else if a.is_ascii() && b.is_ascii() {
+        // 英単語は1まとまりなので、ここに来るのは単語の間だけ
         5.0
+    } else {
+        match joint {
+            Joint::Phrase => 0.0,
+            // 助詞や「〜ない」「〜です」を次の行に送らない
+            Joint::Word if ('ぁ'..='ゖ').contains(&b) => 14.0,
+            Joint::Word => 8.0,
+            Joint::Inside => INSIDE_WORD,
+        }
     }
 }
 
 /// どの行も`max`字以内で`target`字に近づけ、行の長さがそろい、切れ目が自然になる分け方を選ぶ
 fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32) -> Vec<Vec<Unit>> {
     let n = units.len();
+    let chars: Vec<char> = units.iter().flat_map(Unit::chars).collect();
+    let joints = phrase::joints(&chars);
+    // ends[i] = i個目までの文字数
+    let ends: Vec<usize> = std::iter::once(0)
+        .chain(units.iter().scan(0, |sum, u| {
+            *sum += u.chars().count();
+            Some(*sum)
+        }))
+        .collect();
     // best[i] = 先頭からi個を並べたときの最小の点数と、最後の行の始まり
     let mut best = vec![(f32::MAX, 0); n + 1];
     best[0] = (0.0, 0);
@@ -382,11 +398,14 @@ fn wrap(units: &[Unit], lengths: &[f32], target: f32, max: f32) -> Vec<Vec<Unit>
                 break;
             }
             let penalty = match (units[end - 1].chars().next_back(), units.get(end).and_then(|u| u.chars().next())) {
-                (Some(a), Some(b)) => break_penalty(a, b),
+                (Some(a), Some(b)) => break_penalty(a, b, joints[ends[end] - 1]),
                 _ => 0.0,
             };
             let short = (target - line).powi(2) * if end == n { 0.5 } else { 1.0 };
-            let score = best[start].0 + short + penalty;
+            // 「う。」のように、最後に1文字だけ残さない
+            let rest = || chars[ends[start]..].iter().filter(|c| !NOT_AT_START.contains(**c)).count();
+            let orphan = if end == n && start > 0 && rest() < 2 { ORPHAN } else { 0.0 };
+            let score = best[start].0 + short + penalty + orphan;
             if score < best[end].0 {
                 best[end] = (score, start);
             }
@@ -728,6 +747,23 @@ pub(crate) mod tests {
         assert_eq!(auto("そして翌朝、最後の1ページが完成した。"), ["そして翌朝、", "最後の1ページが", "完成した。"]);
         assert_eq!(wrapped("そうだ、海へ行こう。", 6), ["そうだ、", "海へ行こう。"]);
         assert_eq!(wrapped("use Claude Code now", 6), ["use Claude ", "Code now"]);
+    }
+
+    #[test]
+    fn words_are_not_cut() {
+        for expected in [
+            "あの麺がのびる/前に、残りの/ページも/仕上げてしまおう。",
+            "跳び箱の手前で/踏み切れば/いいんだよね",
+            "そんなこと/言われても/分かんないよ",
+            "もう一回だけ/挑戦させて/もらえませんか",
+            "ちょっと待って/くださいってば、/置いていかないで",
+        ] {
+            assert_eq!(block(&expected.replace('/', "")).line_texts.join("/"), expected);
+        }
+        // 字数が足りなくても単語の切れ目を選び、最後に1文字だけ残さない
+        assert_eq!(wrapped("残りのページも仕上げてしまおう。", 8), ["残りのページも", "仕上げて", "しまおう。"]);
+        // ルビの付いた言葉は、ルビのない文と同じように折る
+        assert_eq!(block("もう一回だけ挑戦《ちょうせん》させてもらえませんか").line_texts[1], "挑戦させて");
     }
 
     #[test]

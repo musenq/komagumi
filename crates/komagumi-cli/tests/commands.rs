@@ -212,6 +212,42 @@ fn pages_and_the_book_can_be_edited() {
 }
 
 #[test]
+fn pages_can_be_moved_and_removed() {
+    let work = Work::new("pages");
+    let said = |args: &[&str]| {
+        let out = work.run(args);
+        assert!(out.status.success(), "{args:?} {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let text = |n: u32| read(&work.0.join(format!("pages/{n:03}.toml")));
+    let first = text(1);
+    said(&["add"]);
+    said(&["add"]);
+    replace(&work.0.join("pages/003.toml"), "書きます。", "三です。");
+    let moved = said(&["move", "3", "1"]);
+    assert!(moved.contains("1ページ → 2ページ") && moved.contains("書き出し直して"), "{moved}");
+    assert!(text(1).contains("三です。") && text(2) == first);
+
+    assert!(said(&["remove", "1", "2"]).contains("全1ページ"));
+    assert!(!work.0.join("pages/002.toml").exists());
+    // 何も付けない undo は、最後にしたことから戻す
+    assert!(said(&["undo"]).contains("1、2ページを削除"));
+    assert!(text(1).contains("三です。"));
+    said(&["undo"]);
+    assert!(text(3).contains("三です。"));
+    assert!(said(&["redo", "pages"]).contains("3ページを1ページの位置へ移動"));
+    assert!(text(1).contains("三です。"));
+    assert!(said(&["history", "pages"]).contains("ページの並び"));
+
+    for args in [&["remove"][..], &["remove", "9"], &["move", "1", "9"], &["show", "pages"]] {
+        assert!(!work.run(args).status.success(), "{args:?}");
+    }
+    // 間に入れたいときの方法を伝える
+    let out = work.run(&["add", "2"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("komagumi move"));
+}
+
+#[test]
 fn missing_things_say_what_to_do_next() {
     let work = Work::new("missing");
     let message = |args: &[&str]| {

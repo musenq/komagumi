@@ -153,11 +153,13 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | --- | --- | --- |
 | `komagumi new` | `create_project` | ひな形を作る |
 | `komagumi add` | `create_page` | ページを足す。原稿の全文を渡せる |
+| `komagumi move 5 2` | `move_page` | ページを動かし、間の番号をずらす。MCPでは読んだ時点の版を必ず付ける |
+| `komagumi remove 3` | `remove_page` | ページを消し、番号を詰める。MCPでは1ページずつ、版を付けて消す |
 | `komagumi show book --json` | `get_book` | `komagumi.toml` の中身と版を返す |
 | `komagumi apply book edits.json` | `apply_book_edits` | `komagumi.toml` を編集し、全ページを検査する |
 | `komagumi show 1 --json` | `get_page` | ページの構造と、計算後の位置を返す。MCPでは原稿そのものも返す |
 | `komagumi apply 1 edits.json` | `apply_edits` | 複数の編集をまとめて適用する |
-| `komagumi undo 1`、`komagumi redo 1` | `undo` | 1つ前か、指定した版の状態にする。MCPでは読んだ時点の版を必ず付ける |
+| `komagumi undo 1`、`komagumi redo 1` | `undo` | 1つ前か、指定した版の状態にする。`pages` を渡すと、ページの並びを戻す。MCPでは読んだ時点の版を必ず付ける |
 | `komagumi history` | `get_history` | 編集の履歴 |
 | `komagumi check` | `check` | 自動検査 |
 | `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大（`--panel`）と、IDの表示（`--ids`）も可 |

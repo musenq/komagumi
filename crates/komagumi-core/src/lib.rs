@@ -16,6 +16,8 @@ pub mod lock;
 pub mod manuscript;
 pub mod overlay;
 pub mod overview;
+pub mod pages;
+mod phrase;
 pub mod scene;
 pub mod schema;
 pub mod show;
@@ -47,7 +49,9 @@ pub enum Error {
     Invalid { path: String, message: String },
     #[error("{0}")]
     Edit(String),
-    #[error("{0}ページは、すでにあります。書き換えるときは編集命令を使ってください")]
+    #[error(
+        "{0}ページは、すでにあります。書き換えるなら編集命令を、間に入れるなら、最後に足してから komagumi move（MCPでは move_page）を使ってください"
+    )]
     PageExists(u32),
     #[error("コマ「{id}」がありません（あるもの: {known}）")]
     NoPanel { id: String, known: String },

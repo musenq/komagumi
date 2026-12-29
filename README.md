@@ -31,6 +31,7 @@ komagumi -p my-manga show 1       # 計算後の位置を見る
 komagumi -p my-manga apply 1 edits.json   # 編集命令をまとめて適用する
 komagumi -p my-manga undo         # 編集を元に戻す（redo でやり直す、history で履歴を見る）
 komagumi -p my-manga add          # ページを足す
+komagumi -p my-manga move 5 2     # 5ページ目を2ページ目へ動かす（消すのは remove 3）
 komagumi format                   # 原稿の書き方
 komagumi schema page              # 原稿形式のJSON Schema（エディタの補完用）
 ```
@@ -70,14 +71,14 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 - 画像の配置（注目点と拡大率）
 - フキダシ：楕円、トゲ、雲、四角、文字だけ。大きさは文字量から自動で決まる
 - 縦書き：縦中横、漢字がゴシックでかながアンチックの書体を内蔵。絵の上に置く文字には白フチを付けられる
-- ルビ、禁則を守った自動改行、漢字とかなの書体の使い分け
+- ルビ、文節で折る自動改行（禁則つき）、漢字とかなの書体の使い分け
 - PNGとPDFの書き出し（塗り足しを指定できる）。PDFの文字は文字のまま埋め込む
 - 全ページを見開きの形に並べた一覧
 - コメントを残したままの編集。人が先に直していたら上書きしない
-- 編集の履歴。人とAIの編集を同じように元に戻し、やり直せる
+- 編集の履歴。人とAIの編集も、ページを足す、動かす、消す操作も、元に戻してやり直せる
 - フォントの記録。中身が変わったら知らせる
 - 文字のはみ出し、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す
-- MCP：AIのアプリから、ページを足す、読む、直す、検査する、描いて見る、書き出すまでができる
+- MCP：AIのアプリから、ページを足す、動かす、消す、読む、直す、検査する、描いて見る、書き出すまでができる
 
 まだないもの：編集画面。
 
@@ -101,3 +102,5 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 
 - [しっぽりアンチック](https://github.com/fontdasu/ShipporiAntique)
 - [Zen角ゴシック New](https://github.com/googlefonts/zen-kakugothic)
+
+自動の改行には、[BudouX](https://github.com/google/budoux)の学習済みデータ（[Apache-2.0](crates/komagumi-core/src/phrase/README.md)）を使っています。

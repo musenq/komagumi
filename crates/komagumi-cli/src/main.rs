@@ -13,6 +13,7 @@ use komagumi_core::edit::{ApplyError, Request, apply_request, version};
 use komagumi_core::edit_book::apply_book_request;
 use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::BOOK_FILE;
+use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{PageView, show};
 use komagumi_core::{Diagnostic, Project, arrange, lock, schema};
 use komagumi_render::{Area, Options, render};
@@ -81,6 +82,19 @@ enum Command {
         #[arg(long)]
         from: Option<PathBuf>,
     },
+    /// ページを別の位置へ動かし、間のページの番号をずらす
+    Move {
+        /// 動かすページ番号
+        page: u32,
+        /// 動かした後のページ番号
+        to: u32,
+    },
+    /// ページを消し、続きの番号を詰める。komagumi undo で戻せる
+    Remove {
+        /// 消すページ番号
+        #[arg(required = true)]
+        pages: Vec<u32>,
+    },
     /// ページの構造と、計算後の位置を表示する
     Show {
         /// ページ番号。book と書くと komagumi.toml
@@ -104,7 +118,7 @@ enum Command {
     },
     /// 編集を1つ元に戻す。繰り返すと、さらに前へ戻る
     Undo {
-        /// ページ番号。book と書くと komagumi.toml。省略すると、最後に編集したもの
+        /// ページ番号。book は komagumi.toml、pages はページの並び（足す、動かす、消す）。省略すると、最後に編集したもの
         page: Option<Target>,
         /// この版にする。版は komagumi history で分かる
         #[arg(long, value_name = "版", requires = "page")]
@@ -112,12 +126,12 @@ enum Command {
     },
     /// 元に戻した編集を1つやり直す
     Redo {
-        /// ページ番号。book と書くと komagumi.toml。省略すると、最後に戻したもの
+        /// ページ番号。book は komagumi.toml、pages はページの並び。省略すると、最後に戻したもの
         page: Option<Target>,
     },
     /// 編集の履歴を新しい順に表示する
     History {
-        /// ページ番号。book と書くと komagumi.toml。省略すると作品全体
+        /// ページ番号。book は komagumi.toml、pages はページの並び。省略すると作品全体
         page: Option<Target>,
         /// JSONで出す
         #[arg(long)]
@@ -181,7 +195,17 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Export { pages, output, bleed, lossless } => export(root, Export { pages, output, bleed, lossless }),
         Command::Check { pages, json } => check(root, pages, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
+        Command::Move { page, to } => {
+            Ok(rearranged(&move_page(&Project::open(root)?, page, to, None)?, &format!("{page}ページを動かしました")))
+        }
+        Command::Remove { pages } => {
+            let done = remove_pages(&Project::open(root)?, &pages, None)?;
+            Ok(rearranged(&done, "ページを消しました"))
+        }
         Command::Show { page: Target::Book, json } => show_book(root, json),
+        Command::Show { page: Target::Pages, .. } | Command::Apply { page: Target::Pages, .. } => {
+            bail!("ページ番号か book を指定してください。並びを変えるなら komagumi move と komagumi remove を使います")
+        }
         Command::Show { page: Target::Page(n), json } => show_page(root, n, json),
         Command::Apply { page, edits, json, dry_run } => apply(root, page, &edits, json, dry_run),
         Command::Undo { page, to } => {
@@ -323,6 +347,17 @@ fn add(root: &Path, page: Option<u32>, from: Option<&Path>) -> anyhow::Result<bo
     Ok(true)
 }
 
+fn rearranged(done: &Rearranged, what: &str) -> bool {
+    println!("{what}。全{}ページです", done.pages.len());
+    done.renumbered.iter().for_each(|[from, to]| println!("  {from}ページ → {to}ページ"));
+    println!("{STALE_IMAGES}");
+    println!("元に戻すには: komagumi undo pages");
+    true
+}
+
+/// 並びを変えたあとの案内
+const STALE_IMAGES: &str = "out/ の画像とPDFは前の並びのままです。使うなら書き出し直してください";
+
 /// ファイルか、`-` なら標準入力を読む
 fn read_input(path: &Path) -> anyhow::Result<String> {
     if path == Path::new("-") {
@@ -376,10 +411,12 @@ fn apply(root: &Path, target: Target, edits: &Path, as_json: bool, dry_run: bool
             let project = project()?;
             (request(&body).and_then(|r| apply_request(&project, n, &r, dry_run)), project.page_path(n))
         }
+        Target::Pages => unreachable!("呼ぶ前に断っている"),
     };
     let view = |source: &str| match target {
         Target::Book => Some(work::book_view(root, source)),
         Target::Page(n) => project().ok().and_then(|p| work::page_view(&p, n, source)),
+        Target::Pages => None,
     };
     match result {
         Ok(source) if as_json => println!("{}", serde_json::to_string_pretty(&view(&source))?),
@@ -410,19 +447,18 @@ fn travel(root: &Path, target: Target, step: Step) -> anyhow::Result<bool> {
         Step::Redo => "をやり直しました",
         Step::To(_) => "を指定の版にしました",
     };
-    println!("{target}{what}。版は {} です", version(&done.source));
+    println!("{target}{what}。版は {} です", done.version);
     done.notes.iter().for_each(|n| println!("  {n}"));
-    let page = match target {
-        Target::Book => "book".into(),
-        Target::Page(n) => n.to_string(),
-    };
+    let page = target.name();
     match step {
         Step::Undo => println!("やり直すには: komagumi redo {page}"),
         Step::Redo => println!("元に戻すには: komagumi undo {page}"),
         Step::To(_) => println!("前の状態にするには: komagumi undo {page} --to {}", done.from),
     }
-    if let Target::Page(n) = target {
-        print_diagnostics(n, &show(&Project::open(root)?, n, &done.source)?.diagnostics);
+    match target {
+        Target::Page(n) => print_diagnostics(n, &show(&Project::open(root)?, n, &done.source)?.diagnostics),
+        Target::Pages => println!("{STALE_IMAGES}"),
+        Target::Book => {}
     }
     Ok(true)
 }
@@ -436,12 +472,12 @@ fn show_history(root: &Path, target: Option<Target>, as_json: bool) -> anyhow::R
         println!("履歴はまだありません。komagumi で編集するか書き出すと、そのときから残ります");
     } else {
         for e in entries {
-            let name = if e.target == "book" { BOOK_FILE.into() } else { format!("{}ページ", e.target) };
+            let name = e.target.parse::<Target>().map_or(e.target.clone(), |t| t.to_string());
             let mark = if e.current { "*" } else { " " };
             let undone = if e.undone { "（取り消し済み）" } else { "" };
             println!("{mark} {} {name} {}{undone}  {}", e.version, e.note, e.ago);
         }
-        println!("* が今の状態です。戻すには: komagumi undo <ページ番号> --to <版>");
+        println!("* が今の状態です。戻すには: komagumi undo <ページ番号か book、pages> --to <版>");
     }
     Ok(true)
 }

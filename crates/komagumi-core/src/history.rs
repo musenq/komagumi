@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit::{ApplyError, error, replace_file, stale_unless, version};
 use crate::manuscript::{BOOK_FILE, read};
+use crate::pages::{self, Shift};
 use crate::{Error, Project, Result, edit_book};
 
-const FOLDER: &str = ".komagumi";
+pub(crate) const FOLDER: &str = ".komagumi";
 const LOG: &str = "log.jsonl";
 
 /// 履歴を分けて残す単位
@@ -24,6 +25,8 @@ pub enum Target {
     /// `komagumi.toml`
     Book,
     Page(u32),
+    /// ページの並び。足す、消す、入れ替える
+    Pages,
 }
 
 impl Target {
@@ -31,13 +34,15 @@ impl Target {
         match self {
             Self::Book => root.join(BOOK_FILE),
             Self::Page(n) => root.join("pages").join(format!("{n:03}.toml")),
+            Self::Pages => root.join("pages"),
         }
     }
 
-    fn folder(self, root: &Path) -> PathBuf {
+    pub(crate) fn folder(self, root: &Path) -> PathBuf {
         let name = match self {
             Self::Book => "book".into(),
             Self::Page(n) => format!("page-{n:03}"),
+            Self::Pages => "pages".into(),
         };
         root.join(FOLDER).join("history").join(name)
     }
@@ -48,15 +53,25 @@ impl Target {
         let mut found: Vec<_> = entries
             .filter_map(|e| match e.ok()?.file_name().to_str()? {
                 "book" => Some(Self::Book),
+                "pages" => Some(Self::Pages),
                 name => name.strip_prefix("page-")?.parse().ok().map(Self::Page),
             })
             .collect();
         found.sort_unstable();
         found
     }
+
+    /// 原稿と同じように指定するときの名前
+    pub fn name(self) -> String {
+        match self {
+            Self::Book => "book".into(),
+            Self::Page(n) => n.to_string(),
+            Self::Pages => "pages".into(),
+        }
+    }
 }
 
-/// `6` か `book`
+/// `6`、`book`、`pages` のどれか
 impl std::str::FromStr for Target {
     type Err = String;
 
@@ -64,7 +79,8 @@ impl std::str::FromStr for Target {
         match s.parse() {
             Ok(n) => Ok(Self::Page(n)),
             Err(_) if s == "book" => Ok(Self::Book),
-            Err(_) => Err("ページ番号か book を指定してください".into()),
+            Err(_) if s == "pages" => Ok(Self::Pages),
+            Err(_) => Err("ページ番号、book（komagumi.toml）、pages（ページの並び）のどれかを指定してください".into()),
         }
     }
 }
@@ -74,14 +90,15 @@ impl std::fmt::Display for Target {
         match self {
             Self::Book => f.write_str(BOOK_FILE),
             Self::Page(n) => write!(f, "{n}ページ"),
+            Self::Pages => f.write_str("ページの並び"),
         }
     }
 }
 
 /// ある時点の原稿
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct State {
-    id: u32,
+pub(crate) struct State {
+    pub(crate) id: u32,
     /// 中身は `<version>.toml` にある
     version: String,
     /// 1つ前の状態
@@ -89,7 +106,16 @@ struct State {
     /// 記録した時刻（1970年からのミリ秒）
     at: u64,
     /// 何をしてこうなったか
-    note: String,
+    pub(crate) note: String,
+    /// ページの並びを、1つ前からどう変えたか
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shift: Option<Shift>,
+}
+
+impl State {
+    pub(crate) fn shift(&self) -> Shift {
+        self.shift.clone().unwrap_or_default()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -103,7 +129,7 @@ enum Line {
     },
 }
 
-struct History {
+pub(crate) struct History {
     folder: PathBuf,
     states: Vec<State>,
     /// 最後に記録したときの状態
@@ -112,12 +138,12 @@ struct History {
     undone: BTreeMap<u32, u64>,
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 impl History {
-    fn open(root: &Path, target: Target) -> Self {
+    pub(crate) fn open(root: &Path, target: Target) -> Self {
         let folder = target.folder(root);
         let mut history = Self { folder, states: vec![], head: None, undone: BTreeMap::new() };
         // 読めない行は飛ばす。途中まで書かれた行があっても、残りを使えるようにする
@@ -178,6 +204,16 @@ impl History {
 
     /// 中身を残す。履歴に入れるのは `push`
     fn keep(&self, source: &str) -> Result<()> {
+        self.prepare()?;
+        let path = self.folder.join(format!("{}.toml", version(source)));
+        if std::fs::read_to_string(&path).is_ok_and(|s| s == source) {
+            return Ok(());
+        }
+        std::fs::write(&path, source).map_err(|e| self.io(e))
+    }
+
+    /// フォルダを作る
+    fn prepare(&self) -> Result<()> {
         std::fs::create_dir_all(&self.folder).map_err(|e| self.io(e))?;
         // Gitを使う人の記録に、履歴を混ぜない
         if let Some(top) = self.folder.ancestors().nth(2) {
@@ -186,11 +222,7 @@ impl History {
                 std::fs::write(&ignore, "*\n").map_err(|e| self.io(e))?;
             }
         }
-        let path = self.folder.join(format!("{}.toml", version(source)));
-        if std::fs::read_to_string(&path).is_ok_and(|s| s == source) {
-            return Ok(());
-        }
-        std::fs::write(&path, source).map_err(|e| self.io(e))
+        Ok(())
     }
 
     fn append(&self, line: &Line) -> Result<()> {
@@ -206,16 +238,82 @@ impl History {
             return Ok(());
         }
         self.keep(source)?;
-        let id = self.states.iter().map(|s| s.id + 1).max().unwrap_or(0);
-        let state = State { id, version, parent: self.head, at: now(), note: note.into() };
+        let id = self.next_id();
+        let state = State { id, version, parent: self.head, at: now(), note: note.into(), shift: None };
+        self.enter(state)
+    }
+
+    fn next_id(&self) -> u32 {
+        self.states.iter().map(|s| s.id + 1).max().unwrap_or(0)
+    }
+
+    fn enter(&mut self, state: State) -> Result<()> {
         self.append(&Line::State(state.clone()))?;
-        self.head = Some(id);
+        self.head = Some(state.id);
         self.states.push(state);
         Ok(())
     }
 
+    /// ページの並びの変更を足す。中身のファイルはなく、版は記録ごとに決める
+    pub(crate) fn push_shift(&mut self, note: &str, shift: Shift) -> Result<()> {
+        self.prepare()?;
+        let (id, at) = (self.next_id(), now());
+        let version = version(&format!("{id} {at} {note}"));
+        self.enter(State { id, version, parent: self.head, at, note: note.into(), shift: Some(shift) })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.states.is_empty()
+    }
+
+    /// 今の状態の版
+    pub(crate) fn version(&self) -> Option<String> {
+        self.head().map(|s| s.version.clone())
+    }
+
+    /// 移る先
+    pub(crate) fn goal(&self, step: Step) -> Result<u32> {
+        let found = match step {
+            Step::Undo => self.before().next().ok_or("これより前の記録がありません".to_string()),
+            Step::Redo => self.next().ok_or("やり直すものがありません".to_string()),
+            Step::To(wanted) => self.find(wanted).ok_or(format!("版 {wanted} の記録がありません")),
+        };
+        let found = found.map_err(|e| error(format!("ページの並びに、{e}")))?;
+        if self.head == Some(found.id) {
+            return Err(error("ページの並びは、もうその版です"));
+        }
+        Ok(found.id)
+    }
+
+    /// `goal` までの道。取り消す状態（と、そのあとの状態）、進む状態の順
+    pub(crate) fn route(&self, goal: u32) -> (Vec<(State, u32)>, Vec<State>) {
+        let here = self.line();
+        let mut down = Vec::new();
+        let mut at = self.state(Some(goal));
+        while let Some(s) = at.filter(|s| !here.contains(&s.id) && down.len() < self.states.len()) {
+            down.push(s.clone());
+            at = self.state(s.parent);
+        }
+        down.reverse();
+        let meet = at.map(|s| s.id);
+        let up = here.iter().take_while(|id| Some(**id) != meet);
+        let up = up.filter_map(|id| self.state(Some(*id)).and_then(|s| Some((s.clone(), s.parent?)))).collect();
+        (up, down)
+    }
+
+    /// 今の状態を `id` にする
+    pub(crate) fn settle(&mut self, id: u32) -> Result<()> {
+        self.append(&Line::Moved { head: id, at: now() })?;
+        self.head = Some(id);
+        Ok(())
+    }
+
+    fn find(&self, wanted: &str) -> Option<&State> {
+        self.states.iter().rfind(|s| wanted.len() >= 4 && s.version.starts_with(wanted))
+    }
+
     /// 今の原稿が記録と違うなら、komagumiの外で直されたものとして足す
-    fn catch_up(&mut self, source: &str) -> Result<()> {
+    pub(crate) fn catch_up(&mut self, source: &str) -> Result<()> {
         let note = if self.states.is_empty() { "最初の記録" } else { "直接の書き換え" };
         self.push(source, note)
     }
@@ -249,6 +347,7 @@ pub fn remember(root: &Path, target: Target) {
 /// 新しく作ったページを履歴に入れる
 pub(crate) fn created(root: &Path, page: u32, source: &str) {
     let _ = History::open(root, Target::Page(page)).push(source, "ページを作成");
+    pages::added(root, page);
 }
 
 /// どこへ移るか
@@ -265,8 +364,10 @@ pub enum Step<'a> {
 #[derive(Debug)]
 pub struct Moved {
     pub target: Target,
-    /// 移ったあとの原稿
+    /// 移ったあとの原稿。ページの並びでは空
     pub source: String,
+    /// 移ったあとの版
+    pub version: String,
     /// 移る前の版。ここへ戻ることもできる
     pub from: String,
     /// 取り消したか、やり直した編集
@@ -275,6 +376,9 @@ pub struct Moved {
 
 /// 履歴をたどって原稿を書き換える。`given` は読んだ時点の版で、違っていたら断る
 pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> std::result::Result<Moved, ApplyError> {
+    if target == Target::Pages {
+        return pages::travel(root, given, step);
+    }
     let path = target.path(root);
     if let (Target::Page(n), false) = (target, path.exists()) {
         return Err(Project::open(root)?.no_page(n).into());
@@ -295,7 +399,7 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
     // 作品の設定が読めないときは、履歴のせいにせず、その理由を返す
     let project = match target {
         Target::Page(_) => Some(Project::open(root)?),
-        Target::Book => None,
+        Target::Book | Target::Pages => None,
     };
     let readable = |s: &State| -> Result<String> {
         let content = history.content(s)?;
@@ -327,7 +431,7 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
             (next, readable(next)?)
         }
         Step::To(wanted) => {
-            let found = history.states.iter().rfind(|s| wanted.len() >= 4 && s.version.starts_with(wanted));
+            let found = history.find(wanted);
             let found = found.ok_or_else(|| {
                 error(format!("{target}に、版 {wanted} の記録がありません。komagumi history（MCPでは get_history）で確かめてください"))
             })?;
@@ -351,7 +455,8 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
     replace_file(&path, &source, &content)?;
     // 失敗しても、次の記録で「直接の書き換え」として入る
     let _ = history.append(&Line::Moved { head, at: now() });
-    Ok(Moved { target, source: content, from: current, notes })
+    let version = version(&content);
+    Ok(Moved { target, source: content, version, from: current, notes })
 }
 
 /// 作品全体で、最後の編集があったところ。`undo` で対象を省いたときに使う
@@ -376,7 +481,7 @@ pub fn last_undone(root: &Path) -> Option<Target> {
 /// 一覧の1行
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Entry {
-    /// ページ番号か `book`
+    /// ページ番号、`book`、`pages`（ページの並び）のどれか
     pub target: String,
     pub version: String,
     pub note: String,
@@ -396,13 +501,11 @@ pub fn list(root: &Path, target: Option<Target>) -> Vec<Entry> {
     let mut out = Vec::new();
     for t in target.map_or_else(|| Target::all(root), |t| vec![t]) {
         let history = History::open(root, t);
-        let name = match t {
-            Target::Book => "book".into(),
-            Target::Page(n) => n.to_string(),
-        };
+        let name = t.name();
         let file = read(&t.path(root)).ok().map(|s| version(&s));
         let kept = history.line();
-        let recorded = history.head().is_some_and(|s| Some(&s.version) == file.as_ref());
+        // 並びには、比べるファイルがない
+        let recorded = t == Target::Pages || history.head().is_some_and(|s| Some(&s.version) == file.as_ref());
         if let (Some(version), false, false) = (&file, recorded, history.states.is_empty()) {
             let note = "直接の書き換え（次に編集するか書き出すと記録されます）".into();
             let (target, version) = (name.clone(), version.clone());

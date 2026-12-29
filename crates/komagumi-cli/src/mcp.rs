@@ -10,6 +10,7 @@ use komagumi_core::compose::scene;
 use komagumi_core::edit::{Edit, Request, apply_request, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::history::{self, Step, Target};
+use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
 use komagumi_core::{FORMAT_GUIDE, Project, arrange, schema};
 use komagumi_render::{Area, Options, render};
@@ -37,7 +38,8 @@ const INSTRUCTIONS: &str = "\
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
-ページを足すときは create_page、判型や書体スタイルを変えるときは get_book と apply_book_edits を使う。
+ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
+判型や書体スタイルを変えるときは get_book と apply_book_edits を使う。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
 const FORMAT_URI: &str = "komagumi://format";
@@ -121,6 +123,26 @@ struct CreatePageArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct MovePageArgs {
+    /// 動かすページ番号
+    page: u32,
+    /// 動かすページの、読んだ時点の版。get_page、check、apply_edits が返す
+    version: String,
+    /// 動かした後のページ番号。今あるページ番号のどれか
+    to: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RemovePageArgs {
+    /// 消すページ番号
+    page: u32,
+    /// 消すページの、読んだ時点の版。get_page、check、apply_edits が返す
+    version: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RenderArgs {
     /// ページ番号
     page: u32,
@@ -167,7 +189,7 @@ fn some_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Target>,
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct HistoryArgs {
-    /// ページ番号（"6" など）か "book"（komagumi.toml）。省略すると作品全体
+    /// ページ番号（"6" など）、"book"（komagumi.toml）、"pages"（ページの並び）のどれか。省略すると作品全体
     #[serde(default, deserialize_with = "some_target")]
     #[schemars(with = "Option<String>")]
     target: Option<Target>,
@@ -176,11 +198,12 @@ struct HistoryArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UndoArgs {
-    /// ページ番号（"6" など）か "book"（komagumi.toml）
+    /// ページ番号（"6" など）、"book"（komagumi.toml）、"pages"（ページを足す、動かす、消す操作）のどれか
     #[serde(deserialize_with = "target")]
     #[schemars(with = "String")]
     target: Target,
-    /// 読んだ時点の版。get_page、get_book、apply_edits、undo などが返す
+    /// 読んだ時点の版。get_page、get_book、apply_edits、undo などが返す。"pages" の版は move_page、remove_page、
+    /// get_history が返す
     version: String,
     /// この版にする。get_history で分かる。省略すると、1つ前の状態に戻す
     #[serde(default)]
@@ -197,6 +220,12 @@ fn text(value: &Value) -> CallToolResult {
 fn picture(about: &Value, jpeg: &[u8]) -> CallToolResult {
     let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
     CallToolResult::success(vec![ContentBlock::text(about.to_string()), ContentBlock::image(data, "image/jpeg")])
+}
+
+/// 並べ替えた結果。番号が変わったので、続けて編集するときに迷わないよう一覧も返す
+fn rearranged(done: &Rearranged) -> CallToolResult {
+    let moved: Vec<_> = done.renumbered.iter().map(|[from, to]| json!({ "from": from, "to": to })).collect();
+    text(&json!({ "version": done.version, "all_pages": done.pages, "renumbered": moved }))
 }
 
 fn failure(message: impl Into<String>) -> CallToolResult {
@@ -261,6 +290,52 @@ impl Server {
         self.run(move |root| {
             let (project, page) = work::add_page(root, args.page, args.source.as_deref())?;
             Ok(text(&serde_json::to_value(show(&project, page, &project.page_source(page)?)?)?))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "ページを to の位置へ動かし、間のページの番号をずらす。番号が変わったページ（renumbered）と、\
+            並びの版（version）を返す。戻すときは undo の target に \"pages\"、version にこの版を渡す",
+        annotations(
+            title = "ページを動かす",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_page(&self, Parameters(args): Parameters<MovePageArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let MovePageArgs { page, version, to } = args;
+            let project = Project::open(root)?;
+            Ok(match move_page(&project, page, to, Some(&version)) {
+                Ok(done) => rearranged(&done),
+                Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "ページを1つ消し、続きの番号を詰める。番号が変わったページ（renumbered）と、並びの版（version）を返す。\
+            戻すときは undo の target に \"pages\"、version にこの版を渡す",
+        annotations(
+            title = "ページを消す",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_page(&self, Parameters(args): Parameters<RemovePageArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let RemovePageArgs { page, version } = args;
+            let project = Project::open(root)?;
+            Ok(match remove_pages(&project, &[page], Some(&version)) {
+                Ok(done) => rearranged(&done),
+                Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
+            })
         })
         .await
     }
@@ -379,10 +454,12 @@ impl Server {
             let view = |source: &str| match target {
                 Target::Book => Some(work::book_view(root, source)),
                 Target::Page(n) => work::page_view(&Project::open(root).ok()?, n, source),
+                Target::Pages => Some(json!({ "all_pages": Project::open(root).ok()?.page_numbers().ok()? })),
             };
             Ok(match history::travel(root, target, Some(&version), step) {
                 Ok(done) => {
                     let mut result = view(&done.source).unwrap_or_default();
+                    result["version"] = done.version.into();
                     result["undone"] = json!(done.notes);
                     result["previous_version"] = done.from.into();
                     if target == Target::Book {

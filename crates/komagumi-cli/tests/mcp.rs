@@ -141,6 +141,8 @@ fn tools_are_described() {
         "get_format",
         "get_history",
         "get_page",
+        "move_page",
+        "remove_page",
         "render_overview",
         "render_page",
         "undo",
@@ -149,7 +151,8 @@ fn tools_are_described() {
     for t in tools {
         assert!(!t["description"].as_str().unwrap().is_empty());
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
-        let writes = ["apply_", "create_", "export", "undo"].iter().any(|w| t["name"].as_str().unwrap().starts_with(w));
+        let writes = ["apply_", "create_", "export", "move_", "remove_", "undo"];
+        let writes = writes.iter().any(|w| t["name"].as_str().unwrap().starts_with(w));
         assert_eq!(t["annotations"]["readOnlyHint"], !writes, "{t}");
     }
     // 編集命令の4つの形が、引数の説明に入っている
@@ -294,6 +297,38 @@ fn edits_can_be_undone_without_losing_what_a_person_did() {
     let undone = c.ok("undo", json!({ "target": "book", "version": renamed["version"] }));
     assert_eq!((&undone["version"], &undone["check"]["errors"]), (&book["version"], &json!(0)));
     assert!(c.fails("undo", json!({ "target": "表紙", "version": "x" })).contains("book"));
+}
+
+#[test]
+fn pages_can_be_moved_and_removed() {
+    let mut c = Client::with_project("pages");
+    c.ok("create_page", json!({}));
+    let last = c.ok(
+        "create_page",
+        json!({ "source": std::fs::read_to_string(c.page()).unwrap().replace("書きます。", "三です。") }),
+    );
+    let moved = c.ok("move_page", json!({ "page": 3, "version": last["version"], "to": 1 }));
+    assert_eq!(moved["all_pages"], json!([1, 2, 3]));
+    assert_eq!(moved["renumbered"][0], json!({ "from": 3, "to": 1 }), "{moved}");
+    assert_eq!(c.ok("get_page", json!({ "page": 1 }))["version"], last["version"]);
+
+    // 番号がずれたことを知らずに消そうとしたら断り、今そこにあるページを返す
+    let refused = c.fails("remove_page", json!({ "page": 3, "version": last["version"] }));
+    let refused: Value = serde_json::from_str(&refused).unwrap();
+    assert_eq!(refused["error"]["kind"], "stale-version");
+    let removed = c.ok("remove_page", json!({ "page": 1, "version": last["version"] }));
+    assert_eq!(removed["all_pages"], json!([1, 2]));
+
+    assert!(c.fails("undo", json!({ "target": "pages", "version": moved["version"] })).contains("get_history"));
+    let undone = c.ok("undo", json!({ "target": "pages", "version": removed["version"] }));
+    assert_eq!((&undone["version"], &undone["all_pages"]), (&moved["version"], &json!([1, 2, 3])), "{undone}");
+    assert_eq!(undone["undone"], json!(["1ページを削除"]));
+    assert_eq!(c.ok("get_page", json!({ "page": 1 }))["version"], last["version"]);
+    let history = c.ok("get_history", json!({ "target": "pages" }));
+    assert_eq!(
+        (&history["entries"][1]["current"], &history["entries"][1]["version"]),
+        (&json!(true), &moved["version"])
+    );
 }
 
 #[test]
