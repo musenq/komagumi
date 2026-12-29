@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use komagumi_core::activity::{self, Activity};
 use komagumi_core::adjust::Sheet;
 use komagumi_core::compose::{self, Arrangement};
 use komagumi_core::diagnostic::Rule;
@@ -25,6 +26,10 @@ pub enum Update {
     Picture(Picture),
     /// 見ているページの、戻せる編集とやり直せる編集
     History(u32, Neighbors),
+    /// ページの並びの、戻せる変更とやり直せる変更
+    Order(Neighbors),
+    /// AIがしている操作。終わってしばらくすると `None`
+    Activity(Option<Activity>),
 }
 
 /// 書きかけのセリフや、動かしている途中のもの。保存する前に、絵で確かめるために使う
@@ -39,7 +44,7 @@ impl Draft {
     fn targets(&self) -> impl Iterator<Item = &str> {
         self.edits.iter().filter_map(|e| match e {
             Edit::Set { target, .. } | Edit::Move { target, .. } | Edit::Remove { target } => Some(target.as_str()),
-            Edit::Add { .. } => None,
+            Edit::Add { panel, balloon, .. } => panel.iter().chain(balloon).find_map(|m| m.get("id")?.as_str()),
         })
     }
 }
@@ -49,6 +54,8 @@ pub struct Book {
     pub title: String,
     pub rtl: bool,
     pub pages: Vec<u32>,
+    /// 書体スタイルの名前
+    pub styles: Vec<String>,
     /// `komagumi.toml` を読めない理由。このときページは前のまま
     pub error: Option<String>,
 }
@@ -148,6 +155,8 @@ pub struct Loader {
     /// 見ているページの画像。動かしている間に、すぐ描き直せるようにする
     cache: Cache,
     neighbors: Option<(u32, Neighbors)>,
+    order: Neighbors,
+    activity: Option<Activity>,
     /// 最後に受け取った頼みの番号
     pub seen: u64,
 }
@@ -165,6 +174,8 @@ impl Loader {
             draft: None,
             cache: Cache::default(),
             neighbors: None,
+            order: Neighbors::default(),
+            activity: None,
             seen: 0,
         }
     }
@@ -174,6 +185,16 @@ impl Loader {
         if self.known.contains_key(&page) {
             self.dirty.insert(page);
         }
+    }
+
+    /// 全部のページを、初めて読むときと同じように読み直す。この画面でページの並びを変えたとき、
+    /// 番号の変わったページを「変わった場所」として強調しないため
+    pub fn restart(&mut self) {
+        self.known.clear();
+        self.dirty.clear();
+        self.book_stamp = None;
+        self.neighbors = None;
+        self.draft = None;
     }
 
     /// まだ保存していない変更を絵に入れる。`None` で、ファイルのとおりに戻す
@@ -214,6 +235,16 @@ impl Loader {
                 updates.extend(found.map(|(page, n)| Update::History(page, n)));
             }
         }
+        let order = history::neighbors(&self.root, Target::Pages);
+        if self.order != order {
+            self.order.clone_from(&order);
+            updates.push(Update::Order(order));
+        }
+        let activity = activity::current(&self.root);
+        if self.activity != activity {
+            self.activity.clone_from(&activity);
+            updates.push(Update::Activity(activity));
+        }
         updates
     }
 
@@ -239,6 +270,7 @@ impl Loader {
             title: setup.map(|b| b.title.clone()).unwrap_or_default(),
             rtl: setup.is_none_or(|b| b.page.direction == Direction::Rtl),
             pages: self.known.keys().copied().collect(),
+            styles: setup.map(|b| b.styles.keys().cloned().collect()).unwrap_or_default(),
             error,
         }
     }
@@ -449,7 +481,7 @@ mod tests {
             Update::Book(b) => book = Some(b),
             Update::Page(p) => pages.push(*p),
             Update::Picture(p) => pictures.push(p),
-            Update::History(..) => {}
+            Update::History(..) | Update::Order(_) | Update::Activity(_) => {}
         };
         loader.scan().into_iter().for_each(&mut take);
         while loader.busy() {

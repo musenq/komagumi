@@ -84,7 +84,9 @@ jobs:
           for image in ubuntu:22.04 debian:12; do
             docker run --rm -v "$PWD/target/bin:/bin/komagumi-test:ro" "$image" /bin/komagumi-test/komagumi-editor --version
           done
+      # GitHubのWindowsにはOpenGL 2.0以上がなく、画面を開けない。Windowsでは、配る前に人が開いて確かめる
       - name: 編集画面を開いて、画像に残す
+        if: runner.os != 'Windows'
         run: |
           cd target/dist/try/komagumi-*
           case $RUNNER_OS in
@@ -93,11 +95,11 @@ jobs:
               sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxi6
               timeout 120 xvfb-run -a ./komagumi-editor sample --shot shot.png ;;
             macOS) ./komagumi-editor.app/Contents/MacOS/komagumi-editor sample --shot shot.png ;;
-            Windows) ./komagumi-editor.exe sample --shot shot.png ;;
           esac
           test -s shot.png
         timeout-minutes: 5
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'Windows'
         with:
           name: shot-${{ matrix.platform }}
           path: target/dist/try/*/shot.png

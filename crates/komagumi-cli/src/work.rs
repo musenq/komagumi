@@ -11,7 +11,7 @@ use komagumi_core::history::{self, Target};
 use komagumi_core::manuscript::{BOOK_FILE, Direction, parse_book};
 use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
-use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
+use komagumi_core::{Diagnostic, Project, arrange, compose, lock, starter};
 use komagumi_render::pdf::{self, Pdf};
 use komagumi_render::{Area, Options, Rendered, print, render};
 use serde::Serialize;
@@ -201,82 +201,6 @@ pub fn read_book(root: &Path) -> anyhow::Result<String> {
 /// ページを足す。中身を省くとひな形になる
 pub fn add_page(root: &Path, page: Option<u32>, source: Option<&str>) -> anyhow::Result<(Project, u32)> {
     let project = Project::open(root)?;
-    let page = project.create_page(page, source.unwrap_or(PAGE))?;
+    let page = project.create_page(page, source.unwrap_or(starter::PAGE))?;
     Ok((project, page))
-}
-
-const BOOK: &str = r#"schema = 1
-title = "新しい作品"
-
-[page]
-size = [182, 257]        # B5
-bleed = 3
-direction = "rtl"
-
-[styles.normal]
-font = "antique"
-size = 20
-
-[styles.shout]
-font = "gothic"
-size = 28
-line_height = 1.25
-"#;
-
-const PAGE: &str = r#"schema = 1
-
-[layout]
-rows = [
-  { height = 3, panels = ["p1"], slant = 8 },
-  { height = 2, panels = ["p2", "p3"] },
-]
-
-[[panel]]
-id = "p1"
-# image = "assets/cut01.png"
-
-[[panel]]
-id = "p2"
-
-[[panel]]
-id = "p3"
-
-[[balloon]]
-id = "b1"
-panel = "p1"
-at = [0.75, 0.40]
-tail_to = [0.45, 0.70]
-text = """
-ここに
-セリフを
-書きます。"""
-"#;
-
-const GUIDE: &str = "# マンガの原稿\n\n\
-komagumi の作品フォルダ。`komagumi format` で原稿の書き方を確認してから `pages/` を編集する。\n\
-編集したら `komagumi check` で検査し、`komagumi render <ページ番号>` で描いて `out/` の画像を目で確かめる。\n";
-
-/// ひな形を作る
-pub fn create(dir: &Path) -> anyhow::Result<()> {
-    if dir.join(komagumi_core::manuscript::BOOK_FILE).exists() {
-        bail!("{} には、すでに作品があります", dir.display());
-    }
-    for d in ["pages", "assets"] {
-        let d = dir.join(d);
-        std::fs::create_dir_all(&d).with_context(|| format!("{} を作れません", d.display()))?;
-    }
-    for (name, body) in [
-        ("komagumi.toml", BOOK),
-        ("pages/001.toml", PAGE),
-        ("AGENTS.md", GUIDE),
-        ("CLAUDE.md", "@AGENTS.md\n"),
-        (".gitignore", "out/\n"),
-    ] {
-        let path = dir.join(name);
-        // 既にあるファイルは書き換えない
-        if !path.exists() {
-            std::fs::write(&path, body).with_context(|| format!("{} に書けません", path.display()))?;
-        }
-    }
-    Ok(())
 }

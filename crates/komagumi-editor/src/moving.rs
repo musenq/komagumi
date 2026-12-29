@@ -28,21 +28,21 @@ impl Moving {
 }
 
 pub const CHANGED: &str =
-    "動かしている間に、AIかほかのアプリが同じところを書き換えたので、動かすのをやめました。もう一度動かしてください";
+    "操作している間に、AIかほかのアプリが同じところを書き換えたので、取りやめました。もう一度やり直してください";
 
 /// 編集を保存して、新しい原稿を返す。`base` のときと同じところが変わっていたら断る。ほかの場所の変更は残る
-pub fn save(root: &Path, number: u32, base: &Page, edit: &Edit) -> Result<Page, String> {
+pub fn save(root: &Path, number: u32, base: &Page, edits: &[Edit]) -> Result<Page, String> {
     const TRIES: usize = 5;
     let project = Project::open(root).map_err(|e| e.to_string())?;
+    let places = |page: &Page| edits.iter().map(|e| place(page, e)).collect::<Option<Vec<_>>>();
     for _ in 0..TRIES {
         let source = project.page_source(number).map_err(|e| e.to_string())?;
         let now = project.parse_page(number, &source).map_err(|e| e.to_string())?;
-        let place = place(&now, edit);
-        if place.is_none() || place != self::place(base, edit) {
+        let found = places(&now);
+        if found.is_none() || found != places(base) {
             return Err(CHANGED.into());
         }
-        match apply_request(&project, number, &Request { version: version(&source), edits: vec![edit.clone()] }, false)
-        {
+        match apply_request(&project, number, &Request { version: version(&source), edits: edits.to_vec() }, false) {
             Ok(saved) => return project.parse_page(number, &saved).map_err(|e| e.to_string()),
             // 読んでから書くまでの間に変わった。もう一度読んで比べる
             Err(ApplyError::Stale { .. }) => {}
@@ -52,18 +52,52 @@ pub fn save(root: &Path, number: u32, base: &Page, edit: &Edit) -> Result<Page, 
     Err(CHANGED.into())
 }
 
-/// 動かすものの位置を決めている項目。セリフのように、位置に関わらないものは含めない
+/// 編集の結果を決めている項目。セリフのように、関わらないものは含めない。対象がないか、足すIDがもうあれば `None`
 fn place(page: &Page, edit: &Edit) -> Option<String> {
-    let Edit::Set { target, .. } = edit else { return None };
     let layout = &page.layout;
-    if target == "layout" {
-        return Some(format!("{layout:?}"));
-    }
     let panel = |id: &str| page.panels.iter().find(|p| p.id == id);
-    match page.balloons.iter().find(|b| b.id == *target) {
-        Some(b) => Some(format!("{:?}", (layout, &b.panel, &panel(&b.panel)?.polygon, b.at, &b.tail_to, b.shape))),
-        None => Some(format!("{:?}", (layout, panel(target)?))),
-    }
+    let balloon = |id: &str| page.balloons.iter().find(|b| b.id == id);
+    Some(match edit {
+        Edit::Set { target, .. } if target == "layout" => format!("{layout:?}"),
+        Edit::Set { target, values } => {
+            let field = |key: &String| {
+                Some(match (balloon(target), key.as_str()) {
+                    (Some(b), "text") => b.text.clone(),
+                    (Some(b), "style") => b.style.clone(),
+                    (Some(b), "font_scale") => b.font_scale.to_string(),
+                    (Some(b), "size" | "wrap") => format!("{:?}", (b.size, b.wrap)),
+                    (Some(b), _) => {
+                        format!("{:?}", (layout, &b.panel, &panel(&b.panel)?.polygon, b.at, &b.tail_to, b.shape))
+                    }
+                    (None, "image") => format!("{:?}", panel(target)?.image),
+                    (None, "flip") => panel(target)?.flip.to_string(),
+                    (None, "border") => panel(target)?.border.to_string(),
+                    (None, "bleed") => format!("{:?}", panel(target)?.bleed),
+                    (None, _) => format!("{:?}", (layout, panel(target)?)),
+                })
+            };
+            format!("{:?}", values.keys().map(field).collect::<Option<Vec<_>>>()?)
+        }
+        // 消すものに、知らない変更が入っていないか確かめる
+        Edit::Remove { target } => match balloon(target) {
+            Some(b) => format!("{b:?}"),
+            None => {
+                let inside: Vec<_> = page.balloons.iter().filter(|b| b.panel == *target).collect();
+                format!("{:?}", (panel(target)?, inside))
+            }
+        },
+        Edit::Move { .. } => format!("{:?}", page.balloons.iter().map(|b| &b.id).collect::<Vec<_>>()),
+        Edit::Add { panel: new, balloon: text, .. } => {
+            let id = new.iter().chain(text).find_map(|m| m.get("id")?.as_str())?;
+            if panel(id).is_some() || balloon(id).is_some() {
+                return None;
+            }
+            if let Some(inside) = text.as_ref().and_then(|b| b.get("panel")?.as_str()) {
+                panel(inside)?;
+            }
+            String::new()
+        }
+    })
 }
 
 #[cfg(test)]
@@ -86,12 +120,12 @@ mod tests {
         // 同じフキダシのセリフと、別のフキダシの位置が変わっても、動かせる
         let by_ai = PAGE.replace("おはよう", "やあ").replace("id = \"b2\"", "id = \"b2\"\nfont_scale = 0.9");
         work.write("pages/001.toml", &by_ai);
-        let saved = save(&work.0, 1, &base, &balloon).unwrap();
+        let saved = save(&work.0, 1, &base, std::slice::from_ref(&balloon)).unwrap();
         assert_eq!(saved.balloons[0].at, [0.2, 0.3]);
         assert!(file().contains("やあ") && file().contains("font_scale = 0.9"));
         // 続けて動かせる
         let again = edit(json!({"op": "set", "target": "b1", "at": [0.4, 0.4]}));
-        assert!(save(&work.0, 1, &saved, &again).is_ok());
+        assert!(save(&work.0, 1, &saved, &[again]).is_ok());
         // 同じフキダシの位置、コマの形、フキダシそのものが変わっていたら断る
         for changed in [
             PAGE.replacen("at = [0.5, 0.5]", "at = [0.6, 0.5]", 1),
@@ -99,12 +133,33 @@ mod tests {
             PAGE.replace("id = \"b1\"", "id = \"b7\""),
         ] {
             work.write("pages/001.toml", &changed);
-            assert_eq!(save(&work.0, 1, &base, &balloon).err().as_deref(), Some(CHANGED));
+            assert_eq!(save(&work.0, 1, &base, std::slice::from_ref(&balloon)).err().as_deref(), Some(CHANGED));
             assert_eq!(file(), changed);
         }
         let rows = edit(json!({"op": "set", "target": "layout", "rows": [
             {"height": 1, "panels": ["p1", "p2"], "widths": [3, 2]}]}));
-        assert!(save(&work.0, 1, &base, &rows).is_ok());
-        assert!(save(&work.0, 1, &base, &rows).is_err());
+        assert!(save(&work.0, 1, &base, std::slice::from_ref(&rows)).is_ok());
+        assert!(save(&work.0, 1, &base, std::slice::from_ref(&rows)).is_err());
+    }
+
+    #[test]
+    fn parts_changed_by_others_are_not_removed() {
+        let work = Work::new("removing");
+        let base = Project::open(&work.0).unwrap().page(1).unwrap();
+        let gone = [
+            edit(json!({"op": "remove", "target": "b1"})),
+            edit(json!({"op": "set", "target": "layout", "rows": [{"height": 1, "panels": ["p2"]}]})),
+            edit(json!({"op": "remove", "target": "p1"})),
+        ];
+        // 消すコマの中のセリフが直されていたら、断る
+        work.write("pages/001.toml", &PAGE.replace("おはよう", "やあ"));
+        assert_eq!(save(&work.0, 1, &base, &gone).err().as_deref(), Some(CHANGED));
+        // 別のコマのセリフなら、消してもその変更は残る
+        work.write("pages/001.toml", &PAGE.replace("こんにちは", "やあ"));
+        let saved = save(&work.0, 1, &base, &gone).unwrap();
+        assert_eq!((saved.panels.len(), saved.balloons[0].text.as_str()), (1, "やあ"));
+        // 同じ名前のものを、先に足されていたら断る
+        let added = edit(json!({"op": "add", "balloon": {"id": "b2", "panel": "p2", "at": [0.2, 0.2], "text": "ね"}}));
+        assert_eq!(save(&work.0, 1, &base, &[added]).err().as_deref(), Some(CHANGED));
     }
 }

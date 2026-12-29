@@ -1,0 +1,123 @@
+//! 新しい作品と、絵のファイルの追加。
+
+use std::path::{Path, PathBuf};
+
+use komagumi_core::manuscript::inside;
+use komagumi_core::starter;
+
+/// 使える絵の種類
+pub const IMAGES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+pub fn is_image(path: &Path) -> bool {
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    IMAGES.iter().any(|i| i.eq_ignore_ascii_case(kind))
+}
+
+/// `place` の中に、題名と同じ名前のフォルダを作り、ひな形を入れる
+pub fn create(place: &Path, title: &str) -> Result<PathBuf, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("作品の名前を入れてください".into());
+    }
+    // Windowsでフォルダの名前に使えない文字は、どのPCでも断る。作品をほかのPCへ移せるようにするため
+    if title.ends_with('.') || title.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c)) {
+        return Err(r#"作品の名前に、< > : " / \ | ? * と、最後の . は使えません"#.into());
+    }
+    let root = place.join(title);
+    // 関係のないファイルに混ぜない
+    if std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Err(format!("{} は、もう使われています。別の名前にしてください", root.display()));
+    }
+    starter::create(&root, Some(title)).map_err(|e| e.to_string())?;
+    Ok(root)
+}
+
+/// 絵を作品で使えるようにし、原稿に書くパスを返す。作品フォルダの外にあれば `assets` にコピーする
+pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
+    if !is_image(file) {
+        return Err(format!("{} は使えません。PNG、JPEG、WebPの絵を選んでください", file.display()));
+    }
+    let real = |path: &Path| std::fs::canonicalize(path).map_err(|e| format!("{} を開けません: {e}", path.display()));
+    let (home, from) = (real(root)?, real(file)?);
+    if let Ok(path) = from.strip_prefix(&home) {
+        return written(path);
+    }
+    let folder = root.join("assets");
+    let failed = |e: std::io::Error| format!("{} にコピーできません: {e}", folder.display());
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    let data = std::fs::read(&from).map_err(failed)?;
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, kind) = (part(file.file_stem()), part(file.extension()));
+    // 同じ名前の別の絵を消さないよう、番号を付ける
+    for n in 1.. {
+        let name = if n == 1 { format!("{stem}.{kind}") } else { format!("{stem}-{n}.{kind}") };
+        let to = folder.join(&name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(mut new) => {
+                if let Err(e) = std::io::Write::write_all(&mut new, &data) {
+                    let _ = std::fs::remove_file(&to);
+                    return Err(failed(e));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // 前にコピーした同じ絵なら、それを使う
+                if !std::fs::read(&to).is_ok_and(|old| old == data) {
+                    continue;
+                }
+            }
+            Err(e) => return Err(failed(e)),
+        }
+        return written(&Path::new("assets").join(name));
+    }
+    unreachable!("番号は尽きない")
+}
+
+/// 原稿には、どのPCでも読める `/` 区切りで書く
+fn written(path: &Path) -> Result<String, String> {
+    let parts: Option<Vec<_>> = path.iter().map(|p| p.to_str()).collect();
+    parts
+        .filter(|_| inside(path))
+        .map(|p| p.join("/"))
+        .ok_or_else(|| format!("{} の名前は使えません。名前を変えてください", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use komagumi_core::{Project, arrange};
+
+    use super::*;
+    use crate::testing::Work;
+
+    #[test]
+    fn new_work_is_ready_to_use() {
+        let work = Work::new("create");
+        let root = create(&work.0, " 雨の日 ").unwrap();
+        assert!(root.ends_with("雨の日"));
+        let project = Project::open(&root).unwrap();
+        assert_eq!(project.book.title, "雨の日");
+        assert!(arrange(&project, &project.page(1).unwrap()).unwrap().diagnostics.is_empty());
+        assert!(create(&work.0, "雨の日").unwrap_err().contains("もう使われています"));
+        for bad in ["", "  ", "a/b", "a:b", "..", "a."] {
+            assert!(create(&work.0, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn pictures_are_copied_without_replacing_others() {
+        let (work, other) = (Work::new("assets"), Work::new("other"));
+        let add = |name: &str| add_image(&work.0, &other.0.join(name));
+        other.write("絵 1.PNG", "a");
+        assert_eq!(add("絵 1.PNG").unwrap(), "assets/絵 1.PNG");
+        // 同じ絵は増やさず、同じ名前の別の絵は番号を付ける
+        assert_eq!(add("絵 1.PNG").unwrap(), "assets/絵 1.PNG");
+        other.write("絵 1.PNG", "b");
+        assert_eq!(add("絵 1.PNG").unwrap(), "assets/絵 1-2.PNG");
+        assert_eq!(fs::read_to_string(work.0.join("assets/絵 1.PNG")).unwrap(), "a");
+        // 作品の中の絵は、そのまま使う
+        work.write("pages/cut.webp", "c");
+        assert_eq!(add_image(&work.0, &work.0.join("pages/cut.webp")).unwrap(), "pages/cut.webp");
+        assert!(add("komagumi.toml").is_err() && add("none.png").is_err());
+    }
+}

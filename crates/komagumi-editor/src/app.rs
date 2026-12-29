@@ -1,13 +1,18 @@
 //! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
+mod pages;
+mod parts;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
     self, Color32, CursorIcon, DragPanButtons, Event, Key, Modifiers, PointerButton, Pos2, Rect, RichText,
     ViewportCommand, emath::TSTransform, pos2, vec2,
 };
+use komagumi_core::activity::Activity;
 use komagumi_core::adjust::{Drag, Grip, Sheet};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::Edit;
@@ -21,8 +26,10 @@ use crate::editing::{Editing, Problem, Synced};
 use crate::fixing;
 use crate::ime::{FILTER, Ime};
 use crate::loader::{Book, Change, Draft, Kind, Mark, PageView, Picture, Update};
+use crate::making;
 use crate::moving::{self, Moving};
 use crate::worker::{Request, Worker};
+use parts::Act;
 
 const ERROR: Color32 = Color32::from_rgb(200, 40, 40);
 const WARNING: Color32 = Color32::from_rgb(170, 110, 0);
@@ -49,7 +56,16 @@ const MAX_ZOOM: f32 = 4.0;
 #[derive(Default)]
 pub struct App {
     work: Option<Work>,
+    /// 新しく作っている作品
+    making: Option<Making>,
     ime: Ime,
+}
+
+/// 新しい作品の名前と場所
+struct Making {
+    title: String,
+    place: PathBuf,
+    problem: Option<String>,
 }
 
 /// 開いている作品
@@ -86,8 +102,22 @@ struct Work {
     neighbors: Neighbors,
     /// 選んだ直し方。書きかけを保存したときは、検査し直すまで待つ
     fixing: Option<(u32, Edit)>,
+    /// 右の欄で決めたこと。書きかけを保存したときは、読み直すまで待つ
+    pending: Option<(u32, Act)>,
+    /// 足したもの（ページとID）。読み込まれたら選ぶ
+    pick_later: Option<(u32, String)>,
+    /// 次に欄を選ぶとき、セリフを全部選ぶ
+    select_all: bool,
+    /// 選んだ検査結果が見えるところまで動かす
+    show_result: bool,
+    /// ページの並びの、戻せる変更
+    order: Neighbors,
+    /// AIがしている操作
+    activity: Option<Activity>,
     /// 元に戻せなかった理由など
     notice: Option<String>,
+    /// できたことの知らせ
+    told: Option<String>,
     /// 保存できないまま閉じようとした
     closing: bool,
 }
@@ -164,18 +194,36 @@ impl App {
             save_later: false,
             neighbors: Neighbors::default(),
             fixing: None,
+            pending: None,
+            pick_later: None,
+            select_all: false,
+            show_result: false,
+            order: Neighbors::default(),
+            activity: None,
             notice: None,
+            told: None,
             closing: false,
         });
     }
 
     /// `window` は、フォルダを選ぶ窓を重ねる相手
     pub fn show(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
-        let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
-        let mut open = dropped;
+        let mut dropped: Vec<_> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
+        if self.making.is_some() {
+            dropped.clear();
+        }
+        if let Some(work) = self.work.as_mut().filter(|_| dropped.iter().any(|f| making::is_image(f))) {
+            work.take_images(ui.ctx(), &std::mem::take(&mut dropped));
+        }
+        let mut open = dropped.into_iter().next();
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
+                if ui.button("新しい作品…").clicked() {
+                    let near = self.work.as_ref().and_then(|w| w.root.parent().map(Path::to_owned));
+                    self.making =
+                        Some(Making { title: String::new(), place: near.unwrap_or_else(home), problem: None });
+                }
                 if ui.button("作品を開く…").clicked() {
                     let mut dialog = rfd::FileDialog::new().set_title("作品のフォルダを選ぶ");
                     if let Some(window) = window {
@@ -197,18 +245,77 @@ impl App {
         }
         match &mut self.work {
             Some(work) => {
-                work.show(ui, &mut self.ime);
+                work.show(ui, &mut self.ime, window, self.making.is_some());
                 work.close(ui.ctx());
             }
             None => {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
-                        ui.label(RichText::new("作品のフォルダを、ここにドラッグしてください").size(20.0));
+                        let text = "作品のフォルダを、ここにドラッグしてください\n初めてなら、左上の「新しい作品…」を押してください";
+                        ui.label(RichText::new(text).size(20.0));
                     });
                 });
             }
         }
+        self.make(ui.ctx(), window);
         self.ime.watch_focus(ui.ctx());
+    }
+
+    /// 新しい作品の名前と場所を聞く窓
+    fn make(&mut self, ctx: &egui::Context, window: Option<&eframe::Frame>) {
+        let Some(making) = &mut self.making else { return };
+        let (mut create, mut cancel) = (false, false);
+        let shown = egui::Modal::new(egui::Id::unique("new work")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new("新しい作品").strong().size(18.0));
+            ui.add_space(8.0);
+            ui.label("作品の名前");
+            let id = title_field();
+            let field =
+                egui::TextEdit::singleline(&mut making.title).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
+            let field = ui.add(field);
+            if making.title.is_empty() && making.problem.is_none() && ctx.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            self.ime.keep_undo(ctx, id);
+            ui.add_space(6.0);
+            ui.label("作る場所");
+            ui.horizontal(|ui| {
+                if ui.button("変える…").clicked() {
+                    let mut dialog = rfd::FileDialog::new().set_title("作る場所を選ぶ").set_directory(&making.place);
+                    if let Some(window) = window {
+                        dialog = dialog.set_parent(window);
+                    }
+                    if let Some(place) = dialog.pick_folder() {
+                        making.place = place;
+                    }
+                }
+                ui.add(egui::Label::new(making.place.display().to_string()).truncate());
+            });
+            ui.weak("この中に、作品の名前のフォルダができます");
+            if let Some(problem) = &making.problem {
+                ui.colored_label(ERROR, problem);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                create = ui.button("作る").clicked();
+                cancel = ui.button("やめる").clicked();
+            });
+        });
+        if create {
+            match making::create(&making.place, &making.title) {
+                Ok(root) => {
+                    self.making = None;
+                    self.open(&root, ctx);
+                }
+                Err(e) => making.problem = Some(e),
+            }
+        } else if cancel
+            // 窓の外を押しただけでは、書いた名前を消さない
+            || (shown.should_close() && !shown.backdrop_response.clicked() && !self.ime.converting())
+        {
+            self.making = None;
+        }
     }
 
     /// 開いたページの絵が全部届いたか
@@ -220,6 +327,17 @@ impl App {
     }
 }
 
+fn title_field() -> egui::Id {
+    egui::Id::unique("title of a new work")
+}
+
+/// 新しい作品を作る場所の、初めの候補
+fn home() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let documents = home.join("Documents");
+    if documents.is_dir() { documents } else { home }
+}
+
 /// フォルダの中のファイルやページを渡されたときも、作品のフォルダを探す
 fn root_of(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
@@ -227,9 +345,12 @@ fn root_of(path: &Path) -> PathBuf {
 }
 
 impl Work {
-    fn show(&mut self, ui: &mut egui::Ui, ime: &mut Ime) {
+    /// `covered` は、手前に別の窓が出ていて、触れないとき
+    fn show(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>, covered: bool) {
         self.receive(ui.ctx());
-        self.keys(ui, ime);
+        if !covered {
+            self.keys(ui, ime);
+        }
         // AIに頼もうと別のアプリへ移ったときに、今のセリフがファイルに入っているようにする
         self.save_later |= ui.input(|i| i.events.contains(&Event::WindowFocused(false)));
         if self.save_later && !ime.converting() {
@@ -246,9 +367,11 @@ impl Work {
             .default_size(LIST)
             .size_range(LIST_RANGE[0]..=LIST_RANGE[1])
             .show(ui, |ui| self.list(ui));
-        egui::Panel::right("text").resizable(true).default_size(260.0).show(ui, |ui| self.words(ui, ime));
+        egui::Panel::right("text").resizable(true).default_size(260.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.words(ui, ime, window));
+        });
         egui::Panel::bottom("check").resizable(true).default_size(150.0).show(ui, |ui| self.results(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.page(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.page(ui, covered));
         self.draft();
     }
 
@@ -288,6 +411,8 @@ impl Work {
                 Update::Page(page) => {
                     self.receive_page(ctx, *page);
                     self.fix_now();
+                    self.act_now();
+                    self.pick_added(ctx);
                 }
                 Update::Picture(picture) => self.receive_picture(ctx, &picture),
                 Update::History(page, neighbors) => {
@@ -295,6 +420,8 @@ impl Work {
                         self.neighbors = neighbors;
                     }
                 }
+                Update::Order(order) => self.order = order,
+                Update::Activity(activity) => self.activity = activity,
             }
         }
     }
@@ -406,10 +533,10 @@ impl Work {
     }
 
     /// 画面で決めた変更を保存する。`base` は、決めたときに見えていた原稿
-    fn put(&mut self, page: u32, base: &Page, edit: Edit) -> bool {
-        let done = moving::save(&self.root, page, base, &edit);
+    fn put(&mut self, page: u32, base: &Page, edits: Vec<Edit>) -> bool {
+        let done = moving::save(&self.root, page, base, &edits);
         // 自分で変えたものを、変わった場所として強調しないようにする
-        self.worker.tell(Request::Draft(Some(Draft { page, edits: vec![edit] })));
+        self.worker.tell(Request::Draft(Some(Draft { page, edits })));
         self.rescan(page);
         match done {
             Ok(saved) => {
@@ -431,6 +558,10 @@ impl Work {
         let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
         let Some(pos) = pressed else { return };
         self.grabbed = false;
+        // 開いている選択肢の下にあるものを、つかまない
+        if egui::Popup::is_any_open(ui.ctx()) {
+            return;
+        }
         let Some(state) = self.pages.get(&self.selected).filter(|s| space.contains(pos) && !s.stale) else { return };
         if !state.fresh() {
             // 前の変更を読み直すまでの一瞬は、画面も動かさずに待つ
@@ -484,8 +615,11 @@ impl Work {
             return false;
         };
         self.edit(ctx, page, &target);
-        // 続けてキーで戻したりできるよう、セリフの欄は選ばない
+        // 続けてキーで戻したり消したりできるよう、セリフの欄は選ばない
         self.focus = false;
+        if let Some(editing) = &self.editing {
+            ctx.memory_mut(|m| m.surrender_focus(field(editing)));
+        }
         self.editing.as_ref().is_some_and(|e| e.page == page && e.id == *id) && self.save(ctx)
     }
 
@@ -498,7 +632,7 @@ impl Work {
         };
         moving.saved = true;
         let (page, base) = (moving.page, moving.base.clone());
-        if !self.put(page, &base, edit) {
+        if !self.put(page, &base, vec![edit]) {
             self.moving = None;
         }
     }
@@ -569,7 +703,9 @@ impl Work {
         }
         self.neighbors = Neighbors::default();
         self.notice = None;
+        self.told = None;
         self.moving = None;
+        self.pending = None;
         // 見終わったページの強調は消す
         if let Some(old) = self.pages.get_mut(&self.selected) {
             old.changes.clear();
@@ -615,6 +751,12 @@ impl Work {
         if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
+        if ui.input(|i| i.key_pressed(Key::Delete))
+            && let Some(id) = self.editing.as_ref().map(|e| e.id.clone())
+        {
+            self.act(ctx, Act::Remove(id));
+            return;
+        }
         let rtl = self.book.as_ref().is_none_or(|b| b.rtl);
         // 右から左へ読む本では、左が次のページ
         let (next, back) = if rtl { (Key::ArrowLeft, Key::ArrowRight) } else { (Key::ArrowRight, Key::ArrowLeft) };
@@ -648,8 +790,17 @@ impl Work {
                 self.travel(ui.ctx(), step);
             }
         }
+        if let Some(activity) = &self.activity {
+            ui.spinner();
+            let page = activity.page.map(|n| format!("（{n}ページ）")).unwrap_or_default();
+            ui.label(RichText::new(format!("AIが操作中：{}{page}", activity.what)).color(PICKED).strong())
+                .on_hover_text("AIが作品を読んだり直したりしています。同時に直しても、どちらの変更も残ります");
+        }
         if let Some(notice) = &self.notice {
             ui.colored_label(ERROR, notice);
+        }
+        if let Some(told) = &self.told {
+            ui.label(told);
         }
         let Some(state) = self.pages.get_mut(&self.selected) else { return };
         if state.stale {
@@ -676,11 +827,13 @@ impl Work {
 
     fn list(&mut self, ui: &mut egui::Ui) {
         let numbers = self.book.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
-        let mut clicked = None;
+        let (mut clicked, mut asked) = (None, None);
+        ui.add_space(4.0);
+        let mut order = self.order_buttons(ui);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(6.0);
             let width = (ui.available_width() - BAR).max(20.0);
-            for number in numbers {
+            for number in numbers.iter().copied() {
                 let state = self.pages.get(&number);
                 let selected = number == self.selected;
                 let [w, h] = state.map(|s| s.size).filter(|s| s[0] > 0.0).unwrap_or([182.0, 257.0]);
@@ -698,10 +851,16 @@ impl Work {
                             _ => egui::Stroke::new(1.0, Color32::LIGHT_GRAY),
                         };
                         ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Outside);
+                        let font = egui::FontId::proportional(13.0);
+                        if self.activity.as_ref().is_some_and(|a| a.page == Some(number)) {
+                            let badge = Rect::from_min_size(rect.right_top() - vec2(28.0, 0.0), vec2(28.0, 20.0));
+                            ui.painter().rect_filled(badge, 0.0, PICKED);
+                            let center = egui::Align2::CENTER_CENTER;
+                            ui.painter().text(badge.center(), center, "AI", font.clone(), Color32::WHITE);
+                        }
                         if state.is_some_and(|s| s.unseen) {
                             let badge = Rect::from_min_size(rect.min, vec2(36.0, 20.0));
                             ui.painter().rect_filled(badge, 0.0, CHANGED);
-                            let font = egui::FontId::proportional(13.0);
                             ui.painter().text(
                                 badge.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -710,18 +869,36 @@ impl Work {
                                 Color32::WHITE,
                             );
                         }
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(number.to_string()).strong());
                             let Some(state) = state else { return };
                             for (severity, color, name) in
                                 [(Severity::Error, ERROR, "エラー"), (Severity::Warning, WARNING, "注意")]
                             {
                                 let count = state.count(severity);
-                                if count > 0 {
-                                    ui.colored_label(color, format!("{name}{count}"));
+                                if count == 0 {
+                                    continue;
+                                }
+                                let text = RichText::new(format!("{name} {count}件")).color(color).underline();
+                                let label = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+                                let found = state.diagnostics.iter().filter(|d| d.severity == severity);
+                                let list: Vec<_> = found
+                                    .map(|d| {
+                                        format!("・{}　{}", d.target, d.message.lines().next().unwrap_or_default())
+                                    })
+                                    .collect();
+                                let about = format!(
+                                    "このページの検査で見つかった{name}です。押すと、下の検査結果へ移ります\n{}",
+                                    list.join("\n")
+                                );
+                                if label.on_hover_text(about).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    asked = Some((number, severity));
                                 }
                             }
                         });
+                        if selected {
+                            order = Self::page_buttons(ui, &numbers, number).or(order);
+                        }
                         response
                     })
                     .inner;
@@ -738,6 +915,25 @@ impl Work {
         if let Some(number) = clicked {
             self.select(ui.ctx(), number);
         }
+        if let Some((number, severity)) = asked {
+            let first = self.pages.get(&number).and_then(|s| s.diagnostics.iter().find(|d| d.severity == severity));
+            if let Some(target) = first.map(|d| d.target.clone()) {
+                self.pick_result(ui.ctx(), number, target);
+                self.show_result = true;
+            }
+        }
+        if let Some(order) = order {
+            self.rearrange(ui.ctx(), order);
+        }
+    }
+
+    /// 検査結果の対象を選ぶ
+    fn pick_result(&mut self, ctx: &egui::Context, number: u32, target: String) {
+        if self.leave(ctx) {
+            self.go(number);
+            self.edit(ctx, number, &target);
+            self.picked = Some((number, target));
+        }
     }
 
     fn results(&mut self, ui: &mut egui::Ui) {
@@ -746,7 +942,7 @@ impl Work {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("検査結果").strong());
-            ui.label(format!("エラー {errors}件、注意 {warnings}件"));
+            ui.label(format!("全ページで エラー {errors}件、注意 {warnings}件"));
         });
         let (mut clicked, mut chosen) = (None, None);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -768,7 +964,11 @@ impl Work {
                             if picked {
                                 text += &format!("\n直し方：{}", d.hint);
                             }
-                            if ui.add(egui::Button::selectable(picked, text).wrap()).clicked() {
+                            let row = ui.add(egui::Button::selectable(picked, text).wrap());
+                            if picked && std::mem::take(&mut self.show_result) {
+                                row.scroll_to_me(Some(egui::Align::TOP));
+                            }
+                            if row.clicked() {
                                 clicked = Some((*number, d.target.clone()));
                             }
                         });
@@ -792,97 +992,23 @@ impl Work {
             self.fix(ui.ctx(), number, edit);
         }
         if let Some((number, target)) = clicked {
-            let same = self.picked.as_ref() == Some(&(number, target.clone()));
-            if self.leave(ui.ctx()) {
-                self.go(number);
-                self.edit(ui.ctx(), number, &target);
-                self.picked = (!same).then_some((number, target));
-                if same {
-                    self.editing = None;
-                }
+            if self.picked.as_ref() == Some(&(number, target.clone())) {
+                // もう一度押したら、選ぶのをやめる
+                self.leave(ui.ctx());
+            } else {
+                self.pick_result(ui.ctx(), number, target);
             }
         }
-    }
-
-    /// 選んだコマの絵
-    fn image(&mut self, ui: &mut egui::Ui, id: &str) {
-        ui.label(RichText::new("コマの絵").strong());
-        ui.label(format!("{}ページ {id}", self.selected));
-        let placed = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref());
-        let Some(zoom) = placed.and_then(|(sheet, _)| sheet.zoom_of(id)) else {
-            ui.weak("このコマには絵がありません");
-            return;
-        };
-        // 動かしている間は、絵が描き直されるのを待たずにつまみを合わせる
-        let trial = self.moving.as_ref().and_then(|m| match &m.drag.as_ref()?.edit {
-            Edit::Set { target, values } if target == id => values.get("zoom")?.as_f64(),
-            _ => None,
-        });
-        let mut value = trial.map_or(zoom, |v| v as f32);
-        let slider = egui::Slider::new(&mut value, 1.0..=MAX_ZOOM.max(zoom))
-            .step_by(0.01)
-            .update_while_editing(false)
-            .text("拡大率");
-        let changed = ui.add(slider).changed();
-        ui.add_space(6.0);
-        ui.weak("ページの上で絵をドラッグすると、見せる位置を動かせます。拡大率が1のときは、コマからはみ出している向きにだけ動きます");
-        if changed {
-            self.zoom(id, value);
-        }
-        // つまみを離したら保存する
-        if self.moving.as_ref().is_some_and(|m| m.held.is_none()) && !ui.input(|i| i.pointer.any_down()) {
-            self.settle();
-        }
-    }
-
-    fn zoom(&mut self, id: &str, zoom: f32) {
-        let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
-        let Some(edit) = sheet.zoom(id, zoom) else { return };
-        let drag = Some(Drag { edit, by: [0.0; 2] });
-        match self.moving.as_mut().filter(|m| m.held.is_none() && !m.saved) {
-            Some(moving) => moving.drag = drag,
-            None => {
-                let (sheet, base) = (sheet.clone(), base.clone());
-                self.moving = Some(Moving { page: self.selected, sheet, base, held: None, drag, saved: false });
-            }
-        }
-    }
-
-    /// 選んだフキダシのしっぽを、付けるか消す
-    fn tail(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self.editing.as_ref().map(|e| e.id.clone()) else { return };
-        let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
-        let tailed = sheet.tip(&id).is_some();
-        let (name, edit) = if tailed {
-            let values = [("tail_to".to_owned(), serde_json::Value::Null)].into_iter().collect();
-            ("しっぽを消す", Edit::Set { target: id, values })
-        } else {
-            // 形のないフキダシには、しっぽがない
-            let Some(edit) = sheet.add_tail(&id) else { return };
-            ("しっぽを付ける", edit)
-        };
-        let base = base.clone();
-        ui.add_space(6.0);
-        if ui.button(name).clicked() && self.save(ui.ctx()) {
-            self.put(self.selected, &base, edit);
-        }
-        ui.weak(if tailed {
-            "ページの上でドラッグすると、フキダシと、しっぽの先の丸い印を動かせます"
-        } else {
-            "ページの上でドラッグすると、フキダシを動かせます"
-        });
     }
 
     /// 選んだもの。フキダシなら、セリフを書く欄を出す
-    fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime) {
+    fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>) {
         ui.add_space(4.0);
         let Some(editing) = &mut self.editing else {
             if let Some(id) = self.picked_id().map(str::to_owned) {
-                self.image(ui, &id);
+                self.panel(ui, &id, window);
             } else {
-                ui.weak("フキダシをクリックすると、ここでセリフを直せます");
-                ui.weak("コマをクリックすると、絵の位置と大きさを変えられます");
-                ui.weak("フキダシとコマの境界は、ドラッグで動かせます");
+                self.nothing(ui, window);
             }
             return;
         };
@@ -898,6 +1024,13 @@ impl Work {
         let response = ui.add(text);
         if std::mem::take(&mut self.focus) {
             response.request_focus();
+            if std::mem::take(&mut self.select_all)
+                && let Some(mut state) = TextEditState::load(ui.ctx(), id)
+            {
+                let end = CCursor::new(editing.text.chars().count());
+                state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
+                state.store(ui.ctx(), id);
+            }
         }
         ime.keep_undo(ui.ctx(), id);
 
@@ -953,15 +1086,19 @@ impl Work {
         } else if save {
             self.save(ui.ctx());
         }
-        self.tail(ui);
+        self.balloon(ui);
     }
 
-    fn page(&mut self, ui: &mut egui::Ui) {
-        self.press(ui, ui.available_rect_before_wrap());
+    fn page(&mut self, ui: &mut egui::Ui, covered: bool) {
+        if !covered {
+            self.press(ui, ui.available_rect_before_wrap());
+        }
         let id = self.picked_id().map(str::to_owned);
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
-                Some(b) if b.pages.is_empty() && b.error.is_none() => "この作品には、まだページがありません",
+                Some(b) if b.pages.is_empty() && b.error.is_none() => {
+                    "この作品には、まだページがありません。左上の「＋ ページ」で足せます"
+                }
                 Some(b) if b.pages.is_empty() => "",
                 _ => "読み込んでいます…",
             };
@@ -1151,11 +1288,13 @@ mod tests {
     struct Screen {
         ctx: egui::Context,
         app: App,
+        /// 最後に描いた文字と、その場所
+        texts: Vec<(String, Rect)>,
     }
 
     impl Screen {
         fn new(work: &testing::Work) -> Self {
-            let mut s = Self { ctx: egui::Context::default(), app: App::default() };
+            let mut s = Self { ctx: egui::Context::default(), app: App::default(), texts: vec![] };
             s.app.open(&work.0, &s.ctx);
             s.until(App::ready);
             s
@@ -1166,7 +1305,43 @@ mod tests {
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 860.0)));
             let input =
                 RawInput { screen_rect, events, max_texture_side: Some(8192), focused: true, ..Default::default() };
-            self.ctx.run_ui(input, |ui| self.app.show(ui, None)).drop_without_applying_deltas();
+            let output = self.ctx.run_ui(input, |ui| self.app.show(ui, None));
+            let texts = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    let place = Rect::from_min_size(t.pos, t.galley.size()).intersect(s.clip_rect);
+                    place.is_positive().then(|| (t.galley.text().to_owned(), place))
+                }
+                _ => None,
+            });
+            self.texts = texts.collect();
+            output.drop_without_applying_deltas();
+        }
+
+        /// 画面に出ている文字の場所
+        fn find(&self, text: &str) -> Option<Rect> {
+            self.texts.iter().find(|t| t.0 == text).map(|t| t.1)
+        }
+
+        /// この文字のボタンを押す
+        fn push(&mut self, text: &str) {
+            self.send(vec![]);
+            let Some(place) = self.find(text) else { panic!("「{text}」がない: {:?}", self.texts) };
+            self.click(place.center());
+        }
+
+        /// 並びを変えたあと、全部のページを読み直すまで進める
+        fn reread_all(&mut self) {
+            self.until(|a| a.ready() && a.work.as_ref().unwrap().pages.values().all(PageState::fresh));
+        }
+
+        /// 足したものが選ばれるまで進める
+        fn added(&mut self) {
+            self.until(|a| a.work.as_ref().is_some_and(|w| w.pending.is_none() && w.pick_later.is_none()));
+            self.reread(self.work().selected);
+        }
+
+        fn texts_of(&self, number: u32) -> Vec<&str> {
+            page(&self.app, number).marks.iter().filter_map(|m| m.text.as_deref()).collect()
         }
 
         fn until(&mut self, done: impl Fn(&App) -> bool) {
@@ -1508,6 +1683,180 @@ mod tests {
     }
 
     #[test]
+    fn balloon_is_added_changed_and_removed() {
+        let work = testing::Work::new("balloon");
+        let mut s = Screen::new(&work);
+        let [l, t, ..] = page(&s.app, 1).rect_of("p1").unwrap();
+        s.click(s.at([l + 5.0, t + 5.0]));
+        assert_eq!(s.work().picked, Some((1, "p1".into())));
+        s.push("フキダシを足す");
+        s.added();
+        // 足したフキダシが選ばれ、すぐに書き換えられる
+        assert_eq!(s.editing().id, "b3");
+        s.send(vec![]);
+        s.send(vec![]);
+        s.write("ただいま");
+        assert_eq!(s.editing().text, "ただいま");
+        assert!(page(&s.app, 1).changes.is_empty(), "自分で足したものは強調しない");
+        // 書きかけのまま形を変えても、セリフも残る
+        s.push("形：楕円");
+        s.push("トゲ（叫び）");
+        s.reread(1);
+        s.added();
+        let b = read(&work, 1).balloons.into_iter().find(|b| b.id == "b3").unwrap();
+        assert_eq!((b.shape.name(), b.text.as_str(), b.panel.as_str()), ("burst", "ただいま", "p1"));
+        s.push("フキダシを消す");
+        s.reread(1);
+        assert!(s.work().editing.is_none());
+        assert_eq!(read(&work, 1).balloons.len(), 2);
+        // 3回戻すと、最初の原稿に戻る
+        for _ in 0..4 {
+            s.key_with(Key::Z, Modifiers::COMMAND);
+            s.reread(1);
+        }
+        assert_eq!(file(&work, 1), PAGE);
+    }
+
+    #[test]
+    fn delete_key_removes_a_dragged_balloon_but_not_text() {
+        let work = testing::Work::new("delete");
+        let mut s = Screen::new(&work);
+        s.edit(1, "p1/b1");
+        s.key(Key::Delete);
+        assert_eq!(read(&work, 1).balloons.len(), 2);
+        s.key(Key::Escape);
+        s.drag(s.center("p1/b1"), [3.0, 3.0]);
+        s.reread(1);
+        s.send(vec![]);
+        s.key(Key::Delete);
+        s.reread(1);
+        assert_eq!(read(&work, 1).balloons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["b2"]);
+    }
+
+    #[test]
+    fn panel_is_added_and_removed() {
+        let work = testing::Work::new("panel");
+        let mut s = Screen::new(&work);
+        let [l, t, ..] = page(&s.app, 1).rect_of("p1").unwrap();
+        s.click(s.at([l + 5.0, t + 5.0]));
+        s.push("下");
+        // 「断ち切り」の「下」が先にある
+        s.reread(1);
+        assert_eq!(read(&work, 1).panels[0].bleed.len(), 1);
+        s.send(vec![]);
+        let below = s.texts.iter().filter(|t| t.0 == "下").nth(1).unwrap().1;
+        s.click(below.center());
+        s.added();
+        let now = read(&work, 1);
+        assert_eq!(now.layout.rows.iter().map(|r| r.panels.join(",")).collect::<Vec<_>>(), ["p1,p2", "p3"]);
+        assert!(now.panels[0].bleed.is_empty());
+        assert_eq!(s.work().picked, Some((1, "p3".into())));
+        s.push("コマを消す");
+        s.reread(1);
+        assert_eq!(read(&work, 1).layout.rows.len(), 1);
+        assert!(s.work().picked.is_none() && s.work().notice.is_none());
+    }
+
+    #[test]
+    fn picture_is_put_into_the_picked_panel() {
+        let (work, other) = (testing::Work::new("picking"), testing::Work::new("picking-from"));
+        let gray = Rendered { width: 30, height: 40, dpi: 72.0, rgb: vec![128; 30 * 40 * 3] };
+        gray.save_png(&other.0.join("cut.png")).unwrap();
+        let mut s = Screen::new(&work);
+        let file = [other.0.join("cut.png")];
+        // コマを選んでいなければ、入れるだけ
+        s.app.work.as_mut().unwrap().take_images(&s.ctx, &file);
+        assert!(s.work().told.is_some() && work.0.join("assets/cut.png").exists());
+        assert_eq!(read(&work, 1).panels[0].image, None);
+        let [l, t, ..] = page(&s.app, 1).rect_of("p1").unwrap();
+        s.click(s.at([l + 5.0, t + 5.0]));
+        s.app.work.as_mut().unwrap().take_images(&s.ctx, &file);
+        s.reread(1);
+        assert_eq!(read(&work, 1).panels[0].image, Some("assets/cut.png".into()));
+        s.push("絵を外す");
+        s.reread(1);
+        assert_eq!(read(&work, 1).panels[0].image, None);
+    }
+
+    #[test]
+    fn pages_are_added_moved_and_removed() {
+        let work = testing::Work::new("pages");
+        let mut s = Screen::new(&work);
+        work.write("pages/002.toml", &PAGE.replace("おはよう", "二"));
+        s.until(|a| page(a, 2).unseen);
+        s.push("＋ ページ");
+        s.reread_all();
+        // 選んでいた1ページの次に入る
+        assert_eq!((s.work().selected, s.work().pages.len()), (2, 3));
+        assert_eq!(s.texts_of(3)[0], "二");
+        assert!(s.work().pages.values().all(|p| p.changes.is_empty()));
+        s.push("▼");
+        s.reread_all();
+        assert_eq!((s.work().selected, s.texts_of(2)[0]), (3, "二"));
+        s.push("消す");
+        s.reread_all();
+        assert_eq!((s.work().selected, s.work().pages.len()), (2, 2));
+        for pages in [3, 3, 2] {
+            s.until(|a| a.work.as_ref().unwrap().order.undo.is_some());
+            s.push("並びを戻す");
+            s.reread_all();
+            assert_eq!(s.work().pages.len(), pages);
+        }
+        assert_eq!((s.texts_of(1)[0], s.texts_of(2)[0]), ("おはよう", "二"));
+    }
+
+    #[test]
+    fn number_of_warnings_leads_to_the_results() {
+        let work = testing::Work::new("count");
+        // 2ページだけに、小さすぎる文字の注意を2件出す
+        let small = PAGE.replace("text = ", "font_scale = 0.2\ntext = ");
+        work.write("pages/002.toml", &small);
+        let mut s = Screen::new(&work);
+        let count = page(&s.app, 2).count(Severity::Warning);
+        assert_eq!(count, 2);
+        s.push("注意 2件");
+        assert_eq!(s.work().selected, 2);
+        assert_eq!(s.work().picked.as_ref().unwrap().1, page(&s.app, 2).diagnostics[0].target);
+        s.send(vec![]);
+        assert!(s.find("全ページで エラー 0件、注意 2件").is_some());
+    }
+
+    #[test]
+    fn work_by_ai_is_shown() {
+        let work = testing::Work::new("ai");
+        let mut s = Screen::new(&work);
+        assert!(s.work().activity.is_none());
+        let working = komagumi_core::activity::start(&work.0, "原稿を編集する", Some(2));
+        s.until(|a| a.work.as_ref().unwrap().activity.is_some());
+        s.send(vec![]);
+        assert!(s.find("AIが操作中：原稿を編集する（2ページ）").is_some() && s.find("AI").is_some());
+        drop(working);
+    }
+
+    #[test]
+    fn new_work_is_made_and_opened() {
+        let work = testing::Work::new("new");
+        let mut s = Screen::new(&work);
+        s.push("新しい作品…");
+        s.app.making.as_mut().unwrap().place = work.0.clone();
+        s.send(vec![]);
+        s.push("作る");
+        assert!(s.app.making.as_ref().unwrap().problem.is_some(), "名前がない");
+        s.send(vec![]);
+        let field = s.find("作品の名前").unwrap();
+        s.click(field.center() + vec2(0.0, 22.0));
+        s.write("雨の日");
+        // 後ろの作品には触れない
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        s.write("雨の日");
+        s.push("作る");
+        assert!(s.app.making.is_none());
+        s.until(App::ready);
+        assert_eq!(s.work().book.as_ref().unwrap().title, "雨の日");
+        assert_eq!(s.work().root, work.0.join("雨の日"));
+    }
+
+    #[test]
     fn page_list_can_be_widened() {
         let work = testing::Work::new("list");
         let mut s = Screen::new(&work);
@@ -1578,7 +1927,7 @@ mod tests {
         let tip = |a: &App| page(a, 1).placed.as_ref().unwrap().0.tip("b1");
         assert_eq!(tip(&s.app), None);
         let (sheet, base) = page(&s.app, 1).placed.clone().unwrap();
-        s.app.work.as_mut().unwrap().put(1, &base, sheet.add_tail("b1").unwrap());
+        s.app.work.as_mut().unwrap().put(1, &base, vec![sheet.add_tail("b1").unwrap()]);
         s.reread(1);
         let from = tip(&s.app).unwrap();
         s.drag(from, [9.0, 12.0]);

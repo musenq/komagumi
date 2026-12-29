@@ -2,6 +2,7 @@
 //!
 //! 単位はミリメートル。原点は仕上がり線の左上、yは下向き。
 
+pub mod activity;
 pub mod adjust;
 pub mod balloon;
 pub mod check;
@@ -22,6 +23,7 @@ mod phrase;
 pub mod scene;
 pub mod schema;
 pub mod show;
+pub mod starter;
 pub mod text;
 
 pub use compose::{arrange, compose};

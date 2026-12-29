@@ -12,9 +12,9 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 `manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`arrange` で配置を決め、`Scene` を作る）→ `komagumi-render`（PNG、PDF）
 
-配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`、つかんで動かした結果を編集命令に変えるのは `adjust.rs`、`komagumi.toml` の書き換えは `edit_book.rs`。保存は必ず `history.rs` の `save` を通し、元に戻せるようにする。ページの並びは `pages.rs` で変える。JSON Schemaは `schema.rs` が `manuscript.rs` の型から作る。IDを重ねた表示は `overlay.rs`
+配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`、つかんで動かした結果と、コマやフキダシの足し引きを編集命令に変えるのは `adjust.rs`、`komagumi.toml` の書き換えは `edit_book.rs`。保存は必ず `history.rs` の `save` を通し、元に戻せるようにする。ページの並びは `pages.rs` で変える。新しい作品とページのひな形は `starter.rs`、AIが操作中であることを編集画面に伝えるのは `activity.rs`。JSON Schemaは `schema.rs` が `manuscript.rs` の型から作る。IDを重ねた表示は `overlay.rs`
 
-入口は `komagumi-cli` の `main.rs`（コマンド）と `mcp.rs`（MCP）。共通の仕事は `work.rs` に置く。画面は `komagumi-editor`（`loader.rs` が読み込みと描画、`worker.rs` が別スレッド、`editing.rs` がセリフの保存、`fixing.rs` が検査結果の直し方、`moving.rs` がマウスで動かした結果の保存、`ime.rs` が日本語入力の補い、`app.rs` が表示）。MCPは標準出力を通信に使うので、`work.rs` と `mcp.rs` では何も表示しない
+入口は `komagumi-cli` の `main.rs`（コマンド）と `mcp.rs`（MCP）。共通の仕事は `work.rs` に置く。画面は `komagumi-editor`（`loader.rs` が読み込みと描画、`worker.rs` が別スレッド、`editing.rs` がセリフの保存、`fixing.rs` が検査結果の直し方、`moving.rs` が編集の保存（AIの変更を消さない確認つき）、`making.rs` が新しい作品と絵の追加、`ime.rs` が日本語入力の補い、`app.rs` と `app/` が表示）。MCPは標準出力を通信に使うので、`work.rs` と `mcp.rs` では何も表示しない
 
 ## 守ること
 

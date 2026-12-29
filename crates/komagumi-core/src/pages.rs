@@ -96,6 +96,25 @@ pub fn remove_pages(
     commit(project, Shift { taken, moved, ..Shift::default() }, &note)
 }
 
+/// `after` ページの次に新しいページを入れ、続きの番号をずらす。1回で元に戻せる
+pub fn insert_page(project: &Project, after: u32, source: &str) -> std::result::Result<Rearranged, ApplyError> {
+    let numbers = project.page_numbers()?;
+    if !numbers.contains(&after) {
+        return Err(project.no_page(after).into());
+    }
+    let page = after + 1;
+    project.parse_page(page, source)?;
+    // 番号が飛んでいる所があれば、そこから先はずらさない
+    let moved = (page..).take_while(|n| numbers.contains(n)).map(|n| [n, n + 1]).collect();
+    let shift = Shift { key: key(), put: vec![page], moved, ..Shift::default() };
+    // しまってあったページを取り出すのと、同じ手順で入れる
+    let path = stored(&project.root, &shift.key, page).join("page.toml");
+    let io = |cause| Error::Io { path: path.display().to_string(), cause };
+    std::fs::create_dir_all(path.with_file_name("")).map_err(io)?;
+    std::fs::write(&path, source).map_err(io)?;
+    commit(project, shift, &format!("{after}ページの次にページを追加"))
+}
+
 /// ページを足したことを履歴に入れ、元に戻せるようにする
 pub(crate) fn added(root: &Path, page: u32) {
     let mut history = History::open(root, Target::Pages);
@@ -108,6 +127,11 @@ fn key() -> String {
     now().to_string()
 }
 
+/// 消したページをしまう場所
+fn stored(root: &Path, key: &str, page: u32) -> PathBuf {
+    root.join(FOLDER).join("removed").join(format!("{key}-{page:03}"))
+}
+
 /// 最初の変更の前に、戻る先を作る
 fn begin(history: &mut History) -> Result<()> {
     if history.is_empty() { history.push_shift("最初の記録", Shift::default()) } else { Ok(()) }
@@ -115,7 +139,9 @@ fn begin(history: &mut History) -> Result<()> {
 
 fn commit(project: &Project, mut shift: Shift, note: &str) -> std::result::Result<Rearranged, ApplyError> {
     let root = &project.root;
-    shift.key = key();
+    if shift.key.is_empty() {
+        shift.key = key();
+    }
     let mut history = History::open(root, Target::Pages);
     begin(&mut history)?;
     run(root, &shift)?;
@@ -143,7 +169,7 @@ impl Shift {
 fn run(root: &Path, shift: &Shift) -> Result<()> {
     let page = |n| Target::Page(n).path(root);
     let log = |n| Target::Page(n).folder(root);
-    let stored = |key: &str, n: u32| root.join(FOLDER).join("removed").join(format!("{key}-{n:03}"));
+    let stored = |key: &str, n: u32| stored(root, key, n);
     // 番号を入れ替えるため、いったん別の名前にする。ページとして読まれない名前にしておく
     let aside = |path: PathBuf| {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -191,7 +217,10 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
     for n in &shift.put {
         let from = stored(&shift.key, *n);
         steps.push((from.join("page.toml"), page(*n)));
-        steps.push((from.join("history"), log(*n)));
+        // 初めて入れるページには、まだ履歴がない
+        if from.join("history").exists() {
+            steps.push((from.join("history"), log(*n)));
+        }
     }
 
     for folder in &folders {
@@ -286,6 +315,26 @@ mod tests {
             "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
              [[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0.5, 0.5]\ntext = \"{text}\"\n"
         )
+    }
+
+    #[test]
+    fn page_is_inserted_and_taken_back_in_one_step() {
+        let work = Work::new("insert", &[1, 2, 3, 5]);
+        work.edit(2, "二");
+        let done = insert_page(&work.0, 1, &page("新")).unwrap();
+        // 4が空いているので、5は動かない
+        assert_eq!(work.order(), "1:1 2:新 3:二 4:3 5:5");
+        assert_eq!(done.renumbered, [[2, 3], [3, 4]]);
+        assert_eq!(work.go(Target::Page(3), Step::Undo), ["二"]);
+        work.go(Target::Page(3), Step::Redo);
+        work.edit(2, "新しい");
+        assert_eq!(work.go(Target::Pages, Step::Undo), ["1ページの次にページを追加"]);
+        assert_eq!(work.order(), "1:1 2:二 3:3 5:5");
+        work.go(Target::Pages, Step::Redo);
+        assert_eq!(work.order(), "1:1 2:新しい 3:二 4:3 5:5");
+        assert_eq!(work.go(Target::Page(2), Step::Undo), ["新しい"]);
+        assert!(insert_page(&work.0, 9, &page("新")).is_err());
+        assert!(insert_page(&work.0, 1, "schema = ").is_err());
     }
 
     #[test]

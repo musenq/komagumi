@@ -138,6 +138,13 @@ pub(crate) struct History {
     undone: BTreeMap<u32, u64>,
 }
 
+/// `.komagumi` を作る。Gitを使う人の記録には混ぜない
+pub(crate) fn private_folder(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let ignore = folder.join(".gitignore");
+    if ignore.exists() { Ok(()) } else { std::fs::write(&ignore, "*\n") }
+}
+
 pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -215,14 +222,7 @@ impl History {
     /// フォルダを作る
     fn prepare(&self) -> Result<()> {
         std::fs::create_dir_all(&self.folder).map_err(|e| self.io(e))?;
-        // Gitを使う人の記録に、履歴を混ぜない
-        if let Some(top) = self.folder.ancestors().nth(2) {
-            let ignore = top.join(".gitignore");
-            if !ignore.exists() {
-                std::fs::write(&ignore, "*\n").map_err(|e| self.io(e))?;
-            }
-        }
-        Ok(())
+        self.folder.ancestors().nth(2).map_or(Ok(()), private_folder).map_err(|e| self.io(e))
     }
 
     fn append(&self, line: &Line) -> Result<()> {

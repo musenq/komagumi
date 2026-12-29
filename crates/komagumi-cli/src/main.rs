@@ -15,7 +15,7 @@ use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::BOOK_FILE;
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{PageView, show};
-use komagumi_core::{Diagnostic, Project, arrange, lock, schema};
+use komagumi_core::{Diagnostic, Project, arrange, lock, schema, starter};
 use komagumi_render::{Area, Options, print, render};
 use serde::de::DeserializeOwned;
 
@@ -498,7 +498,7 @@ fn record_fonts(root: &Path) -> anyhow::Result<bool> {
 }
 
 fn new(dir: &Path) -> anyhow::Result<()> {
-    work::create(dir)?;
+    starter::create(dir, None)?;
     println!("{} に作品を作りました", dir.display());
     // 空白のある名前でも、そのまま貼って動くようにする
     let dir = dir.display().to_string();

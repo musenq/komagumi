@@ -431,3 +431,15 @@ fn a_broken_book_can_be_repaired() {
     let fixed = c.ok("apply_book_edits", json!({ "version": book["version"], "edits": edits }));
     assert_eq!(fixed["check"]["errors"], 0, "{fixed}");
 }
+
+#[test]
+fn the_editor_can_see_what_the_ai_is_doing() {
+    let mut c = Client::with_project("activity");
+    c.ok("get_page", json!({ "page": 1 }));
+    let seen = komagumi_core::activity::current(&c.root).unwrap();
+    assert_eq!((seen.what.as_str(), seen.page, seen.running), ("ページを読む", Some(1), false));
+    c.fails("get_page", json!({ "page": 9 }));
+    assert_eq!(komagumi_core::activity::current(&c.root).unwrap().page, Some(9));
+    // 原稿の履歴と同じ場所なので、Gitの記録には入らない
+    assert_eq!(std::fs::read_to_string(c.root.join(".komagumi/.gitignore")).unwrap(), "*\n");
+}

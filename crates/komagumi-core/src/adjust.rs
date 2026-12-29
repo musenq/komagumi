@@ -1,5 +1,7 @@
 //! 画面でつかんで動かした結果を、原稿の編集命令に変える。
 
+mod parts;
+
 use serde_json::{Map, Value, json};
 
 use crate::Page;
@@ -7,7 +9,9 @@ use crate::compose::Arrangement;
 use crate::edit::{Edit, round};
 use crate::fit::Fit;
 use crate::layout::{Border, Line, Point, Polygon, borders};
-use crate::manuscript::{PageSetup, Shape};
+use crate::manuscript::{Direction, Edge, PageSetup, Shape};
+
+pub use parts::Added;
 
 /// 割合で書く値の桁。B5の幅で0.2mmほど
 const DIGITS: i32 = 3;
@@ -42,6 +46,8 @@ pub struct Sheet {
     borders: Vec<Border>,
     /// 原稿に書いてある `layout.rows`
     rows: Value,
+    /// 右から左へ読むか
+    rtl: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +57,9 @@ struct PanelSpot {
     frame: Polygon,
     fit: Option<Fit>,
     zoom: f32,
+    bleed: Vec<Edge>,
+    /// 見せたい範囲
+    keepout: Vec<[f32; 4]>,
 }
 
 #[derive(Debug, Clone)]
@@ -69,13 +78,15 @@ struct BalloonSpot {
 impl Sheet {
     /// `source` は、`a` の元になった原稿
     pub fn new(a: &Arrangement, page: &Page, setup: &PageSetup, source: &str) -> Self {
-        let zoom = |id: &str| page.panels.iter().find(|p| p.id == id).map_or(1.0, |p| p.zoom);
+        let written = |id: &str| page.panels.iter().find(|p| p.id == id);
         let panels = a.panels.iter().map(|p| PanelSpot {
             id: p.id.clone(),
             clip: p.shape.clip.clone(),
             frame: p.shape.frame.clone(),
             fit: p.image.as_ref().map(|(_, fit)| *fit),
-            zoom: zoom(&p.id),
+            zoom: written(&p.id).map_or(1.0, |p| p.zoom),
+            bleed: written(&p.id).map(|p| p.bleed.clone()).unwrap_or_default(),
+            keepout: p.keepout.iter().map(|k| k.1).collect(),
         });
         let balloons = a.balloons.iter().map(|b| BalloonSpot {
             id: b.id.clone(),
@@ -87,12 +98,13 @@ impl Sheet {
             rect: b.rect(),
             tip: b.tip,
         });
-        let written: Value = toml::from_str(source).unwrap_or_default();
+        let source: Value = toml::from_str(source).unwrap_or_default();
         Self {
             panels: panels.collect(),
             balloons: balloons.collect(),
             borders: borders(page, setup),
-            rows: written["layout"]["rows"].clone(),
+            rows: source["layout"]["rows"].clone(),
+            rtl: setup.direction == Direction::Rtl,
         }
     }
 
@@ -407,8 +419,9 @@ text = "やあ"
     fn with_image(focus: Point, zoom: f32, flip: bool) -> Sheet {
         let clip = Polygon(vec![[10.0, 20.0], [110.0, 20.0], [110.0, 80.0], [10.0, 80.0]]);
         let fit = Some(Fit::new([2000.0, 2400.0], &clip, focus, zoom, flip));
-        let panels = vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom }];
-        Sheet { panels, balloons: vec![], borders: vec![], rows: Value::Null }
+        let panels =
+            vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom, bleed: vec![], keepout: vec![] }];
+        Sheet { panels, balloons: vec![], borders: vec![], rows: Value::Null, rtl: true }
     }
 
     fn written(drag: &Drag) -> Point {

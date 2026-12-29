@@ -12,7 +12,7 @@ use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::history::{self, Step, Target};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
-use komagumi_core::{FORMAT_GUIDE, Project, arrange, schema};
+use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, schema, starter};
 use komagumi_render::{Area, Options, render};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -269,7 +269,7 @@ impl Server {
     )]
     async fn create_project(&self) -> CallToolResult {
         self.run(|root| {
-            work::create(root)?;
+            starter::create(root, None)?;
             Ok(text(&json!({ "created": root.display().to_string(), "pages": Project::open(root)?.page_numbers()? })))
         })
         .await
@@ -575,7 +575,12 @@ impl ServerHandler for Server {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let router = Self::tool_router();
-        let known = router.get(&request.name).is_some();
+        let tool = router.get(&request.name);
+        let known = tool.is_some();
+        // 編集画面に、AIが操作していることを知らせる
+        let title = tool.and_then(|t| t.annotations.as_ref()?.title.clone());
+        let page = request.arguments.as_ref().and_then(|a| u32::try_from(a.get("page")?.as_u64()?).ok());
+        let _working = title.and_then(|title| activity::start(&self.root, &title, page));
         match router.call(ToolCallContext::new(self, request, context)).await {
             Err(e) if known && e.code == ErrorCode::INVALID_PARAMS => {
                 Ok(failure(format!("引数が正しくありません: {}。何も変えていません", e.message)).into())

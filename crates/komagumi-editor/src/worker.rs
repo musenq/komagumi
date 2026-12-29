@@ -17,6 +17,8 @@ pub enum Request {
     Draft(Option<Draft>),
     /// このページを書き換えたので、すぐに読み直す。変わっていなくても、読み直した結果を知らせる
     Rescan(u32),
+    /// ページの並びを変えたので、全部のページを読み直す
+    Restart,
 }
 
 /// 1つの作品を見張る。捨てるとスレッドも終わる
@@ -64,6 +66,10 @@ fn run(mut loader: Loader, requests: &Receiver<(u64, Request)>, updates: &Sender
                         Request::Draft(draft) => loader.set_draft(draft),
                         Request::Rescan(page) => {
                             loader.reread(page);
+                            scanned = None;
+                        }
+                        Request::Restart => {
+                            loader.restart();
                             scanned = None;
                         }
                     }

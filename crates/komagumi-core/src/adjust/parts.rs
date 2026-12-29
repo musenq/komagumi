@@ -1,0 +1,321 @@
+//! コマとフキダシを足す、消す。ほかのコマの大きさは、隣どうしで分け合って変えない。
+
+use serde_json::{Map, Value, json};
+
+use super::{MIN_PANEL, Sheet, pair, set};
+use crate::edit::{Edit, round};
+use crate::manuscript::Edge;
+
+/// 足すフキダシを置く場所の候補。コマに対する割合で、読む順に合わせて右か左から試す
+const ACROSS: [f32; 3] = [0.75, 0.25, 0.5];
+const DOWN: [f32; 3] = [0.25, 0.5, 0.75];
+/// ほかのフキダシの中心から、これだけ離れていれば置ける（mm）
+const APART: f32 = 25.0;
+/// 足したばかりのフキダシの半径の目安（mm）。顔などの見せたい範囲から、このぶん離す
+const RADIUS: f32 = 13.0;
+
+/// 足すものと、そのID
+#[derive(Debug, Clone, PartialEq)]
+pub struct Added {
+    pub id: String,
+    pub edits: Vec<Edit>,
+}
+
+impl Sheet {
+    /// まだ使っていないID
+    fn new_id(&self, prefix: &str) -> String {
+        let used = |id: &str| self.panel(id).is_some() || self.balloon(id).is_some();
+        (1..).map(|n| format!("{prefix}{n}")).find(|id| !used(id)).unwrap_or_default()
+    }
+
+    /// 何段目の、読む順で何番目か
+    fn place(&self, panel: &str) -> Option<(usize, usize)> {
+        let rows = self.rows.as_array()?;
+        rows.iter().enumerate().find_map(|(i, row)| {
+            let at = row["panels"].as_array()?.iter().position(|p| p == panel)?;
+            Some((i, at))
+        })
+    }
+
+    /// ページの外側に面していて、断ち切りにできる辺
+    pub fn outer_edges(&self, panel: &str) -> Vec<Edge> {
+        let Some((i, at)) = self.place(panel) else { return vec![] };
+        let (rows, count) = (self.rows.as_array().map_or(0, Vec::len), self.count(i));
+        let (first, last) = if self.rtl { (Edge::Right, Edge::Left) } else { (Edge::Left, Edge::Right) };
+        [(i == 0, Edge::Top), (i + 1 == rows, Edge::Bottom), (at == 0, first), (at + 1 == count, last)]
+            .into_iter()
+            .filter_map(|(outer, edge)| outer.then_some(edge))
+            .collect()
+    }
+
+    fn count(&self, row: usize) -> usize {
+        self.rows[row]["panels"].as_array().map_or(0, Vec::len)
+    }
+
+    /// `panel` の隣にコマを足す。上と下なら新しい段にする。大きさは `panel`（か、その段）の半分をもらう。
+    /// 分けると小さくなりすぎるときと、段組みを使わないコマでは `None`
+    pub fn add_panel(&self, panel: &str, side: Edge) -> Option<Added> {
+        let (i, at) = self.place(panel)?;
+        let [l, t, r, b] = self.panel(panel)?.frame.bounds();
+        let beside = matches!(side, Edge::Left | Edge::Right);
+        if (if beside { r - l } else { b - t }) < MIN_PANEL * 3.0 {
+            return None;
+        }
+        let id = self.new_id("p");
+        let mut rows = self.rows.clone();
+        if beside {
+            let n = self.count(i);
+            let row = &mut rows[i];
+            // 読む順で後ろに入れるか
+            let later = (side == Edge::Left) == self.rtl;
+            if n > 1 || row.get("widths").is_some() {
+                let mut widths = widths(row, n)?;
+                let half = json!(round(widths[at].as_f64()? as f32 / 2.0, 4));
+                widths[at] = half.clone();
+                widths.insert(at, half);
+                row["widths"] = widths.into();
+            }
+            // 新しい境目はまっすぐにする
+            if let Some(lean) = row.get_mut("lean").and_then(Value::as_array_mut).filter(|l| l.len() > at) {
+                lean.insert(at, json!(0));
+            }
+            row["panels"].as_array_mut()?.insert(at + usize::from(later), json!(id));
+        } else {
+            let below = side == Edge::Bottom;
+            let half = json!(round(rows[i]["height"].as_f64()? as f32 / 2.0, 4));
+            rows[i]["height"] = half.clone();
+            let mut row = json!({ "height": half, "panels": [id] });
+            // 傾きは、もとからある境目に残す
+            if let Some(slant) = rows[i].as_object_mut().filter(|_| below).and_then(|r| r.remove("slant")) {
+                row["slant"] = slant;
+            }
+            rows.as_array_mut()?.insert(i + usize::from(below), row);
+        }
+        let mut edits = vec![add("panel", &[("id", json!(id))], None), set("layout", [("rows", rows)])];
+        // 外側でなくなった辺の断ち切りを外す
+        for p in self.panels.iter().filter(|p| p.bleed.contains(&side)) {
+            if p.id == panel || (!beside && self.place(&p.id).is_some_and(|(row, _)| row == i)) {
+                let kept: Vec<_> = p.bleed.iter().filter(|e| **e != side).map(|e| e.name()).collect();
+                edits.push(set(&p.id, [("bleed", if kept.is_empty() { Value::Null } else { json!(kept) })]));
+            }
+        }
+        Some(Added { id, edits })
+    }
+
+    /// コマを、中のフキダシと一緒に消す。空いた所は隣のコマ（段がなくなれば隣の段）に渡す。最後の1つは消せない
+    pub fn remove_panel(&self, panel: &str) -> Option<Vec<Edit>> {
+        self.panel(panel)?;
+        if self.panels.len() < 2 {
+            return None;
+        }
+        let remove = |id: &str| Edit::Remove { target: id.to_owned() };
+        let mut edits: Vec<_> = self.balloons.iter().filter(|b| b.panel == panel).map(|b| remove(&b.id)).collect();
+        if let Some((i, at)) = self.place(panel) {
+            let n = self.count(i);
+            let mut rows = self.rows.clone();
+            if n > 1 {
+                let row = &mut rows[i];
+                let mut widths = widths(row, n)?;
+                give(&mut widths, at, |w| w)?;
+                row["panels"].as_array_mut()?.remove(at);
+                let row = row.as_object_mut()?;
+                if n > 2 {
+                    row.insert("widths".into(), widths.into());
+                } else {
+                    row.remove("widths");
+                }
+                if let Some(lean) = row.get_mut("lean").and_then(Value::as_array_mut) {
+                    // 大きさを渡した相手との境目
+                    let gone = at.saturating_sub(1);
+                    if gone < lean.len() {
+                        lean.remove(gone);
+                    }
+                    if lean.is_empty() {
+                        row.remove("lean");
+                    }
+                }
+            } else {
+                let rows = rows.as_array_mut()?;
+                if rows.len() > 1 {
+                    give(rows, i, |r| &mut r["height"])?;
+                } else {
+                    rows.clear();
+                }
+            }
+            edits.push(set("layout", [("rows", rows)]));
+        }
+        edits.push(remove(panel));
+        Some(edits)
+    }
+
+    /// コマにフキダシを足す。ほかのフキダシと重なりにくい所に置き、読む順に合う場所に書く
+    pub fn add_balloon(&self, panel: &str, text: &str) -> Option<Added> {
+        let spot = self.panel(panel)?;
+        let frame = &spot.frame;
+        let across = ACROSS.map(|x| if self.rtl { x } else { 1.0 - x });
+        let near = |at: [f32; 2]| {
+            let [x, y] = frame.at(at);
+            let balloons = self.balloons.iter().map(|b| (b.center[0] - x).hypot(b.center[1] - y));
+            let keepouts = spot
+                .keepout
+                .iter()
+                .map(|[l, t, r, b]| (x - x.clamp(*l, r.max(*l))).hypot(y - y.clamp(*t, b.max(*t))) + APART - RADIUS);
+            balloons.chain(keepouts).fold(APART, f32::min)
+        };
+        let spots = DOWN.into_iter().flat_map(|y| across.map(|x| [x, y]));
+        // 同じくらい空いているなら、先に読む所を選ぶ
+        let at = spots.reduce(|best, spot| if near(spot) > near(best) { spot } else { best })?;
+        let id = self.new_id("b");
+        let order = |panel: &str| self.place(panel).unwrap_or((usize::MAX, 0));
+        let before = self.balloons.iter().rfind(|b| order(&b.panel) <= order(panel)).map(|b| ("after", &b.id));
+        let place = before.or_else(|| self.balloons.first().map(|b| ("before", &b.id)));
+        let values = [("id", json!(id)), ("panel", json!(panel)), ("at", pair(at)), ("text", json!(text))];
+        Some(Added { edits: vec![add("balloon", &values, place)], id })
+    }
+}
+
+/// 書いてある幅の比。省略してあれば等分
+fn widths(row: &Value, count: usize) -> Option<Vec<Value>> {
+    match row.get("widths") {
+        Some(w) => w.as_array().filter(|w| w.len() == count).cloned(),
+        None => Some(vec![json!(1); count]),
+    }
+}
+
+/// `at` 番目を除き、その大きさを隣に渡す
+fn give(list: &mut Vec<Value>, at: usize, size: impl Fn(&mut Value) -> &mut Value) -> Option<()> {
+    let taken = size(list.get_mut(at)?).as_f64()?;
+    list.remove(at);
+    let next = size(list.get_mut(at.saturating_sub(1))?);
+    *next = json!(round((next.as_f64()? + taken) as f32, 4));
+    Some(())
+}
+
+fn add(kind: &str, values: &[(&str, Value)], place: Option<(&str, &String)>) -> Edit {
+    let map: Map<String, Value> = values.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
+    let (panel, balloon) = if kind == "panel" { (Some(map), None) } else { (None, Some(map)) };
+    let at = |name| place.filter(|p| p.0 == name).map(|p| p.1.clone());
+    Edit::Add { panel, balloon, before: at("before"), after: at("after") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::apply;
+    use crate::manuscript::{Page, parse_book, parse_page};
+    use crate::{Project, arrange};
+
+    const PAGE: &str = r#"schema = 1
+[layout]
+rows = [
+  { height = 3, panels = ["p1", "p2"], widths = [2, 1], slant = 8, lean = [6] },
+  { height = 2, panels = ["p3"] },
+]
+[[panel]]
+id = "p1"
+bleed = ["top", "right"]
+[[panel]]
+id = "p2"
+[[panel]]
+id = "p3"
+bleed = ["bottom"]
+[[balloon]]
+id = "b1"
+panel = "p1"
+at = [0.75, 0.25]
+text = "あ"
+[[balloon]]
+id = "b2"
+panel = "p3"
+at = [0.5, 0.5]
+text = "い"
+"#;
+
+    fn read(source: &str) -> (Sheet, Page, Project) {
+        let project = Project { root: ".".into(), book: parse_book("schema = 1", "b").unwrap() };
+        let page = parse_page(source, "p", &project.book).unwrap();
+        let a = arrange(&project, &page).unwrap();
+        (Sheet::new(&a, &page, &project.book.page, source), page, project)
+    }
+
+    /// 編集して読み直し、段を `高さ[コマ:幅]` の形で返す
+    fn rows(source: &str, edits: &[Edit]) -> (String, Page) {
+        let page = read(&apply(source, edits).unwrap()).1;
+        let row = |r: &crate::manuscript::Row| {
+            let widths = r.widths.as_ref().map(|w| format!("{w:?}")).unwrap_or_default();
+            format!("{}{}{widths}/{}{:?}", r.height, r.panels.join(","), r.slant, r.lean)
+        };
+        (page.layout.rows.iter().map(row).collect::<Vec<_>>().join(" "), page)
+    }
+
+    #[test]
+    fn panels_are_added_on_the_side_that_was_asked() {
+        let sheet = read(PAGE).0;
+        for (panel, side, expected) in [
+            // 右から読むので、左は後ろになる
+            ("p1", Edge::Left, "3p1,p4,p2[1.0, 1.0, 1.0]/8[0.0, 6.0] 2p3/0[]"),
+            ("p1", Edge::Right, "3p4,p1,p2[1.0, 1.0, 1.0]/8[0.0, 6.0] 2p3/0[]"),
+            ("p2", Edge::Left, "3p1,p2,p4[2.0, 0.5, 0.5]/8[6.0] 2p3/0[]"),
+            ("p3", Edge::Right, "3p1,p2[2.0, 1.0]/8[6.0] 2p4,p3/0[]"),
+            ("p2", Edge::Bottom, "1.5p1,p2[2.0, 1.0]/0[6.0] 1.5p4/8[] 2p3/0[]"),
+            ("p3", Edge::Top, "3p1,p2[2.0, 1.0]/8[6.0] 1p4/0[] 1p3/0[]"),
+        ] {
+            let added = sheet.add_panel(panel, side).unwrap();
+            assert_eq!(added.id, "p4");
+            assert_eq!(rows(PAGE, &added.edits).0, expected, "{panel} {side:?}");
+        }
+    }
+
+    #[test]
+    fn bleed_is_kept_only_on_outer_edges() {
+        let sheet = read(PAGE).0;
+        assert_eq!(sheet.outer_edges("p1"), [Edge::Top, Edge::Right]);
+        assert_eq!(sheet.outer_edges("p2"), [Edge::Top, Edge::Left]);
+        assert_eq!(sheet.outer_edges("p3"), [Edge::Bottom, Edge::Right, Edge::Left]);
+        for (panel, side) in [("p2", Edge::Top), ("p1", Edge::Right), ("p3", Edge::Bottom)] {
+            let source = apply(PAGE, &sheet.add_panel(panel, side).unwrap().edits).unwrap();
+            let (_, page, project) = read(&source);
+            let found = arrange(&project, &page).unwrap().diagnostics;
+            assert!(found.iter().all(|d| d.rule != crate::diagnostic::Rule::BleedInner), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn removed_panel_gives_its_space_to_the_next() {
+        let sheet = read(PAGE).0;
+        let (left, page) = rows(PAGE, &sheet.remove_panel("p1").unwrap());
+        assert_eq!(left, "3p2/8[] 2p3/0[]");
+        // 中のフキダシも消える
+        assert_eq!(page.balloons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["b2"]);
+        assert_eq!(rows(PAGE, &sheet.remove_panel("p3").unwrap()).0, "5p1,p2[2.0, 1.0]/8[6.0]");
+        // 足してから消すと、元の大きさに戻る
+        let added = sheet.add_panel("p1", Edge::Left).unwrap();
+        let source = apply(PAGE, &added.edits).unwrap();
+        let back = read(&source).0.remove_panel(&added.id).unwrap();
+        assert_eq!(rows(&source, &back).0, rows(PAGE, &[]).0);
+        // 最後の1つは消せない
+        let one = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }]\n[[panel]]\nid = \"p1\"\n";
+        assert_eq!(read(one).0.remove_panel("p1"), None);
+    }
+
+    #[test]
+    fn balloon_is_added_in_reading_order_and_apart_from_others() {
+        let sheet = read(PAGE).0;
+        for (panel, order) in [("p1", ["b1", "b3", "b2"]), ("p2", ["b1", "b3", "b2"]), ("p3", ["b1", "b2", "b3"])] {
+            let added = sheet.add_balloon(panel, "セリフ").unwrap();
+            let page = rows(PAGE, &added.edits).1;
+            assert_eq!(page.balloons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), order, "{panel}");
+            let new = page.balloons.iter().find(|b| b.id == added.id).unwrap();
+            assert_eq!((new.panel.as_str(), new.text.as_str()), (panel, "セリフ"));
+            assert_ne!(new.at, [0.5, 0.5]);
+        }
+        // 見せたい範囲（コマの上半分）も避ける
+        let mut shown = sheet.clone();
+        let [l, t, r, b] = shown.panels[0].frame.bounds();
+        shown.panels[0].keepout = vec![[l, t, r, (t + b) / 2.0]];
+        assert_eq!(rows(PAGE, &shown.add_balloon("p1", "え").unwrap().edits).1.balloons[1].at, [0.75, 0.75]);
+        // b1 のある右上は避ける
+        let at = rows(PAGE, &sheet.add_balloon("p1", "え").unwrap().edits).1.balloons[1].at;
+        assert_eq!(at, [0.25, 0.25]);
+    }
+}

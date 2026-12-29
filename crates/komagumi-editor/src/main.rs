@@ -6,6 +6,7 @@ mod editing;
 mod fixing;
 mod ime;
 mod loader;
+mod making;
 mod moving;
 #[cfg(test)]
 mod testing;
