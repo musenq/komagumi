@@ -1859,7 +1859,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "komagumi-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "komagumi-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "harfrust 0.16.2",
  "image",
@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "komagumi-editor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "komagumi-core",
@@ -1903,7 +1903,7 @@ dependencies = [
 
 [[package]]
 name = "komagumi-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hayro",
  "image",
