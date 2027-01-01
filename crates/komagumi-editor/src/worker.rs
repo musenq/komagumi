@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use komagumi_core::compose::Guides;
+
 use crate::loader::{Draft, Loader, Update};
 
 /// ファイルの変化を調べる間隔
@@ -11,8 +13,8 @@ const INTERVAL: Duration = Duration::from_millis(500);
 
 /// 画面からの頼み
 pub enum Request {
-    /// 見ているページと、必要な解像度
-    Look(u32, f32),
+    /// 見ているページと、必要な解像度、重ねる表示
+    Look(u32, f32, Guides),
     /// まだ保存していない変更を絵に入れる。`None` でやめる
     Draft(Option<Draft>),
     /// このページを書き換えたので、すぐに読み直す。変わっていなくても、読み直した結果を知らせる
@@ -62,7 +64,7 @@ fn run(mut loader: Loader, requests: &Receiver<(u64, Request)>, updates: &Sender
                 for (number, request) in std::iter::once(first).chain(requests.try_iter()) {
                     loader.seen = number;
                     match request {
-                        Request::Look(page, dpi) => loader.look_at(page, dpi),
+                        Request::Look(page, dpi, guides) => loader.look_at(page, dpi, guides),
                         Request::Draft(draft) => loader.set_draft(draft),
                         Request::Rescan(page) => {
                             loader.reread(page);

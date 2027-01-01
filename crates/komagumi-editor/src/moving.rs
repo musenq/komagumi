@@ -53,6 +53,12 @@ pub fn save(root: &Path, number: u32, base: &Page, edits: &[Edit]) -> Result<Pag
     Err(CHANGED.into())
 }
 
+/// コマとフキダシの、書いてある順のID
+fn ids(page: &Page) -> String {
+    let (panels, balloons) = (page.panels.iter().map(|p| &p.id), page.balloons.iter().map(|b| &b.id));
+    format!("{:?}", (panels.collect::<Vec<_>>(), balloons.collect::<Vec<_>>()))
+}
+
 /// 編集の結果を決めている項目。セリフのように、関わらないものは含めない。対象がないか、足すIDがもうあれば `None`
 fn place(page: &Page, edit: &Edit) -> Option<String> {
     let layout = &page.layout;
@@ -62,11 +68,17 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
         Edit::Set { target, .. } if target == "layout" => format!("{layout:?}"),
         Edit::Set { target, values } => {
             let field = |key: &String| {
+                if key == "id" {
+                    // 新しい名前が、先に使われていないか
+                    panel(target).map(drop).or(balloon(target).map(drop))?;
+                    return Some(ids(page));
+                }
                 Some(match (balloon(target), key.as_str()) {
                     (Some(b), "text") => b.text.clone(),
                     (Some(b), "style") => b.style.clone(),
                     (Some(b), "font_scale") => b.font_scale.to_string(),
                     (Some(b), "size" | "wrap") => format!("{:?}", (b.size, b.wrap)),
+                    (Some(b), "tail_gap") => format!("{:?}", (&b.tail_to, b.tail_gap)),
                     (Some(b), "clip") => b.clip.to_string(),
                     (Some(b), "horizontal") => b.horizontal.to_string(),
                     (Some(b), "connect_to") => format!("{:?}", b.connect_to),
@@ -103,7 +115,7 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                 format!("{:?}", (panel(target)?, inside))
             }
         },
-        Edit::Move { .. } => format!("{:?}", page.balloons.iter().map(|b| &b.id).collect::<Vec<_>>()),
+        Edit::Move { .. } => ids(page),
         Edit::Add { panel: new, balloon: text, .. } => {
             let id = new.iter().chain(text).find_map(|m| m.get("id")?.as_str())?;
             if panel(id).is_some() || balloon(id).is_some() {

@@ -27,13 +27,60 @@ const KINDS: [(Option<Format>, &str, &str); 5] = [
 const SIZES: [(f32, &str); 4] =
     [(150.0, "150（画面で読む）"), (300.0, "300"), (350.0, "350（カラーの印刷）"), (600.0, "600（白黒の印刷）")];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Which {
+    All,
+    /// 見ているページだけ
+    This,
+    /// 番号を書いて選ぶ
+    Some,
+}
+
+/// 選べる細かさ（dpi）
+const DPI: std::ops::RangeInclusive<f32> = 10.0..=1200.0;
+
+/// `1-3, 5` のように書いたページの番号を読む。順番と重なりは、直して返す
+pub(super) fn pages_in(text: &str, all: &[u32]) -> Result<Vec<u32>, String> {
+    // 日本語入力のまま打った数字や記号も読む
+    let plain: String = text
+        .chars()
+        .map(|c| match c {
+            '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+            '、' | '，' | '・' | ' ' | '　' => ',',
+            '〜' | '～' | 'ー' | '－' | '−' | '~' | '–' => '-',
+            c => c,
+        })
+        .collect();
+    let mut pages = vec![];
+    for part in plain.split(',').filter(|p| !p.is_empty()) {
+        let (from, to) = part.split_once('-').unwrap_or((part, part));
+        let (Ok(from), Ok(to)) = (from.parse::<u32>(), to.parse::<u32>()) else {
+            return Err(format!("「{part}」を読めません。1-3, 5 のように書いてください"));
+        };
+        let (from, to) = (from.min(to), from.max(to));
+        let before = pages.len();
+        pages.extend(all.iter().filter(|n| (from..=to).contains(*n)));
+        if pages.len() == before {
+            return Err(format!("{part}ページはありません"));
+        }
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    if pages.is_empty() {
+        Err("ページの番号を、1-3, 5 のように書いてください".into())
+    } else {
+        Ok(pages)
+    }
+}
+
 /// 前に選んだ書き出し方。もう一度開いたときに使う
 #[derive(Clone, PartialEq)]
 pub(super) struct Choice {
     format: Option<Format>,
     dpi: f32,
-    /// 見ているページだけ
-    only: bool,
+    which: Which,
+    /// 選んで書き出すときの、ページの番号
+    some: String,
     bleed: bool,
     lossless: bool,
     /// 作品の out フォルダのほかへ書き出すとき
@@ -42,7 +89,15 @@ pub(super) struct Choice {
 
 impl Default for Choice {
     fn default() -> Self {
-        Self { format: None, dpi: 150.0, only: false, bleed: false, lossless: false, folder: None }
+        Self {
+            format: None,
+            dpi: 150.0,
+            which: Which::All,
+            some: String::new(),
+            bleed: false,
+            lossless: false,
+            folder: None,
+        }
     }
 }
 
@@ -80,7 +135,8 @@ impl From<Exported> for Finished {
 }
 
 impl Work {
-    fn export(&self) -> (Export, Vec<u32>) {
+    /// 書き出し方と、書き出すページ。ページの書き方がおかしければ、その理由
+    fn export(&self) -> (Export, Result<Vec<u32>, String>) {
         let c = &self.choice;
         let kind = match c.format {
             Some(format) => Kind::Pages { format, dpi: c.dpi },
@@ -88,7 +144,12 @@ impl Work {
         };
         let folder = c.folder.clone().unwrap_or_else(|| self.root.join("out"));
         let all = self.book.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
-        (Export { kind, bleed: c.bleed, folder, file: None }, if c.only { vec![self.selected] } else { all })
+        let pages = match c.which {
+            Which::All => Ok(all),
+            Which::This => Ok(vec![self.selected]),
+            Which::Some => pages_in(&c.some, &all),
+        };
+        (Export { kind, bleed: c.bleed, folder, file: None }, pages)
     }
 
     /// 書きかけを保存してから、書き出し方を選ぶ窓を開く
@@ -101,7 +162,7 @@ impl Work {
     }
 
     fn start_export(&mut self, ctx: &egui::Context) {
-        let (how, pages) = self.export();
+        let (how, Ok(pages)) = self.export() else { return };
         let (sender, news) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         self.exporting = Some(Progress::Working { done: 0, total: pages.len(), news, stop: stop.clone() });
@@ -200,18 +261,29 @@ impl Work {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label("ページ");
-            ui.radio_value(&mut c.only, false, "全部");
-            ui.radio_value(&mut c.only, true, format!("見ているページだけ（{selected}ページ目）"));
+            ui.radio_value(&mut c.which, Which::All, "全部");
+            ui.radio_value(&mut c.which, Which::This, format!("見ているページだけ（{selected}ページ目）"));
+            ui.radio_value(&mut c.which, Which::Some, "選ぶ");
         });
+        if c.which == Which::Some {
+            ui.horizontal(|ui| {
+                ui.label("書き出すページ");
+                let id = egui::Id::unique("pages to export");
+                ui.add(egui::TextEdit::singleline(&mut c.some).id(id).desired_width(160.0).hint_text("1-3, 5"));
+            });
+        }
         if c.format.is_some() {
             ui.horizontal(|ui| {
                 ui.label("細かさ（dpi）");
-                let name = SIZES.iter().find(|s| s.0 == c.dpi).map_or("", |s| s.1);
+                let name = SIZES.iter().find(|s| s.0 == c.dpi).map_or("そのほか", |s| s.1);
                 egui::ComboBox::from_id_salt("dpi").selected_text(name).show_ui(ui, |ui| {
                     for (dpi, name) in SIZES {
                         ui.selectable_value(&mut c.dpi, dpi, name);
                     }
                 });
+                let dpi = egui::DragValue::new(&mut c.dpi).range(DPI).speed(1.0).max_decimals(0);
+                ui.add(dpi.update_while_editing(false))
+                    .on_hover_text("左右にドラッグするか、クリックして数字を打ちます");
             });
         } else {
             ui.checkbox(&mut c.lossless, "絵を元のまま入れる")
@@ -235,6 +307,10 @@ impl Work {
             }
         });
         ui.add(egui::Label::new(how.folder.display().to_string()).truncate());
+        if let Err(e) = &pages {
+            ui.colored_label(ERROR, e);
+        }
+        let pages = pages.unwrap_or_default();
         let old: Vec<_> = export::files(&how, &pages).into_iter().filter(|f| f.exists()).collect();
         if let Some(first) = old.first().and_then(|f| f.file_name()) {
             let rest = if old.len() > 1 { format!(" など{}個", old.len()) } else { String::new() };

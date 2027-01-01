@@ -15,10 +15,11 @@ use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::{BOOK_FILE, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{BalloonView, PageView, show};
-use komagumi_core::{Diagnostic, Project, arrange, lock, schema, starter};
+use komagumi_core::{Diagnostic, Project, lock, schema, starter};
 use komagumi_render::{Format, save};
 use serde::de::DeserializeOwned;
 
+use komagumi_render::export::record_fonts as record;
 use work::{Drawing, Kind, UsedFonts};
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
@@ -529,12 +530,8 @@ fn show_history(root: &Path, target: Option<Target>, as_json: bool) -> anyhow::R
 }
 
 fn record_fonts(root: &Path) -> anyhow::Result<bool> {
-    let (project, pages) = work::open(root, vec![])?;
-    let mut fonts = UsedFonts::default();
-    for n in pages {
-        fonts.add(&arrange(&project, &project.page(n)?)?.fonts);
-    }
-    let changed = fonts.record(root, true)?;
+    let (project, _) = work::open(root, vec![])?;
+    let changed = record(&project)?;
     let path = root.join(lock::LOCK_FILE);
     println!("{} {}", path.display(), if changed { "を書き直しました" } else { "は変わっていません" });
     Ok(true)

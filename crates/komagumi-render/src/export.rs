@@ -8,7 +8,7 @@ use komagumi_core::edit::version;
 use komagumi_core::font::Fonts;
 use komagumi_core::history::{self, Target};
 use komagumi_core::manuscript::Direction;
-use komagumi_core::{Diagnostic, Project, compose, lock};
+use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
 
 use crate::pdf::{self, Pdf};
 use crate::{Area, Error, Format, Options, print, save, write};
@@ -77,6 +77,15 @@ impl UsedFonts {
     pub fn record(&self, root: &Path, replace: bool) -> komagumi_core::Result<bool> {
         lock::update(root, self.0.iter().map(|(n, h)| (n.as_str(), h.as_str())), replace)
     }
+}
+
+/// 全部のページが使うフォントを、`fonts.lock` に記録し直す。書き換えたら `true`
+pub fn record_fonts(project: &Project) -> komagumi_core::Result<bool> {
+    let mut fonts = UsedFonts::default();
+    for n in project.page_numbers()? {
+        fonts.add(&arrange(project, &project.page(n)?)?.fonts);
+    }
+    fonts.record(&project.root, true)
 }
 
 /// 書き出すときの原稿を履歴に残す。直接書き換えたものも、元に戻せるようにするため

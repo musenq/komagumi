@@ -28,7 +28,8 @@ fn main() -> eframe::Result {
         match arg.to_str() {
             // 開いた画面を画像に保存して閉じる（動作の確認用）
             Some("--shot") => shot = args.next().map(PathBuf::from),
-            // 写真に撮る前に選ぶもの。`1:p1` か `1:p1/b1` の形。`book` か `styles.名前` なら、作品の設定を開く
+            // 写真に撮る前に選ぶもの。`1:p1` か `1:p1/b1` の形。`book` か `styles.名前` なら、作品の設定を開く。
+            // ほかに `history`、`spread`、`source`、`guides`
             Some("--pick") => pick = args.next().and_then(|a| a.into_string().ok()),
             Some("--version") => {
                 println!("komagumi-editor {}", env!("CARGO_PKG_VERSION"));
@@ -93,7 +94,7 @@ impl eframe::App for Window {
             {
                 match pick.split_once(':') {
                     Some((page, target)) => self.app.pick(ui.ctx(), page.parse().unwrap_or(1), target),
-                    None => self.app.set_up(ui.ctx(), pick.strip_prefix("styles.")),
+                    None => self.app.set_up(ui.ctx(), &pick),
                 }
             }
             // 選んだものの絵が届くまで待つ

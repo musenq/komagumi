@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use super::balloons::{SIDES, corners};
 use super::{BalloonSpot, DIGITS, PanelSpot, Sheet, set};
 use crate::edit::{Edit, round};
 use crate::fit::Fit;
@@ -31,10 +32,6 @@ pub enum Hold {
     Whole,
     /// 角をつかんで、大きさを変える。左上から時計回り
     Corner(usize),
-}
-
-fn corners([l, t, r, b]: [f32; 4]) -> [Point; 4] {
-    [[l, t], [r, t], [r, b], [l, b]]
 }
 
 /// 絵のある範囲 [左, 上, 右, 下]
@@ -121,7 +118,7 @@ impl Sheet {
             }
             Hold::Corner(corner) => {
                 let mut out = rect;
-                let [x, y] = [[0, 1], [2, 1], [2, 3], [0, 3]][corner];
+                let [x, y] = SIDES[corner];
                 for (side, by) in [(x, by[0]), (y, by[1])] {
                     let i = side % 2;
                     // 反対側の辺を越えず、小さくなりすぎない所まで

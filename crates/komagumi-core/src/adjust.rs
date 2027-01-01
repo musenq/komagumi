@@ -1,8 +1,10 @@
 //! 画面でつかんで動かした結果を、原稿の編集命令に変える。
 
+mod balloons;
 mod borders;
 mod faces;
 mod parts;
+mod shapes;
 
 use std::sync::Arc;
 
@@ -30,6 +32,8 @@ pub enum Grip {
     Balloon(String),
     /// しっぽの先
     Tail(String),
+    /// フキダシの角。左上から時計回りに何番目か。大きさを変える
+    Size(String, usize),
     /// コマの中の絵
     Image(String),
     /// 枠線より手前に描く絵
@@ -38,6 +42,10 @@ pub enum Grip {
     Face(String, usize, Hold),
     /// 新しく囲む、見せたい範囲
     NewFace(String),
+    /// 自由な形のコマの、何番目の角か。最後が真なら、その角の次の辺の途中で、角を足す
+    Vertex(String, usize, bool),
+    /// 自由な形のコマの縁。全体を動かす
+    Outline(String),
     Border(Border),
     /// コマの境界の端。傾きを変える。`line` の何番目の点か
     End(Border, usize),
@@ -186,6 +194,13 @@ impl Sheet {
         self.balloon(balloon).map(|b| b.rect)
     }
 
+    /// フキダシの見えている範囲。枠で切っていれば、枠の中だけ
+    pub fn seen_rect(&self, balloon: &str) -> Option<[f32; 4]> {
+        let b = self.balloon(balloon)?;
+        let Some([l, t, r, bottom]) = b.clip.as_ref().map(Polygon::bounds) else { return Some(b.rect) };
+        Some([b.rect[0].max(l), b.rect[1].max(t), b.rect[2].min(r), b.rect[3].min(bottom)])
+    }
+
     /// フキダシをコマの枠で切っているか。コマの中にないものには、枠がない
     pub fn clipped(&self, balloon: &str) -> Option<bool> {
         let first = self.balloon(&self.balloon(balloon)?.first)?;
@@ -217,10 +232,18 @@ impl Sheet {
         if let Some(b) = selected.and_then(|id| self.balloon(id)).filter(|b| b.tip.is_some_and(near)) {
             return Some(Grip::Tail(b.id.clone()));
         }
+        if let Some(id) = selected
+            && let Some(corner) = self.size_corners(id).and_then(|c| c.iter().position(|c| near(*c)))
+        {
+            return Some(Grip::Size(id.to_owned(), corner));
+        }
         let face = selected.and_then(|id| Some((id, self.hold_face(id, p, reach)?)));
         // 角は小さいので、フキダシより先につかむ
         if let Some((panel, (face, hold @ Hold::Corner(_)))) = face {
             return Some(Grip::Face(panel.to_owned(), face, hold));
+        }
+        if let Some(grip @ Grip::Vertex(..)) = selected.and_then(|id| self.hold_shape(id, p, reach)) {
+            return Some(grip);
         }
         // 選んであるフキダシは、枠で切れて見えない所でもつかめる
         let hidden = selected.and_then(|id| self.balloon(id)).filter(|b| b.covers(p)).map(|b| b.id.as_str());
@@ -235,6 +258,9 @@ impl Sheet {
         }
         if let Some((panel, (face, hold))) = face {
             return Some(Grip::Face(panel.to_owned(), face, hold));
+        }
+        if let Some(grip) = selected.and_then(|id| self.hold_shape(id, p, reach)) {
+            return Some(grip);
         }
         let panel = selected.and_then(|id| self.panel(id))?;
         if panel.cutout.as_ref().is_some_and(|c| c.covers(p)) {
@@ -307,6 +333,9 @@ impl Sheet {
                 let tip = b.tip?;
                 Some(set(id, [("tail_to", self.tail_at(b, [tip[0] + by[0], tip[1] + by[1]])?)]))
             }
+            Grip::Size(id, corner) => self.resize(id, *corner, by),
+            Grip::Vertex(id, at, new) => self.shape_panel(id, &self.bent(id, *at, *new, by)?),
+            Grip::Outline(id) => self.shape_panel(id, &self.moved_shape(id, by)?),
             Grip::Image(id) => {
                 let fit = self.panel(id)?.fit?;
                 Some(set(id, [("focus", pair(fit.moved(by)))]))

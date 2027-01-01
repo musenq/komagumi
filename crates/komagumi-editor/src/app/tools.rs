@@ -1,5 +1,7 @@
 //! 上の帯、ページの上の道具、右クリックのメニュー、ページに重ねるお知らせ。
 
+use eframe::egui::containers::menu::{MenuButton, MenuConfig};
+
 use super::*;
 use crate::look::{button, icon, icons, primary, tool};
 
@@ -60,6 +62,10 @@ impl Work {
                     self.travel(ui.ctx(), step);
                 }
             }
+            let about = "編集の履歴。一覧から選んで、前の版に戻せます";
+            if tool(ui, icons::CLOCK_COUNTER_CLOCKWISE, about, true).clicked() {
+                self.open_past();
+            }
             ui.separator();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let title = egui::Label::new(RichText::new(title).strong()).truncate();
@@ -100,6 +106,7 @@ impl Work {
         let (mut turn, mut act, mut images) = (None, None, false);
         let panel = self.chosen_panel();
         let ready = self.written().is_some_and(|p| !p.panels.is_empty());
+        let middle: [f32; 2] = self.visible.center().into();
         ui.horizontal_wrapped(|ui| {
             if tool(ui, icons::CARET_UP, "前のページ", at.is_some_and(|i| i > 0)).clicked() {
                 turn = Some(-1);
@@ -124,18 +131,39 @@ impl Work {
                     act = Some(Act::AddTitle);
                 }
             });
-            ui.add_enabled_ui(panel.is_some(), |ui| {
+            ui.add_enabled_ui(at.is_some(), |ui| {
                 let menu = ui.menu_button((icon(icons::LAYOUT), "コマ"), |ui| {
-                    ui.weak("選んだコマの、どちら側に足しますか");
-                    if let Some(edge) = look::edges(ui, "tool-add-panel", &[], &parts::ALL_EDGES) {
-                        act = panel.clone().map(|id| Act::AddPanel(id, edge));
+                    if panel.is_some() {
+                        ui.weak("選んだコマの、どちら側に足しますか");
+                        if let Some(edge) = look::edges(ui, "tool-add-panel", &[], &parts::ALL_EDGES) {
+                            act = panel.clone().map(|id| Act::AddPanel(id, edge));
+                            ui.close();
+                        }
+                    } else {
+                        ui.weak("隣に足すときは、先に、相手のコマをクリックして選びます");
+                    }
+                    ui.separator();
+                    let about = "ほかのコマの上に、四角いコマを重ねます。角をドラッグして、好きな形にできます";
+                    if button(ui, icons::POLYGON, "コマを重ねる").on_hover_text(about).clicked() {
+                        act = Some(Act::AddFreePanel(middle));
                         ui.close();
                     }
                 });
-                menu.response.on_disabled_hover_text("先に、隣に足したいコマをクリックして選んでください");
+                menu.response.on_hover_text("コマを足します");
             });
             let about = "絵のファイルを、作品の assets フォルダにコピーします。コマを選んでいれば、そのコマに入れます";
             images = button(ui, icons::IMAGE, "絵…").on_hover_text(about).clicked();
+            ui.separator();
+            let any = self.guides != Guides::default() || self.numbered;
+            let look = egui::Button::new((icon(icons::EYE), "重ねて見る")).selected(any);
+            let stay = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let (menu, _) = MenuButton::from_button(look).config(stay).ui(ui, |ui| {
+                ui.weak("確かめるための表示です。書き出す絵には入りません");
+                ui.checkbox(&mut self.guides.ids, "ID").on_hover_text("コマとフキダシのIDと、隠したくない範囲です");
+                ui.checkbox(&mut self.guides.grid, "目盛り").on_hover_text("コマの中の位置を、0.1ごとの線で出します");
+                ui.checkbox(&mut self.numbered, "読む順の番号");
+            });
+            menu.on_hover_text("IDや目盛りを、ページに重ねて出します");
         });
         if let Some(step) = turn {
             self.turn(ui.ctx(), step);
@@ -162,7 +190,7 @@ impl Work {
         let balloon = id.as_ref().and_then(|id| page.balloons.iter().find(|b| b.id == *id)).cloned();
         let panel = id.as_ref().and_then(|id| page.panels.iter().find(|p| p.id == *id)).cloned();
         let last = page.panels.len() < 2;
-        let (mut act, mut choose) = (None, None);
+        let (mut act, mut choose, mut closer) = (None, None, None);
         if let Some(balloon) = balloon {
             let id = balloon.id.clone();
             ui.weak("形");
@@ -185,6 +213,7 @@ impl Work {
                     act = Some(Act::Clip(id.clone(), !clipped));
                 }
             }
+            act = balloons::order_menu(ui, page, &id).or(act);
             if button(ui, icons::TRASH, "このフキダシを消す").clicked() {
                 act = Some(Act::Remove(id));
             }
@@ -192,6 +221,12 @@ impl Work {
             let id = panel.id.clone();
             if button(ui, icons::CHAT_CIRCLE, "ここにフキダシを足す").clicked() {
                 act = Some(Act::AddBalloonAt(id.clone(), at));
+            }
+            if button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
+                act = Some(Act::AddFreePanel(at));
+            }
+            if button(ui, icons::MAGNIFYING_GLASS_PLUS, "このコマを大きく見る").clicked() {
+                closer = Some(id.clone());
             }
             if button(ui, icons::IMAGE, "このコマの絵を選ぶ…").clicked() {
                 choose = Some(false);
@@ -211,10 +246,18 @@ impl Work {
             if button(ui, icons::TEXT_T, "題名の文字を足す").clicked() {
                 act = Some(Act::AddTitle);
             }
+            if button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
+                act = Some(Act::AddFreePanel(at));
+            }
             if button(ui, icons::FRAME_CORNERS, "ページ全体を見る").clicked() {
                 self.fit = true;
                 ui.close();
             }
+        }
+        if let Some(rect) = closer.and_then(|id| self.pages.get(&self.selected)?.rect_of(&id)) {
+            ui.close();
+            self.visible = on_sheet(rect).expand(MARGIN);
+            self.fit = false;
         }
         if let Some(act) = act {
             ui.close();

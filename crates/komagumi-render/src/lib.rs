@@ -2,6 +2,7 @@
 
 pub mod export;
 mod glyph;
+pub mod overview;
 pub mod pdf;
 pub mod print;
 mod psd;

@@ -6,7 +6,7 @@ use komagumi_core::{Error, Project, starter};
 use super::*;
 use crate::look::{button, icons, tool};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Order {
     /// 選んでいるページの次に足す
     Add,
@@ -14,6 +14,10 @@ pub(super) enum Order {
     Swap(u32),
     Remove,
     Undo,
+    /// この版の並びにする
+    To(String),
+    /// 書いた原稿を、選んでいるページの次に足す
+    Write(String),
 }
 
 /// 並びを変えた結果
@@ -28,13 +32,18 @@ struct Arranged {
 
 impl Work {
     /// 一覧の上のボタン
-    pub(super) fn order_buttons(&self, ui: &mut egui::Ui) -> Option<Order> {
+    pub(super) fn order_buttons(&mut self, ui: &mut egui::Ui) -> Option<Order> {
         let mut chosen = None;
+        let many = self.book.as_ref().is_some_and(|b| !b.pages.is_empty());
         ui.horizontal_wrapped(|ui| {
             let add =
                 button(ui, icons::FILE_PLUS, "ページ").on_hover_text("選んでいるページの次に、新しいページを足します");
             if add.clicked() {
                 chosen = Some(Order::Add);
+            }
+            if tool(ui, icons::SQUARES_FOUR, "全部のページを、見開きの形に並べて見ます", many).clicked()
+            {
+                self.open_spread(ui.ctx());
             }
             if let Some(note) = &self.order.undo {
                 let undo =
@@ -63,6 +72,21 @@ impl Work {
                     chosen = to.map(Order::Swap);
                 }
             }
+            // 2ページなら、上の矢印で足りる
+            if numbers.len() > 2 {
+                let menu = ui.menu_button(icon(icons::ARROWS_DOWN_UP), |ui| {
+                    ui.weak("このページを、どこへ動かしますか");
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        for to in numbers.iter().copied().filter(|n| *n != number) {
+                            if ui.button(format!("{to}ページの位置へ")).clicked() {
+                                chosen = Some(Order::Swap(to));
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                menu.response.on_hover_text("このページを、離れた位置へ動かす");
+            }
             if tool(ui, icons::TRASH, "このページを消します。「並びを戻す」で戻せます", true).clicked()
             {
                 chosen = Some(Order::Remove);
@@ -86,20 +110,23 @@ impl Work {
         let text = |e: Error| e.to_string();
         let project = Project::open(&self.root).map_err(text)?;
         let here = self.selected;
-        let (done, to) = match order {
-            Order::Add if !project.page_numbers().map_err(text)?.contains(&here) => {
-                let page = project.create_page(None, starter::PAGE).map_err(text)?;
+        let (done, to) = match order.clone() {
+            Order::Add | Order::Write(_) if !project.page_numbers().map_err(text)?.contains(&here) => {
+                let source = if let Order::Write(text) = &order { text } else { starter::PAGE };
+                let page = project.create_page(None, source).map_err(text)?;
                 return Ok(Arranged { pages: project.page_numbers().map_err(text)?, moved: vec![], to: page });
             }
             Order::Add => (insert_page(&project, here, starter::PAGE), here + 1),
+            Order::Write(text) => (insert_page(&project, here, &text), here + 1),
             Order::Swap(to) => (move_page(&project, here, to, None), to),
             Order::Remove => {
                 // AIが直したばかりの、まだ見ていない内容を消さない
                 let seen = self.pages.get(&here).filter(|s| s.fresh() && !s.version.is_empty());
                 (remove_pages(&project, &[here], seen.map(|s| s.version.as_str())), here)
             }
-            Order::Undo => {
-                history::travel(&self.root, Target::Pages, None, Step::Undo).map_err(|e| e.to_string())?;
+            Order::Undo | Order::To(_) => {
+                let step = if let Order::To(version) = &order { Step::To(version) } else { Step::Undo };
+                history::travel(&self.root, Target::Pages, None, step).map_err(|e| e.to_string())?;
                 let pages = project.page_numbers().map_err(text)?;
                 // どのページが動いたかは分からないので、全部読み直す
                 let moved = self.pages.keys().map(|n| [*n, 0]).collect();

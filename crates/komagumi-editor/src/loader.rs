@@ -13,6 +13,7 @@ use komagumi_core::edit::{self, Edit};
 use komagumi_core::history::{self, Neighbors, Target};
 use komagumi_core::lock::LOCK_FILE;
 use komagumi_core::manuscript::{BOOK_FILE, Direction};
+use komagumi_core::scene::{Item, Part};
 use komagumi_core::{Diagnostic, Page, Project, Result, Scene, arrange};
 use komagumi_render::{Area, Cache, Options, Rendered, render, render_with};
 
@@ -46,10 +47,17 @@ pub struct Draft {
 impl Draft {
     /// 変えるもののID
     fn targets(&self) -> impl Iterator<Item = &str> {
-        self.edits.iter().filter_map(|e| match e {
-            Edit::Set { target, .. } | Edit::Move { target, .. } | Edit::Remove { target } => Some(target.as_str()),
-            Edit::Add { panel, balloon, .. } => panel.iter().chain(balloon).find_map(|m| m.get("id")?.as_str()),
-        })
+        self.edits
+            .iter()
+            .flat_map(|e| match e {
+                // 名前を変えたときは、新しい名前も
+                Edit::Set { target, values } => [Some(target.as_str()), values.get("id").and_then(|id| id.as_str())],
+                Edit::Move { target, .. } | Edit::Remove { target } => [Some(target.as_str()), None],
+                Edit::Add { panel, balloon, .. } => {
+                    [panel.iter().chain(balloon).find_map(|m| m.get("id")?.as_str()), None]
+                }
+            })
+            .flatten()
     }
 }
 
@@ -155,6 +163,8 @@ pub struct Loader {
     dirty: BTreeSet<u32>,
     /// 見ているページと、必要な解像度
     view: Option<(u32, f32)>,
+    /// 大きい絵に重ねる、確認用の表示
+    guides: Guides,
     /// 大きい絵を描き直すか
     redraw: bool,
     draft: Option<Draft>,
@@ -177,6 +187,7 @@ impl Loader {
             known: BTreeMap::new(),
             dirty: BTreeSet::new(),
             view: None,
+            guides: Guides::default(),
             redraw: false,
             draft: None,
             cache: Cache::default(),
@@ -219,9 +230,10 @@ impl Loader {
         self.draft = draft;
     }
 
-    pub fn look_at(&mut self, page: u32, dpi: f32) {
-        self.redraw |= self.view != Some((page, dpi));
+    pub fn look_at(&mut self, page: u32, dpi: f32, guides: Guides) {
+        self.redraw |= self.view != Some((page, dpi)) || self.guides != guides;
         self.view = Some((page, dpi));
+        self.guides = guides;
     }
 
     /// ファイルの変化を調べる。ページは `step` で読み直す
@@ -301,7 +313,7 @@ impl Loader {
             // 読めない原稿は、ページを読んだときに知らせてある
             let source = project.page_source(page).ok()?;
             let scene =
-                compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, Guides::default())
+                compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, self.guides)
                     .ok()?;
             let image = render_with(&mut self.cache, &scene, Options { dpi, area: Area::Trim }).ok()?;
             return Some(Update::Picture(Picture { page, image }));
@@ -311,7 +323,7 @@ impl Loader {
         let dpi = viewed.filter(|v| v.0 == number).map(|v| v.1);
         let known = self.known.get_mut(&number)?;
         let draft = self.draft.as_ref().filter(|d| d.page == number);
-        let mut page = load(project, number, known, dpi.map(|dpi| (dpi, &mut self.cache)), draft);
+        let mut page = load(project, number, known, dpi.map(|dpi| (dpi, self.guides, &mut self.cache)), draft);
         page.seen = self.seen;
         if dpi.is_some() {
             self.redraw = false;
@@ -352,14 +364,11 @@ fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) ->
     Ok(Placed { arrangement, sheet, page })
 }
 
-/// `view` は、見ているページのときの、大きい絵の解像度と画像の覚え
-fn load(
-    project: &Project,
-    number: u32,
-    known: &mut Known,
-    view: Option<(f32, &mut Cache)>,
-    draft: Option<&Draft>,
-) -> PageView {
+/// 見ているページの、大きい絵の解像度、重ねる表示、画像の覚え
+type View<'a> = (f32, Guides, &'a mut Cache);
+
+/// `view` は、見ているページのときだけ
+fn load(project: &Project, number: u32, known: &mut Known, view: Option<View>, draft: Option<&Draft>) -> PageView {
     let source = project.page_source(number);
     if let Ok(page) = source.as_ref().map_err(drop).and_then(|s| project.parse_page(number, s).map_err(drop)) {
         let images = page.panels.iter().flat_map(|p| p.image.iter().chain(p.cutout.iter().map(|c| &c.image)));
@@ -381,11 +390,12 @@ fn load(
     changes.retain(|c| !own(c));
     known.own.retain(|id| draft.is_some_and(|d| d.targets().any(|t| t == id)));
     let mut diagnostics = placed.diagnostics.clone();
-    let scene = match compose::scene(placed, Guides::default()) {
+    let guides = view.as_ref().map(|v| v.1).unwrap_or_default();
+    let mut scene = match compose::scene(placed, guides) {
         Ok(scene) => scene,
         Err(e) => return read(None, vec![Diagnostic::unreadable(&e)]),
     };
-    match draw(&scene, number, view, draft.is_none()) {
+    match draw(&mut scene, number, view, draft.is_none()) {
         Ok((thumb, picture)) => {
             known.marks = Some(marks.clone());
             read(Some(Drawn { size: scene.size, thumb, picture, marks, sheet, page, changes }), diagnostics)
@@ -401,17 +411,20 @@ fn load(
 type Drawing = (Option<Rendered>, Option<Picture>);
 
 fn draw(
-    scene: &Scene,
+    scene: &mut Scene,
     page: u32,
-    view: Option<(f32, &mut Cache)>,
+    view: Option<View>,
     thumb: bool,
 ) -> std::result::Result<Drawing, komagumi_render::Error> {
     let area = Area::Trim;
     let small = Options { dpi: THUMB_DPI, area };
-    let Some((dpi, cache)) = view else {
+    let Some((dpi, _, cache)) = view else {
         return Ok((thumb.then(|| render(scene, small)).transpose()?, None));
     };
     let image = render_with(cache, scene, Options { dpi, area })?;
+    // 一覧の小さい絵には、確認用の表示を入れない
+    let guide = |i: &Item| matches!(i, Item::Shapes { part: Part::Guide, .. } | Item::Glyphs { part: Part::Guide, .. });
+    scene.items.retain(|i| !guide(i));
     let thumb = thumb.then(|| render_with(cache, scene, small)).transpose()?;
     Ok((thumb, Some(Picture { page, image })))
 }
@@ -520,7 +533,7 @@ mod tests {
     fn viewed_page_comes_first() {
         let work = Work::new("first");
         let mut loader = Loader::new(work.0.clone());
-        loader.look_at(2, 60.0);
+        loader.look_at(2, 60.0, Guides::default());
         let (book, pages, pictures) = settle(&mut loader);
         let book = book.unwrap();
         assert_eq!((book.title.as_str(), book.pages.as_slice(), book.error), ("試し", &[1, 2][..], None));
@@ -610,7 +623,7 @@ mod tests {
     fn draft_is_drawn_but_not_reported_as_a_change() {
         let work = Work::new("draft");
         let mut loader = Loader::new(work.0.clone());
-        loader.look_at(1, 60.0);
+        loader.look_at(1, 60.0, Guides::default());
         let before = settle(&mut loader).1.remove(0).drawn.unwrap();
         let draft = |text: &str| {
             let values = [("text".to_owned(), text.into())].into_iter().collect();
@@ -641,7 +654,7 @@ mod tests {
     fn nothing_is_written() {
         let work = Work::new("readonly");
         let mut loader = Loader::new(work.0.clone());
-        loader.look_at(1, 60.0);
+        loader.look_at(1, 60.0, Guides::default());
         settle(&mut loader);
         let mut names: Vec<_> = fs::read_dir(&work.0).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();

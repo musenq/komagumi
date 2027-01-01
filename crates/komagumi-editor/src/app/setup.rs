@@ -81,16 +81,16 @@ struct Form<'a> {
 }
 
 /// 割り切れる数は、手で書くときと同じように、小数点を付けない
-fn number(v: f32, digits: i32) -> Value {
+pub(super) fn number(v: f32, digits: i32) -> Value {
     let v = round(v, digits);
     if v.fract() == 0.0 { json!(v as i64) } else { json!(v) }
 }
 
-fn hex(Color([r, g, b]): Color) -> Value {
+pub(super) fn hex(Color([r, g, b]): Color) -> Value {
     json!(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
-fn color(value: &Value) -> Option<Color> {
+pub(super) fn color(value: &Value) -> Option<Color> {
     value.as_str().and_then(|s| Color::try_from(s.to_owned()).ok())
 }
 
@@ -118,14 +118,7 @@ impl Form<'_> {
         speed: f32,
         unit: &str,
     ) -> bool {
-        let drag = egui::DragValue::new(value)
-            .range(range)
-            .clamp_existing_to_range(false)
-            .speed(speed)
-            .custom_formatter(|v, _| round(v as f32, 2).to_string())
-            .suffix(unit)
-            .update_while_editing(false);
-        ui.add(drag).on_hover_text("左右にドラッグするか、クリックして数字を打ちます").changed()
+        parts::amount(ui, value, range, speed, unit)
     }
 
     /// 名前と数の1行
@@ -298,7 +291,7 @@ impl Form<'_> {
 }
 
 /// 押すと色を選べる四角。白くても見えるように、縁を付ける
-fn swatch(ui: &mut egui::Ui, color: &mut [u8; 3]) -> egui::Response {
+pub(super) fn swatch(ui: &mut egui::Ui, color: &mut [u8; 3]) -> egui::Response {
     let response = ui.color_edit_button_srgb(color);
     let line = egui::Stroke::new(1.0, Color32::from_gray(170));
     ui.painter().rect_stroke(response.rect, 4.0, line, egui::StrokeKind::Inside);

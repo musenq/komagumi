@@ -3,7 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::borders::number;
-use super::{BalloonSpot, MIN_PANEL, Sheet, pair, set};
+use super::{BalloonSpot, MIN_PANEL, PanelSpot, Sheet, pair, set};
 use crate::edit::{Edit, round};
 use crate::manuscript::{Edge, HEADER, WHOLE_PAGE};
 
@@ -27,13 +27,13 @@ pub struct Added {
 
 impl Sheet {
     /// まだ使っていないID
-    fn new_id(&self, prefix: &str) -> String {
+    pub(super) fn new_id(&self, prefix: &str) -> String {
         let used = |id: &str| self.panel(id).is_some() || self.balloon(id).is_some();
         (1..).map(|n| format!("{prefix}{n}")).find(|id| !used(id)).unwrap_or_default()
     }
 
     /// 何段目の、読む順で何番目か
-    fn place(&self, panel: &str) -> Option<(usize, usize)> {
+    pub(super) fn place(&self, panel: &str) -> Option<(usize, usize)> {
         let rows = self.rows.as_array()?;
         rows.iter().enumerate().find_map(|(i, row)| {
             let at = row["panels"].as_array()?.iter().position(|p| p == panel)?;
@@ -234,14 +234,19 @@ impl Sheet {
         Some(Added { edits: vec![add("balloon", &values, before)], id })
     }
 
-    /// コマにフキダシを足す。ほかのフキダシと重なりにくい所に置き、読む順に合う場所に書く
-    pub fn add_balloon(&self, panel: &str, text: &str) -> Option<Added> {
-        let spot = self.panel(panel)?;
+    /// 読む順で何番目のコマか。段組みにないものは最後
+    pub(super) fn rank(&self, panel: &str) -> (usize, usize) {
+        self.place(panel).unwrap_or((usize::MAX, 0))
+    }
+
+    /// コマの中で、ほかのフキダシと見せたい範囲から一番離れた所。`except` のフキダシは数えない
+    pub(super) fn free_spot(&self, spot: &PanelSpot, except: Option<&str>) -> [f32; 2] {
         let frame = &spot.frame;
         let across = ACROSS.map(|x| if self.rtl { x } else { 1.0 - x });
         let near = |at: [f32; 2]| {
             let [x, y] = frame.at(at);
-            let balloons = self.balloons.iter().map(|b| (b.center[0] - x).hypot(b.center[1] - y));
+            let others = self.balloons.iter().filter(|b| except != Some(&b.id));
+            let balloons = others.map(|b| (b.center[0] - x).hypot(b.center[1] - y));
             let keepouts = spot
                 .keepout
                 .iter()
@@ -250,10 +255,15 @@ impl Sheet {
         };
         let spots = DOWN.into_iter().flat_map(|y| across.map(|x| [x, y]));
         // 同じくらい空いているなら、先に読む所を選ぶ
-        let at = spots.reduce(|best, spot| if near(spot) > near(best) { spot } else { best })?;
+        spots.reduce(|best, spot| if near(spot) > near(best) { spot } else { best }).unwrap_or([0.5, 0.5])
+    }
+
+    /// コマにフキダシを足す。ほかのフキダシと重なりにくい所に置き、読む順に合う場所に書く
+    pub fn add_balloon(&self, panel: &str, text: &str) -> Option<Added> {
+        let spot = self.panel(panel)?;
+        let at = self.free_spot(spot, None);
         let id = self.new_id("b");
-        let order = |panel: &str| self.place(panel).unwrap_or((usize::MAX, 0));
-        let before = self.balloons.iter().rfind(|b| order(&b.panel) <= order(panel)).map(|b| ("after", &b.id));
+        let before = self.balloons.iter().rfind(|b| self.rank(&b.panel) <= self.rank(panel)).map(|b| ("after", &b.id));
         let place = before.or_else(|| self.balloons.first().map(|b| ("before", &b.id)));
         let values = [("id", json!(id)), ("panel", json!(panel)), ("at", pair(at)), ("text", json!(text))];
         Some(Added { edits: vec![add("balloon", &values, place)], id })

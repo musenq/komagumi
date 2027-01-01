@@ -592,7 +592,7 @@ pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
 }
 
 /// 絵に重ねる、確認用の表示
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Guides {
     /// IDと `keepout`
     pub ids: bool,
@@ -600,28 +600,31 @@ pub struct Guides {
     pub grid: bool,
 }
 
+/// コマどうしがこれより深く入り込んでいたら、重なっているとみなす（mm）
+const TOUCH: f32 = 0.5;
+
 /// 配置からシーンを作る
 pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     let marks = overlay::marks(&mut a, guides)?;
     let mut items = Vec::new();
-    for p in &a.panels {
+    let mut borders = Vec::new();
+    for (i, p) in a.panels.iter().enumerate() {
+        // くっついているだけのコマは、重なりとみなさない
+        let inner = p.shape.clip.inset(TOUCH);
+        if a.panels[..i].iter().any(|under| inner.overlaps(&under.shape.clip)) {
+            // ほかのコマに重ねたコマ。下の枠線を先に引き、中から透けないように紙の色を敷く
+            items.extend(frames(&a, std::mem::take(&mut borders)));
+            items.push(Item::plain(Part::Border, vec![outline(&p.shape.clip.0)], a.background));
+        }
         if let Some((path, fit)) = &p.image {
             let (path, clip) = (path.clone(), p.shape.clip.clone());
             items.push(Item::Image { panel: p.id.clone(), path, clip, fit: *fit, cutout: false, pick: None });
         }
+        if p.border {
+            borders.push(outline(&p.shape.clip.0));
+        }
     }
-    let borders: Vec<_> = a.panels.iter().filter(|p| p.border).map(|p| outline(&p.shape.clip.0)).collect();
-    if a.border > 0.0 && !borders.is_empty() {
-        items.push(Item::Shapes {
-            part: Part::Border,
-            paths: borders,
-            stroke: Some((a.border, a.border_color)),
-            fill: None,
-            opacity: 1.0,
-            shadow: None,
-            clip: None,
-        });
-    }
+    items.extend(frames(&a, borders));
     for p in &a.panels {
         if let Some(c) = p.cutout.as_ref().filter(|c| !c.clip.0.is_empty()) {
             let (path, clip) = (c.path.clone(), c.clip.clone());
@@ -645,6 +648,19 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     items.extend(marks.over);
     let Arrangement { size, bleed, background, fonts, diagnostics, .. } = a;
     Ok(Scene { size, bleed, background, items, fonts, diagnostics })
+}
+
+/// コマの枠線
+fn frames(a: &Arrangement, paths: Vec<Vec<Segment>>) -> Option<Item> {
+    (a.border > 0.0 && !paths.is_empty()).then_some(Item::Shapes {
+        part: Part::Border,
+        paths,
+        stroke: Some((a.border, a.border_color)),
+        fill: None,
+        opacity: 1.0,
+        shadow: None,
+        clip: None,
+    })
 }
 
 /// 1つにつながるフキダシの形と線。塗りと線は、先頭のものに合わせる
@@ -727,4 +743,37 @@ pub fn outline(points: &[Point]) -> Vec<Segment> {
     }
     out.push(Segment::Close);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manuscript::{parse_book, parse_page};
+
+    /// 枠線の項目（線の数か、紙の色を敷いたか）を、描く順に返す
+    fn borders(extra: &str) -> Vec<Option<usize>> {
+        let project = Project { root: ".".into(), book: parse_book("schema = 1", "b").unwrap() };
+        let source = format!(
+            "schema = 1\n[layout]\ngutter = {{ panels = 0 }}\nrows = [{{ height = 1, panels = [\"p1\", \"p2\"] }}]\n\
+             [[panel]]\nid = \"p1\"\n[[panel]]\nid = \"p2\"\n{extra}"
+        );
+        let scene = compose(&project, &parse_page(&source, "p", &project.book).unwrap()).unwrap();
+        let border = |i: &Item| match i {
+            Item::Shapes { part: Part::Border, paths, stroke, .. } => Some(stroke.map(|_| paths.len())),
+            _ => None,
+        };
+        scene.items.iter().filter_map(border).collect()
+    }
+
+    #[test]
+    fn a_panel_laid_over_others_hides_their_borders() {
+        // くっついただけのコマは、まとめて引く
+        assert_eq!(borders(""), [Some(2)]);
+        let over = |left: f32| {
+            format!("[[panel]]\nid = \"p3\"\npolygon = [[{left}, 50], [120, 50], [120, 90], [{left}, 90]]\n")
+        };
+        // 下の枠線、紙の色、重ねたコマの枠線の順
+        assert_eq!(borders(&over(60.0)), [Some(2), None, Some(1)]);
+        assert_eq!(borders(&(over(60.0) + "border = false\n")), [Some(2), None]);
+    }
 }

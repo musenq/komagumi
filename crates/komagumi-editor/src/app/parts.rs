@@ -31,6 +31,24 @@ pub(super) enum Act {
     /// 境界の空白を、書いていないときの値に戻す
     UsualGap(Place),
     Remove(String),
+    /// 読む順の何番目（0から）にするか
+    Order(String, usize),
+    /// フキダシを入れるコマを変える
+    Rehome(String, String),
+    /// 名前（ID）を変える
+    Rename(String, String),
+    /// ページのコマを、全部自由な形にする
+    FreePanels,
+    /// 自由な形のコマを、段に戻す
+    IntoRow(String),
+    /// 自由な形のコマの角
+    Shape(String, Vec<[f32; 2]>),
+    /// ページ上の位置に、自由な形のコマを重ねる
+    AddFreePanel([f32; 2]),
+    /// 一番手前（真）か、一番奥にする
+    Stack(String, bool),
+    /// 隣のコマと入れ替える
+    Swap(String, Edge),
 }
 
 /// 足したフキダシの、初めのセリフ
@@ -44,8 +62,26 @@ const STANDING: ([f32; 2], f32) = ([0.5, 0.5], 1.3);
 /// 人物の高さのつまみの範囲（%）
 const HEIGHTS: [f32; 2] = [20.0, 400.0];
 
-fn set(id: &str, values: Vec<(&'static str, Value)>) -> Edit {
+pub(super) fn set(id: &str, values: Vec<(&'static str, Value)>) -> Edit {
     Edit::Set { target: id.into(), values: values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect() }
+}
+
+/// 数を、ドラッグか文字で決める
+pub(super) fn amount(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    speed: f32,
+    unit: &str,
+) -> bool {
+    let drag = egui::DragValue::new(value)
+        .range(range)
+        .clamp_existing_to_range(false)
+        .speed(speed)
+        .custom_formatter(|v, _| komagumi_core::edit::round(v as f32, 2).to_string())
+        .suffix(unit)
+        .update_while_editing(false);
+    ui.add(drag).on_hover_text("左右にドラッグするか、クリックして数字を打ちます").changed()
 }
 
 /// 値を選ぶつまみ
@@ -126,19 +162,45 @@ impl Work {
             Act::UsualGap(place) => (sheet.space_border(*place, sheet.usual_gap(*place)).map(|e| vec![e]), None),
             Act::Remove(id) if base.balloons.iter().any(|b| b.id == *id) => (Some(sheet.remove_balloon(id)), None),
             Act::Remove(id) => (sheet.remove_panel(id), None),
+            Act::Order(id, to) => (sheet.reorder(id, *to).map(|e| vec![e]), None),
+            Act::Rehome(id, panel) => (sheet.rehome(id, panel), None),
+            Act::Rename(id, name) => match sheet.rename(id, name) {
+                Ok(edits) if edits.is_empty() => {
+                    self.renaming = None;
+                    return;
+                }
+                Ok(edits) => (Some(edits), Some(name.clone())),
+                Err(e) => {
+                    self.notice = Some(e);
+                    return;
+                }
+            },
+            Act::FreePanels => (sheet.free_panels(), None),
+            Act::IntoRow(id) => (sheet.into_row(id), None),
+            Act::Shape(id, points) => (sheet.shape_panel(id, points).map(|e| vec![e]), None),
+            Act::AddFreePanel(at) => {
+                let added = sheet.add_free_panel(*at);
+                (Some(added.edits), Some(added.id))
+            }
+            Act::Stack(id, front) => (sheet.stack(id, *front).map(|e| vec![e]), None),
+            Act::Swap(id, side) => (sheet.swap(id, *side), None),
         };
         let Some(edits) = edits else {
             self.notice = Some(match act {
                 Act::AddPanel(..) => "コマが小さくなりすぎるので、ここには足せません".into(),
+                Act::Shape(..) => "角を消すと、コマがつぶれるか、辺が交わります".into(),
                 _ => moving::CHANGED.into(),
             });
             return;
         };
         if self.put(page, &base, edits) {
-            if matches!(act, Act::Remove(_)) {
+            if matches!(act, Act::Remove(_) | Act::Rename(..)) {
                 self.editing = None;
                 self.picked = None;
+                self.renaming = None;
             }
+            // すぐに書き換えられるように、足したフキダシの初めのセリフを選んでおく
+            self.select_all = !matches!(act, Act::Rename(..)) && added.is_some();
             self.pick_later = added.map(|id| (page, id));
         }
     }
@@ -153,10 +215,15 @@ impl Work {
         let Some(target) = target.filter(|_| page == self.selected) else { return };
         if target.contains('/') {
             self.edit(ctx, page, &target);
-            // すぐに書き換えられるように、初めのセリフを選んでおく
-            self.select_all = true;
-        } else if self.leave(ctx) {
-            self.picked = Some((page, target));
+            if !self.select_all {
+                // 名前を変えただけなら、セリフの欄は選ばない
+                self.focus = false;
+            }
+        } else {
+            self.select_all = false;
+            if self.leave(ctx) {
+                self.picked = Some((page, target));
+            }
         }
     }
 
@@ -174,14 +241,18 @@ impl Work {
     }
 
     /// 確かめている途中の値
-    fn previewed(&self, id: &str, key: &str) -> Option<f32> {
-        match &self.moving.as_ref()?.drag.as_ref()?.edit {
+    pub(super) fn previewing(&self, id: &str, key: &str) -> Option<&Value> {
+        let moving = self.moving.as_ref().filter(|m| m.page == self.selected)?;
+        match &moving.drag.as_ref()?.edit {
             Edit::Set { target, values } if target == id => {
-                let inside = values.get("cutout").and_then(|c| c.get(key));
-                values.get(key).or(inside)?.as_f64().map(|v| v as f32)
+                values.get(key).or_else(|| values.get("cutout").and_then(|c| c.get(key)))
             }
             _ => None,
         }
+    }
+
+    fn previewed(&self, id: &str, key: &str) -> Option<f32> {
+        self.previewing(id, key)?.as_f64().map(|v| v as f32)
     }
 
     pub(super) fn settle_preview(&mut self, ui: &egui::Ui) {
@@ -202,6 +273,7 @@ impl Work {
             ui.label(icon(icons::LAYOUT).color(PICKED));
             ui.label(RichText::new("コマ").strong());
             ui.label(format!("{}ページ {id}", self.selected));
+            self.rename_button(ui, id);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let remove = ui.add_enabled(!last, egui::Button::new((icon(icons::TRASH), "コマを消す")));
                 let remove = remove.on_hover_text("中のフキダシも一緒に消します。「元に戻す」で戻せます");
@@ -210,6 +282,7 @@ impl Work {
                 }
             });
         });
+        act = self.rename_form(ui, id, ime).or(act);
         let Some(panel) = self.written().and_then(|p| p.panels.iter().find(|p| p.id == id)).cloned() else { return };
         let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let (zoom, outer) = (sheet.zoom_of(id), sheet.outer_edges(id));
@@ -256,6 +329,9 @@ impl Work {
             }
         }
 
+        let (shaped, bent) = self.shape_form(ui, id);
+        act = shaped.or(act);
+
         section(ui, icons::PLUS, "足す");
         if button(ui, icons::CHAT_CIRCLE, "フキダシを足す").clicked() {
             act = Some(Act::AddBalloon(id.into()));
@@ -270,7 +346,7 @@ impl Work {
         if let Some(value) = zoomed {
             self.zoom(id, value);
         }
-        if let Some(edit) = resized {
+        if let Some(edit) = resized.or(bent) {
             self.preview(edit);
         }
         self.settle_preview(ui);
@@ -372,6 +448,7 @@ impl Work {
         if let Some(shape) = shapes(ui, balloon.shape) {
             act = Some(Act::Reshape(id.clone(), shape));
         }
+        let sized = self.size_form(ui, &balloon, &mut act);
         if let Some(clipped) = self.clipped(&id) {
             ui.add_space(4.0);
             ui.label("コマの枠より外の所").on_hover_text("つないだフキダシは、まとめて変わります");
@@ -407,6 +484,7 @@ impl Work {
             .add(slider(&mut scale, range, 0.05, "文字の倍率"))
             .changed()
             .then(|| ("font_scale", komagumi_core::edit::round(scale, 2)));
+        let wrapped = self.wrap_form(ui, &balloon, &mut act);
         let mut horizontal = balloon.horizontal;
         if ui.checkbox(&mut horizontal, "横書き").changed() {
             act = Some(Act::Set(id.clone(), vec![("horizontal", if horizontal { json!(true) } else { Value::Null })]));
@@ -425,11 +503,14 @@ impl Work {
         section(ui, icons::CHAT_TEARDROP, "しっぽとつなぎ");
         self.tail(ui);
         act = self.speaker(ui, &id).or(act);
+        let spaced = self.gap_form(ui, &balloon, &mut act);
         if let Some(to) = self.partner(ui, &id, balloon.connect_to.as_deref()) {
             act = Some(Act::Set(id.clone(), vec![("connect_to", to)]));
         }
-        if let Some((key, value)) = slid.filter(|_| self.save(ui.ctx())) {
-            self.preview(set(&id, vec![(key, json!(value))]));
+        act = self.place_form(ui, &balloon).or(act);
+        let slid = slid.map(|(key, value)| set(&id, vec![(key, json!(value))]));
+        if let Some(edit) = slid.or(sized).or(wrapped).or(spaced).filter(|_| self.save(ui.ctx())) {
+            self.preview(edit);
         }
         self.settle_preview(ui);
         if let Some(act) = act {
@@ -503,10 +584,8 @@ impl Work {
         });
     }
 
-    /// 何も選んでいないとき
+    /// 何も選んでいないときの、使い方
     pub(super) fn nothing(ui: &mut egui::Ui) {
-        ui.label(RichText::new("使い方").strong());
-        ui.add_space(4.0);
         for (code, text) in [
             (icons::CHAT_CIRCLE_TEXT, "フキダシをクリックすると、セリフや形を直せます"),
             (icons::IMAGE, "コマをクリックすると、絵を入れたり、人物を枠から飛び出させたりできます"),

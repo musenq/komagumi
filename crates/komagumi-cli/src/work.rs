@@ -7,12 +7,11 @@ use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::manuscript::{BOOK_FILE, Side, parse_book};
-use komagumi_core::overview::overview as lay_out;
 use komagumi_core::show::show;
-use komagumi_core::{Diagnostic, Page, Project, Scene, arrange, compose, starter};
+use komagumi_core::{Diagnostic, Page, Project, Scene, arrange, starter};
 use komagumi_render::export::{self, Export, Exported, ExportedPage};
 pub use komagumi_render::export::{Kind, UsedFonts, complete, remember};
-use komagumi_render::{Area, Options, Rendered, print, render};
+use komagumi_render::{Area, Options, Rendered, overview, print};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -81,24 +80,10 @@ pub fn overview(
     first_side: Option<Side>,
     dpi: impl Fn([f32; 2]) -> f32,
 ) -> anyhow::Result<Overview> {
-    let (mut project, numbers) = open(root, pages)?;
-    let setup = &mut project.book.page;
-    // ページ番号の左右も、並べ方に合わせる
-    let first_side = *setup.first_side.insert(first_side.unwrap_or(setup.first_side()));
-    let plan = lay_out(&numbers, setup.size, setup.direction, first_side)?;
-    let options = Options { dpi: dpi(plan.scene.size), area: Area::Trim };
-    let mut image = render(&plan.scene, options)?;
-    let mut pages = Vec::new();
-    let mut page_width = 0;
-    for (page, at) in plan.pages {
-        let source = project.page_source(page)?;
-        let scene = compose(&project, &project.parse_page(page, &source)?)?;
-        let drawn = render(&scene, options)?;
-        page_width = drawn.width;
-        image.paste(&drawn, at.map(|v| (v / 25.4 * options.dpi).round() as u32));
-        pages.push(PageReport { page, version: Some(version(&source)), diagnostics: scene.diagnostics });
-    }
-    Ok(Overview { image, pages, page_width })
+    let (project, numbers) = open(root, pages)?;
+    let done = overview::overview(&project, &numbers, first_side, dpi)?;
+    let pages = done.pages.into_iter().map(PageReport::from).collect();
+    Ok(Overview { image: done.image, pages, page_width: done.page_width })
 }
 
 /// 1ページの描き方
