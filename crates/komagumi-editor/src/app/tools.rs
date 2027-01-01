@@ -210,8 +210,19 @@ impl Work {
 
     /// 右クリックした所のメニュー。`at` はページ上の位置
     pub(super) fn menu(&mut self, ui: &mut egui::Ui, at: [f32; 2], window: Option<&eframe::Frame>) {
-        let Some(page) = self.written() else { return };
+        let group = self.group();
+        if !group.is_empty() {
+            self.group_menu(ui, group);
+            return;
+        }
         let id = self.picked_id().map(str::to_owned);
+        if self.editing.is_some() {
+            self.copy_buttons(ui);
+            ui.separator();
+        } else {
+            self.paste_button(ui, at);
+        }
+        let Some(page) = self.written() else { return };
         let balloon = id.as_ref().and_then(|id| page.balloons.iter().find(|b| b.id == *id)).cloned();
         let panel = id.as_ref().and_then(|id| page.panels.iter().find(|p| p.id == *id)).cloned();
         let last = page.panels.len() < 2;

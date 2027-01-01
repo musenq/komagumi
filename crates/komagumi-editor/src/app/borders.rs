@@ -27,7 +27,7 @@ impl Work {
         let place = self.place()?;
         let moving = self.moving.as_ref().filter(|m| m.page == self.selected);
         moving
-            .and_then(|m| m.sheet.border_after(&m.drag.as_ref()?.edit, &place))
+            .and_then(|m| m.sheet.border_after(m.drag.as_ref()?.edits.first()?, &place))
             .or_else(|| self.pages.get(&self.selected)?.placed.as_ref()?.0.border(&place).cloned())
     }
 

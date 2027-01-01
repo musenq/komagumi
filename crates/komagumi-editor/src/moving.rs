@@ -23,8 +23,8 @@ pub struct Moving {
 
 impl Moving {
     /// 絵で確かめるための、まだ保存していない編集
-    pub fn trial(&self) -> Option<&Edit> {
-        self.drag.as_ref().filter(|_| !self.saved).map(|d| &d.edit)
+    pub fn trial(&self) -> Option<&[Edit]> {
+        self.drag.as_ref().filter(|_| !self.saved).map(|d| d.edits.as_slice())
     }
 }
 

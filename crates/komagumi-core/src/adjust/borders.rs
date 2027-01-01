@@ -231,7 +231,7 @@ id = "p4"
                     let grip = s.grab(from, 1.0, None, Some(&place)).unwrap();
                     assert_eq!(grip, Grip::End(border.clone(), end));
                     let drag = s.drag(&grip, from, [from[0] + by[0], from[1] + by[1]]).unwrap();
-                    let moved = sheet(&apply(source, &[drag.edit]).unwrap());
+                    let moved = sheet(&apply(source, &drag.edits).unwrap());
                     let moved = moved.border(&place).unwrap();
                     let along = usize::from(place.between.is_some());
                     // 同じ高さ（か横の位置）で、ポインターのぶんだけ動く。中央は動かない
@@ -262,6 +262,6 @@ id = "p4"
         // わずかな傾きは、まっすぐにする
         let border = s.border(&at(None)).unwrap();
         let nearly = s.drag(&Grip::End(border.clone(), 0), [0.0, 0.0], [0.0, 0.4]).unwrap();
-        assert!(!rows(PAGE, Some(nearly.edit)).0.contains("slant"));
+        assert!(!rows(PAGE, Some(nearly.edits[0].clone())).0.contains("slant"));
     }
 }

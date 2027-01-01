@@ -6,6 +6,7 @@ mod chase;
 mod cutting;
 mod faces;
 mod facing;
+mod group;
 mod lines;
 mod nudge;
 mod output;
@@ -75,6 +76,10 @@ const DPI_STEP: f32 = 25.0;
 const REACH: f32 = 5.0;
 /// これより短い動きは、クリックとみなす（画面上の長さ）
 const SHAKE: f32 = 4.0;
+/// フキダシを動かすとき、近くの線に吸い付く近さ（画面のピクセル）
+const STICK: f32 = 6.0;
+/// 吸い付いた線の色
+const STUCK: Color32 = Color32::from_rgb(224, 48, 128);
 /// つまみで選べる、絵の拡大率の上限
 const MAX_ZOOM: f32 = 4.0;
 
@@ -108,6 +113,12 @@ struct Work {
     paired: bool,
     /// ページか検査結果で選んだもの（ページと対象）
     picked: Option<(u32, String)>,
+    /// まとめて選んだフキダシ（ページとID）。`picked` や `editing` と同時には選ばない
+    group: (u32, Vec<String>),
+    /// 囲んで選ぶときの、初めの位置（ページ上）
+    band: Option<[f32; 2]>,
+    /// 動かしているものが吸い付いている線
+    stuck: Vec<Line>,
     /// 選んだコマの境界（ページとどの境界か）。`picked` と同時には選ばない
     edge: Option<(u32, Place)>,
     /// 中央に見えている範囲（ページ上のmm）
@@ -139,7 +150,7 @@ struct Work {
     /// 右の欄で決めたこと。書きかけを保存したときは、読み直すまで待つ
     pending: Option<(u32, Act)>,
     /// 足したもの（ページとID）。読み込まれたら選ぶ
-    pick_later: Option<(u32, String)>,
+    pick_later: Option<(u32, Vec<String>)>,
     /// 次に欄を選ぶとき、セリフを全部選ぶ
     select_all: bool,
     /// 選んだ検査結果が見えるところまで動かす
@@ -260,6 +271,9 @@ impl App {
             wanted: None,
             paired,
             picked: None,
+            group: (0, vec![]),
+            band: None,
+            stuck: vec![],
             edge: None,
             visible: Rect::ZERO,
             view: TSTransform::IDENTITY,
@@ -525,7 +539,7 @@ impl Work {
             .size_range(LIST_RANGE[0]..=LIST_RANGE[1])
             .show(ui, |ui| self.list(ui));
         // ページの上や検査結果で何かを選んだら、そちらを出す
-        if self.settings.is_some() && (self.picked.is_some() || self.edge.is_some()) {
+        if self.settings.is_some() && (self.picked.is_some() || self.edge.is_some() || !self.group().is_empty()) {
             self.close_settings();
         }
         egui::Panel::right("text").resizable(true).default_size(280.0).show(ui, |ui| {
@@ -561,14 +575,14 @@ impl Work {
     fn draft(&mut self) {
         let writing = self.editing.as_ref().filter(|e| e.dirty()).map(|e| {
             let values = [("text".to_owned(), e.text.as_str().into())].into_iter().collect();
-            (e.page, Edit::Set { target: e.id.clone(), values })
+            (e.page, vec![Edit::Set { target: e.id.clone(), values }])
         });
-        let moving = self.moving.as_ref().and_then(|m| Some((m.page, m.trial()?.clone())));
+        let moving = self.moving.as_ref().and_then(|m| Some((m.page, m.trial()?.to_vec())));
         let mut draft: Option<Draft> = None;
-        for (page, edit) in [moving, writing].into_iter().flatten() {
+        for (page, edits) in [moving, writing].into_iter().flatten() {
             let draft = draft.get_or_insert(Draft { page, edits: vec![] });
             if draft.page == page {
-                draft.edits.push(edit);
+                draft.edits.extend(edits);
             }
         }
         if self.drafted != draft {
@@ -772,11 +786,23 @@ impl Work {
             self.grabbed = true;
             return;
         }
+        if ui.input(|i| i.modifiers.shift) && self.framing().is_none() {
+            // 囲んで選ぶ。動かさずに離したら、押したものを足すか外す
+            self.band = Some(from);
+            self.grabbed = true;
+            return;
+        }
+        let group = self.group();
         let grip = match self.framing() {
             Some(id) => sheet.on_picture(id, from).then(|| Grip::NewFace(id.to_owned())),
             None => sheet.grab(from, REACH / self.view.scaling, self.picked_id(), self.place().as_ref()),
         };
         let Some(grip) = grip else { return };
+        let grip = match grip {
+            Grip::Balloon(id) if group.contains(&id) => Grip::Group(group),
+            grip => grip,
+        };
+        self.stuck.clear();
         self.grabbed = true;
         self.moving =
             Some(Moving { page: self.selected, sheet, base, held: Some((grip, from)), drag: None, saved: false });
@@ -787,6 +813,8 @@ impl Work {
         let Some(Moving { held: Some((grip, from)), drag, saved: false, .. }) = &self.moving else { return };
         let (grip, from, started) = (grip.clone(), *from, drag.is_some());
         let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        // 細かく置きたいときは、キーを押している間だけ吸い付かない
+        let free = ui.input(|i| i.modifiers.command || i.modifiers.alt);
         if let Some(to) = pos.map(|p| on_page(self.view, p)) {
             let far = (to[0] - from[0]).hypot(to[1] - from[1]) * self.view.scaling >= SHAKE;
             if !started && dragged && far && !self.start(ui.ctx(), &grip) {
@@ -794,7 +822,18 @@ impl Work {
                 return;
             }
             if let Some(m) = self.moving.as_mut().filter(|_| started || (dragged && far)) {
-                m.drag = m.sheet.drag(&grip, from, to);
+                let ids = match &grip {
+                    Grip::Balloon(id) => std::slice::from_ref(id),
+                    Grip::Group(ids) => ids.as_slice(),
+                    _ => &[],
+                };
+                let (by, lines) = if free || ids.is_empty() {
+                    ([to[0] - from[0], to[1] - from[1]], vec![])
+                } else {
+                    m.sheet.snap(ids, [to[0] - from[0], to[1] - from[1]], STICK / self.view.scaling)
+                };
+                self.stuck = lines;
+                m.drag = m.sheet.drag(&grip, from, [from[0] + by[0], from[1] + by[1]]);
             }
         }
         if !down {
@@ -808,7 +847,8 @@ impl Work {
         let page = self.selected;
         let id = match grip {
             Grip::Balloon(id) | Grip::Tail(id) | Grip::Size(id, _) => id,
-            Grip::Image(_)
+            Grip::Group(_)
+            | Grip::Image(_)
             | Grip::Cutout(_)
             | Grip::Face(..)
             | Grip::NewFace(_)
@@ -832,7 +872,7 @@ impl Work {
     /// 動かした結果を保存する
     fn settle(&mut self) {
         let Some(moving) = self.moving.as_mut().filter(|m| !m.saved) else { return };
-        let Some(edit) = moving.trial().cloned() else {
+        let Some(edits) = moving.trial().map(<[Edit]>::to_vec) else {
             self.moving = None;
             return;
         };
@@ -841,7 +881,7 @@ impl Work {
             self.framing = None;
         }
         let (page, base) = (moving.page, moving.base.clone());
-        if !self.put(page, &base, vec![edit]) {
+        if !self.put(page, &base, edits) {
             self.moving = None;
         }
     }
@@ -852,6 +892,7 @@ impl Work {
         if saved {
             self.editing = None;
             self.picked = None;
+            self.group.1.clear();
             self.edge = None;
             self.framing = None;
             self.cutting = None;
@@ -927,6 +968,8 @@ impl Work {
         self.notice = None;
         self.told = None;
         self.moving = None;
+        self.group.1.clear();
+        self.band = None;
         self.edge = None;
         self.pending = None;
         self.framing = None;
@@ -971,6 +1014,9 @@ impl Work {
             self.framing = None;
         } else if self.cutting.is_some() && key(Modifiers::NONE, Key::Escape) {
             self.cutting = None;
+        } else if (self.band.is_some() || !self.group().is_empty()) && key(Modifiers::NONE, Key::Escape) {
+            self.band = None;
+            self.group.1.clear();
         }
         if redo && (key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y)) {
             self.travel(ctx, Step::Redo);
@@ -981,14 +1027,26 @@ impl Work {
         } else if key(Modifiers::COMMAND, Key::F) {
             self.open_lines(ctx);
         }
+        self.clipboard_keys(ctx);
         if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
-        if ui.input(|i| i.key_pressed(Key::Delete))
-            && let Some(id) = self.editing.as_ref().map(|e| e.id.clone())
+        if ui.input(|i| i.key_pressed(Key::Delete)) {
+            if let Some(id) = self.editing.as_ref().map(|e| e.id.clone()) {
+                self.act(ctx, Act::Remove(id));
+                return;
+            }
+            let group = self.group();
+            if !group.is_empty() {
+                self.act(ctx, Act::Many(group, group::Many::Remove));
+                return;
+            }
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A))
+            && let Some(page) = self.written()
         {
-            self.act(ctx, Act::Remove(id));
-            return;
+            let all = page.balloons.iter().map(|b| b.id.clone()).collect();
+            self.choose_balloons(ctx, all);
         }
         if self.nudge(ui) {
             return;
@@ -1215,7 +1273,10 @@ impl Work {
     fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>) {
         ui.add_space(4.0);
         let Some(editing) = &mut self.editing else {
-            if let Some(id) = self.picked_id().map(str::to_owned) {
+            let group = self.group();
+            if !group.is_empty() {
+                self.group_form(ui, &group);
+            } else if let Some(id) = self.picked_id().map(str::to_owned) {
                 self.panel(ui, &id, ime, window);
             } else if let Some(border) = self.border() {
                 self.border_form(ui, &border);
@@ -1307,6 +1368,8 @@ impl Work {
         let (faces, framing) = (self.shown_faces(), self.framing().map(str::to_owned));
         let (stroke, cutting) = (self.follow_blade(ui), self.cutting.is_some());
         let (outline, knobs) = (self.outline(), self.size_knobs());
+        let (group, band) = (self.group(), self.band(ui));
+        let stuck = self.stuck.clone();
         let numbers = if self.numbered { self.order_marks() } else { vec![] };
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
@@ -1429,7 +1492,12 @@ impl Work {
                 // 絵は少し遅れて描き直されるので、枠と印を先に動かす
                 let shifted = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
                 if let Some((sheet, grip, by)) = moving {
+                    stuck.iter().for_each(|l| line(*l, STUCK, 1.5));
                     match grip {
+                        Grip::Group(ids) => {
+                            let rects = ids.iter().filter_map(|id| sheet.rect(id));
+                            rects.for_each(|r| frame(shift(r, by), PICKED, 3.0));
+                        }
                         Grip::Balloon(id) => _ = sheet.rect(id).map(|r| frame(shift(r, by), PICKED, 3.0)),
                         Grip::Tail(id) => _ = sheet.tip(id).map(|tip| handle(shifted(tip, by))),
                         Grip::Size(id, corner) => {
@@ -1461,6 +1529,23 @@ impl Work {
                     );
                 }
                 let Some((sheet, _)) = &state.placed else { return };
+                group.iter().filter_map(|id| sheet.seen_rect(id)).for_each(|r| frame(r, PICKED, 3.0));
+                if let Some(area) = band {
+                    // 離すと選ばれるものも示す
+                    sheet
+                        .balloons_in(area)
+                        .iter()
+                        .filter_map(|id| sheet.seen_rect(id))
+                        .for_each(|r| frame(r, PICKED, 3.0));
+                    painter.rect(
+                        on_sheet(area),
+                        0.0,
+                        PICKED.gamma_multiply(0.15),
+                        egui::Stroke::new(1.0 * px, PICKED),
+                        egui::StrokeKind::Middle,
+                    );
+                    return;
+                }
                 if let Some(tip) = id.as_ref().and_then(|id| sheet.tip(id)) {
                     handle(tip);
                 }
@@ -1573,6 +1658,8 @@ impl Work {
             response = response.on_hover_text_at_pointer(text);
         }
         self.follow(ui, response.dragged_by(PointerButton::Primary));
+        self.follow_band(ui);
+        let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
 
         // 画面のピクセルに合う解像度で描いてもらう
         let scale = (space.x / self.visible.width()).min(space.y / self.visible.height());
@@ -1585,6 +1672,11 @@ impl Work {
             self.worker.tell(Request::Look(self.selected, other, dpi, self.guides));
         }
         match clicked {
+            Some(target) if adding => {
+                if let Some((_, id)) = target.as_ref().and_then(|t| t.split_once('/')) {
+                    self.toggle_balloon(ui.ctx(), id);
+                }
+            }
             Some(_) if on_border.is_some() => _ = on_border.map(|place| self.pick_border(ui.ctx(), place)),
             Some(Some(target)) if target.contains('/') => {
                 // もう一度押したら、キーで動かしたり消したりできるよう、セリフの欄から離れる
@@ -1598,6 +1690,9 @@ impl Work {
             None => {}
         }
         match aimed {
+            // まとめて選んだものの上なら、選んだままにする
+            Some(Some(target))
+                if target.split_once('/').is_some_and(|(_, id)| self.group().iter().any(|i| i == id)) => {}
             Some(Some(target)) if target.contains('/') => {
                 self.edit(ui.ctx(), self.selected, &target);
                 // キーで消したりできるよう、セリフの欄は選ばない
@@ -2135,6 +2230,181 @@ mod tests {
         }
         assert_eq!(s.editing().text, "おはよう一二三四五");
         assert!(!s.editing().dirty() && page(&s.app, 1).changes.is_empty());
+    }
+
+    /// 3つのフキダシが、左のコマに並んだページ
+    const THREE: &str = r#"schema = 1
+[layout]
+rows = [{ height = 1, panels = ["p1", "p2"] }]
+[[panel]]
+id = "p1"
+[[panel]]
+id = "p2"
+[[balloon]]
+id = "a"
+panel = "p1"
+at = [0.7, 0.2]
+text = "ああ"
+[[balloon]]
+id = "b"
+panel = "p1"
+at = [0.6, 0.32]
+text = "いい"
+[[balloon]]
+id = "c"
+panel = "p2"
+at = [0.3, 0.8]
+text = "うう"
+"#;
+
+    impl Screen {
+        /// Shiftを押しながら、ほかの入力をする
+        fn with_shift(&mut self, act: impl FnOnce(&mut Self)) {
+            self.send(vec![Event::ModifiersChanged(Modifiers::SHIFT)]);
+            act(self);
+            self.send(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        }
+    }
+
+    #[test]
+    fn many_balloons_are_chosen_moved_aligned_and_removed() {
+        let work = testing::Work::new("group");
+        work.write("pages/001.toml", THREE);
+        let mut s = Screen::new(&work);
+        let at = |work: &testing::Work, i: usize| read(work, 1).balloons[i].at;
+        // Shiftを押しながら、1つずつ足す。もう一度押すと外れる
+        let (a, b, c) = (s.center("p1/a"), s.center("p1/b"), s.center("p2/c"));
+        s.click(s.at(a));
+        s.with_shift(|s| s.click(s.at(b)));
+        assert_eq!(s.work().group(), ["a", "b"]);
+        assert!(s.work().editing.is_none());
+        s.send(vec![]);
+        assert!(s.find("フキダシ 2個").is_some(), "{:?}", s.texts);
+        s.with_shift(|s| s.click(s.at(c)));
+        s.with_shift(|s| s.click(s.at(b)));
+        assert_eq!(s.work().group(), ["a", "c"]);
+
+        // 1つをドラッグすると、選んだものが一緒に動く。1回で戻る
+        let before = [at(&work, 0), at(&work, 1), at(&work, 2)];
+        s.drag(a, [-11.0, 17.0]);
+        s.reread(1);
+        let moved = [0, 2].map(|i| [at(&work, i)[0] - before[i][0], at(&work, i)[1] - before[i][1]]);
+        assert!(moved.iter().all(|m| m[0] < -0.05 && m[1] > 0.03), "{moved:?}");
+        assert_eq!(at(&work, 1), before[1]);
+        assert_eq!(s.work().group(), ["a", "c"]);
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        s.reread(1);
+        assert_eq!(file(&work, 1), THREE);
+
+        // 囲んで足し、上をそろえる
+        s.with_shift(|s| s.drag([b[0] - 25.0, b[1] - 20.0], [30.0, 30.0]));
+        assert_eq!(s.work().group(), ["a", "c", "b"]);
+        s.push(icons::ALIGN_TOP);
+        s.reread(1);
+        let top = |s: &Screen, id: &str| page(&s.app, 1).rect_of(id).unwrap()[1];
+        let tops = ["p1/a", "p1/b", "p2/c"].map(|id| top(&s, id));
+        assert!(tops.iter().all(|t| (t - tops[0]).abs() < 0.2), "{tops:?}");
+
+        // 矢印キーと、消すのも、まとめて
+        let before = at(&work, 1);
+        s.key(Key::ArrowRight);
+        s.until(|a| a.work.as_ref().unwrap().nudge.is_none());
+        s.reread(1);
+        assert!(at(&work, 1)[0] > before[0] && read(&work, 1).balloons.len() == 3);
+        s.push("トゲ");
+        s.added();
+        assert_eq!(file(&work, 1).matches("shape = \"burst\"").count(), 3);
+        s.key(Key::Delete);
+        s.reread(1);
+        assert!(read(&work, 1).balloons.is_empty() && s.work().group().is_empty());
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        s.reread(1);
+        // 全部選ぶのと、選ぶのをやめる
+        s.key_with(Key::A, Modifiers::COMMAND);
+        assert_eq!(s.work().group().len(), 3);
+        s.key(Key::Escape);
+        assert!(s.work().group().is_empty());
+    }
+
+    #[test]
+    fn a_dragged_balloon_sticks_to_its_neighbors() {
+        let work = testing::Work::new("stick");
+        work.write("pages/001.toml", THREE);
+        let mut s = Screen::new(&work);
+        let (a, b) = (s.center("p1/a"), s.center("p1/b"));
+        // 左右の中央が、aとほぼそろう所まで
+        let by = [a[0] - b[0] + 0.6, 7.0];
+        let end = s.pull(b, by);
+        assert!(!s.work().stuck.is_empty());
+        s.button(end, false);
+        s.reread(1);
+        assert!((s.center("p1/b")[0] - a[0]).abs() < 0.11, "{:?} {a:?}", s.center("p1/b"));
+        // Ctrlを押している間は、吸い付かない
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        s.reread(1);
+        let end = s.pull(b, by);
+        s.send(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+        s.send(vec![Event::PointerMoved(end)]);
+        assert!(s.work().stuck.is_empty());
+        s.button(end, false);
+        s.send(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        s.reread(1);
+        assert!((s.center("p1/b")[0] - a[0] - 0.6).abs() < 0.2, "{:?} {a:?}", s.center("p1/b"));
+    }
+
+    #[test]
+    fn balloons_are_copied_to_another_page() {
+        let work = testing::Work::new("copy");
+        work.write("pages/001.toml", THREE);
+        let mut s = Screen::new(&work);
+        let (a, b) = (s.center("p1/a"), s.center("p1/b"));
+        // セリフの欄を選んでいても、文字を選んでいなければ、フキダシをコピーする
+        s.click(s.at(a));
+        s.send(vec![Event::Copy]);
+        s.key_with(Key::V, Modifiers::COMMAND);
+        s.added();
+        assert_eq!((read(&work, 1).balloons.len(), s.editing().id.as_str()), (4, "b1"));
+        assert!(read(&work, 1).balloons[1].text.contains("ああ"), "もとの次に入る");
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        s.reread(1);
+        assert_eq!(file(&work, 1), THREE);
+        // 欄で選んだ文字のコピーと、ふつうの文の貼り付けは、じゃましない
+        s.click(s.at(a));
+        s.send(vec![]);
+        s.key_with(Key::A, Modifiers::COMMAND);
+        s.send(vec![Event::Copy]);
+        s.send(vec![Event::Paste("やあ".into())]);
+        assert_eq!(s.editing().text, "やあ");
+        s.key_with(Key::S, Modifiers::COMMAND);
+        s.reread(1);
+
+        // 2つまとめて切り取り、次のページに貼る
+        s.click(s.at(a));
+        s.with_shift(|s| s.click(s.at(b)));
+        assert_eq!(s.work().group(), ["a", "b"]);
+        s.send(vec![Event::Cut]);
+        s.reread(1);
+        assert_eq!(read(&work, 1).balloons.len(), 1);
+        let ctx = s.ctx.clone();
+        s.app.work.as_mut().unwrap().select(&ctx, 2);
+        let text = group::copied(&ctx).unwrap().text();
+        s.send(vec![Event::Paste(text)]);
+        s.added();
+        let second = read(&work, 2);
+        assert_eq!(second.balloons.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["b1", "a", "b", "b2"]);
+        assert_eq!((second.balloons[1].text.as_str(), second.balloons[1].at), ("やあ", [0.7, 0.2]));
+        assert_eq!(s.work().group(), ["a", "b"]);
+
+        // 右クリックした所にも貼れる
+        let target = page(&s.app, 2).rect_of("p2").unwrap();
+        let to = [target[0] + 15.0, target[1] + 30.0];
+        s.click_with(s.at(to), PointerButton::Secondary);
+        s.push("ここにフキダシを貼り付ける");
+        s.added();
+        let pasted = s.work().group();
+        assert_eq!((read(&work, 2).balloons.len(), pasted.len()), (6, 2));
+        let inside = read(&work, 2).balloons.iter().filter(|b| pasted.contains(&b.id) && b.panel == "p2").count();
+        assert_eq!(inside, 2);
     }
 
     #[test]
@@ -3150,6 +3420,7 @@ mod tests {
         assert!(file(&work, 1).contains("wrap = 0"));
 
         // 名前を変えても、選んだままになる
+        (0..4).for_each(|_| s.scroll(120.0));
         let tag = s.texts.iter().filter(|t| t.0 == icons::TAG).map(|t| t.1);
         let tag = tag.max_by(|a, b| a.left().total_cmp(&b.left()));
         s.click(tag.unwrap().center());

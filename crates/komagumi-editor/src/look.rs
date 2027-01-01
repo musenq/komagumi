@@ -165,7 +165,8 @@ pub const SHAPES: [(Shape, &str, &str); 7] = [
 ];
 
 /// フキダシの形を、本物と同じ計算で描いて並べる。選んだ形を返す
-pub fn shapes(ui: &mut Ui, now: Shape) -> Option<Shape> {
+pub fn shapes(ui: &mut Ui, now: impl Into<Option<Shape>>) -> Option<Shape> {
+    let now = now.into();
     const SIZE: Vec2 = vec2(56.0, 54.0);
     /// 絵の中での、1mmの長さ
     const MM: f32 = 1.5;
@@ -174,8 +175,8 @@ pub fn shapes(ui: &mut Ui, now: Shape) -> Option<Shape> {
         ui.spacing_mut().item_spacing = Vec2::splat(4.0);
         for (shape, name, about) in SHAPES {
             let (rect, response) = ui.allocate_exact_size(SIZE, egui::Sense::click());
-            let visuals = ui.style().interact_selectable(&response, shape == now);
-            let fill = if shape == now { ui.visuals().selection.bg_fill } else { visuals.weak_bg_fill };
+            let visuals = ui.style().interact_selectable(&response, Some(shape) == now);
+            let fill = if Some(shape) == now { ui.visuals().selection.bg_fill } else { visuals.weak_bg_fill };
             let painter = ui.painter();
             painter.rect(rect, 6.0, fill, visuals.bg_stroke, egui::StrokeKind::Inside);
             let middle = rect.center_top() + vec2(0.0, 21.0);
@@ -194,7 +195,7 @@ pub fn shapes(ui: &mut Ui, now: Shape) -> Option<Shape> {
             let large = if shape == Shape::None { 20.0 } else { 9.0 };
             painter.text(middle, center, "あ", egui::FontId::proportional(large), ink);
             painter.text(rect.center_bottom() - vec2(0.0, 9.0), center, name, egui::FontId::proportional(11.0), ink);
-            if response.on_hover_text(about).clicked() && shape != now {
+            if response.on_hover_text(about).clicked() && Some(shape) != now {
                 chosen = Some(shape);
             }
         }

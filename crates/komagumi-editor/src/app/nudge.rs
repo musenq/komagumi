@@ -29,10 +29,14 @@ pub(super) struct Nudge {
 }
 
 impl Work {
-    /// 矢印キーで動かせるもの。フキダシか、自由な形のコマ
+    /// 矢印キーで動かせるもの。フキダシ（何個か選んであれば、全部）か、自由な形のコマ
     fn nudged(&self) -> Option<Grip> {
         if let Some(e) = self.editing.as_ref().filter(|e| e.page == self.selected) {
             return Some(Grip::Balloon(e.id.clone()));
+        }
+        let group = self.group();
+        if !group.is_empty() {
+            return Some(Grip::Group(group));
         }
         let id = self.picked_id()?;
         self.pages.get(&self.selected)?.placed.as_ref()?.0.polygon(id)?;
@@ -80,7 +84,7 @@ impl Work {
             let fresh = self.pages.get(&self.selected).filter(|s| s.fresh() && !s.stale);
             let sheet = started.or_else(|| Some(&fresh?.placed.as_ref()?.0));
             if let Some(drag) = sheet.and_then(|s| s.drag(&grip, [0.0; 2], by)) {
-                self.preview(drag.edit);
+                self.preview_all(drag.edits);
                 if let Some(n) = &mut self.nudge {
                     n.waiting = false;
                 }

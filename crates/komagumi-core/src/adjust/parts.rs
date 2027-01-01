@@ -255,7 +255,7 @@ impl Sheet {
     }
 
     /// `gone` が消えるか、つなげない形になるとき、残りのフキダシから、つなぐ指定を外す編集
-    fn disconnect(&self, gone: &[&str]) -> Vec<Edit> {
+    pub(super) fn disconnect(&self, gone: &[&str]) -> Vec<Edit> {
         let linked = |b: &&BalloonSpot| {
             !gone.contains(&b.id.as_str()) && b.connect_to.as_ref().is_some_and(|to| gone.contains(&to.as_str()))
         };
@@ -516,7 +516,7 @@ text = "い"
             // 幅は余白を除いた156mm、高さは上の余白と空きの合計
             let high = 14.0 + page.layout.top;
             let drag = sheet.drag(&Grip::Balloon("t1".into()), [0.0, 0.0], [15.6, high / 10.0]).unwrap();
-            let moved = read(&apply(&titled, &[drag.edit]).unwrap()).1.balloons[0].at;
+            let moved = read(&apply(&titled, &drag.edits).unwrap()).1.balloons[0].at;
             let from = page.balloons[0].at;
             assert!((moved[0] - from[0] - 0.1).abs() < 0.002 && (moved[1] - from[1] - 0.1).abs() < 0.002);
         }
@@ -676,7 +676,7 @@ id = "p4"
         let middle = [0, 1].map(|i| (inner.line[0][i] + inner.line[1][i]) / 2.0);
         assert_eq!(sheet.grab(middle, 1.0, None, None), Some(Grip::Border(inner.clone())));
         let drag = sheet.drag(&Grip::Border(inner.clone()), middle, [middle[0], middle[1] + 10.0]).unwrap();
-        let (moved, page, _) = read(&apply(TALL, &[drag.edit]).unwrap());
+        let (moved, page, _) = read(&apply(TALL, &drag.edits).unwrap());
         assert!((moved.border(&inner.place).unwrap().line[0][1] - inner.line[0][1] - 10.0).abs() < 0.2);
         assert_eq!(page.layout.rows[0].height, 2.0);
         for edit in [sheet.tilt_border(&inner.place, 5.0), sheet.space_border(&inner.place, 0.0)] {

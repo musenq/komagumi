@@ -235,7 +235,7 @@ text = "う"
         let grip = s.grab(from, 1.0, Some("b2"), None).unwrap();
         assert_eq!(grip, Grip::Size("b2".into(), 2));
         assert_ne!(s.grab(from, 1.0, None, None), Some(grip.clone()));
-        let edit = s.drag(&grip, from, [from[0] + 10.0, from[1] + 5.0]).unwrap().edit;
+        let edit = s.drag(&grip, from, [from[0] + 10.0, from[1] + 5.0]).unwrap().edits.remove(0);
         let new = sheet(&apply(PAGE, &[edit]).unwrap()).size_corners("b2").unwrap();
         for (a, b) in [(new[0], old[0]), (new[2], [from[0] + 10.0, from[1] + 5.0])] {
             assert!((a[0] - b[0]).abs() < 0.2 && (a[1] - b[1]).abs() < 0.2, "{a:?} {b:?}");

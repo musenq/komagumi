@@ -15,6 +15,8 @@ enum Step {
     Wheel(Pos2, Vec2),
     Text(String),
     Key(Key, Modifiers, bool),
+    /// 押したままにするキー。マウスの操作の間だけ使う
+    Hold(Modifiers),
     Drop(PathBuf),
     Wait,
     Shot(PathBuf),
@@ -34,12 +36,17 @@ impl DroppedFile for Dropped {
     }
 }
 
-pub struct Play(VecDeque<Step>);
+pub struct Play {
+    steps: VecDeque<Step>,
+    held: Modifiers,
+}
 
 impl Play {
-    /// 台本を読む。1行に1つ、`click X Y`、`right X Y`、`drag X Y X Y`、`move X Y`、`wheel X Y 量`、
+    /// 台本を読む。1行に1つ、`click X Y`、`right X Y`、`drag X Y X Y`、
+    /// `pull X Y X Y`（つかんで動かし、離さない）、`release X Y`、`move X Y`、`wheel X Y 量`、
     /// `text 文字`、`key Ctrl+Z`、`drop ファイル名`、`wait 回数`、
-    /// `shot ファイル名`
+    /// `shot ファイル名`。
+    /// マウスの操作は、`Shift+click X Y` のように、キーを押しながらにもできる
     pub fn read(script: &str) -> Result<Self, String> {
         let mut steps = VecDeque::new();
         for (i, line) in script.lines().enumerate() {
@@ -49,11 +56,11 @@ impl Play {
                 steps.extend(read);
             }
         }
-        Ok(Self(steps))
+        Ok(Self { steps, held: Modifiers::NONE })
     }
 
     pub fn done(&self) -> bool {
-        self.0.is_empty()
+        self.steps.is_empty()
     }
 
     /// 次の1つを入力に加える。画像に撮る番なら、保存先を返す
@@ -73,10 +80,10 @@ impl Play {
         });
         raw.focused = true;
         let at = |p: Pos2| (p.to_vec2() / pixels_per_point).to_pos2();
-        match self.0.pop_front()? {
+        match self.steps.pop_front()? {
             Step::Move(p) => raw.events.push(Event::PointerMoved(at(p))),
             Step::Button(p, button, pressed) => {
-                raw.events.push(Event::PointerButton { pos: at(p), button, pressed, modifiers: Modifiers::NONE });
+                raw.events.push(Event::PointerButton { pos: at(p), button, pressed, modifiers: self.held });
             }
             Step::Wheel(p, delta) => {
                 raw.events.push(Event::PointerMoved(at(p)));
@@ -85,7 +92,7 @@ impl Play {
                     delta,
                     phase: eframe::egui::TouchPhase::Move,
                     source: eframe::egui::MouseWheelSource::Wheel,
-                    modifiers: Modifiers::NONE,
+                    modifiers: self.held,
                 });
             }
             Step::Text(text) => raw.events.push(Event::Text(text)),
@@ -93,6 +100,10 @@ impl Play {
                 let held = if pressed { modifiers } else { Modifiers::NONE };
                 raw.events.push(Event::ModifiersChanged(held));
                 raw.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+            }
+            Step::Hold(modifiers) => {
+                self.held = modifiers;
+                raw.events.push(Event::ModifiersChanged(modifiers));
             }
             Step::Drop(path) => raw.dropped_files.push(Arc::new(Dropped(path))),
             Step::Wait => {}
@@ -102,9 +113,24 @@ impl Play {
     }
 }
 
+fn modifier(name: &str) -> Option<Modifiers> {
+    match name {
+        "Ctrl" => Some(Modifiers::CTRL | Modifiers::COMMAND),
+        "Shift" => Some(Modifiers::SHIFT),
+        "Alt" => Some(Modifiers::ALT),
+        _ => None,
+    }
+}
+
 /// 台本の1行
 fn one(line: &str) -> Option<Vec<Step>> {
     let (name, rest) = line.split_once(' ')?;
+    if let Some((held, name)) = name.split_once('+') {
+        let mut steps = vec![Step::Hold(modifier(held)?)];
+        steps.extend(one(&format!("{name} {rest}"))?);
+        steps.push(Step::Hold(Modifiers::NONE));
+        return Some(steps);
+    }
     let numbers: Vec<f32> = rest.split_whitespace().map_while(|n| n.parse().ok()).collect();
     let press = |p: Pos2, button| {
         vec![Step::Move(p), Step::Wait, Step::Button(p, button, true), Step::Button(p, button, false), Step::Wait]
@@ -114,11 +140,17 @@ fn one(line: &str) -> Option<Vec<Step>> {
         ("right", &[x, y]) => press(pos2(x, y), PointerButton::Secondary),
         ("move", &[x, y]) => vec![Step::Move(pos2(x, y)), Step::Wait],
         ("wheel", &[x, y, by]) => vec![Step::Wheel(pos2(x, y), vec2(0.0, by)), Step::Wait],
+        ("release", &[x, y]) => vec![Step::Button(pos2(x, y), PointerButton::Primary, false), Step::Wait],
         ("drag", &[x, y, to_x, to_y]) => {
+            let mut steps = one(&format!("pull {x} {y} {to_x} {to_y}"))?;
+            steps.extend(one(&format!("release {to_x} {to_y}"))?);
+            steps
+        }
+        ("pull", &[x, y, to_x, to_y]) => {
             let (from, to) = (pos2(x, y), pos2(to_x, to_y));
             let mut steps = vec![Step::Move(from), Step::Wait, Step::Button(from, PointerButton::Primary, true)];
             steps.extend((1..=12).map(|i| Step::Move(from.lerp(to, i as f32 / 12.0))));
-            steps.extend([Step::Wait, Step::Button(to, PointerButton::Primary, false), Step::Wait]);
+            steps.push(Step::Wait);
             steps
         }
         ("wait", &[times]) => vec![Step::Wait; times as usize],
@@ -128,10 +160,9 @@ fn one(line: &str) -> Option<Vec<Step>> {
         ("key", _) => {
             let (mut modifiers, mut key) = (Modifiers::NONE, None);
             for part in rest.split('+') {
-                match part {
-                    "Ctrl" => modifiers |= Modifiers::CTRL | Modifiers::COMMAND,
-                    "Shift" => modifiers |= Modifiers::SHIFT,
-                    name => key = Some(Key::from_name(name)?),
+                match modifier(part) {
+                    Some(held) => modifiers |= held,
+                    None => key = Some(Key::from_name(part)?),
                 }
             }
             let key = key?;
@@ -159,6 +190,21 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, Event::Key { key: Key::Z, modifiers, .. } if modifiers.ctrl)));
         assert!(!events.contains(&Event::PointerGone));
         assert_eq!(shots, [PathBuf::from("a.png")]);
+    }
+
+    #[test]
+    fn keys_are_held_while_the_mouse_is_used() {
+        let mut play = Play::read("Shift+click 10 20\nclick 10 20").unwrap();
+        let mut held = vec![];
+        while !play.done() {
+            let mut raw = RawInput::default();
+            play.feed(&mut raw, 1.0);
+            held.extend(raw.events.iter().filter_map(|e| match e {
+                Event::PointerButton { modifiers, .. } => Some(modifiers.shift),
+                _ => None,
+            }));
+        }
+        assert_eq!(held, [true, true, false, false]);
     }
 
     #[test]

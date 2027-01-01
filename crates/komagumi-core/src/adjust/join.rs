@@ -108,7 +108,7 @@ impl Sheet {
         }
         let by = height - height_at(line(&sheet)?, fold);
         if by.abs() > SAME {
-            sheet = sheet.with_edit(&sheet.move_border(sheet.border(&place)?, [0.0, by])?.edit)?;
+            sheet = sheet.with_edit(&sheet.move_border(sheet.border(&place)?, [0.0, by])?.edits[0])?;
         }
         Some(sheet)
     }

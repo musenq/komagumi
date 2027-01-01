@@ -1,11 +1,13 @@
 //! 選んだコマやフキダシを変える、足す、消す。
 
+use komagumi_core::adjust::{Copied, Onto};
 use komagumi_core::figure::Piece;
 use komagumi_core::fit::image_size;
 use komagumi_core::manuscript::{Cutout, Edge, Shape};
 use komagumi_core::templates;
 use serde_json::{Value, json};
 
+use super::group::Many;
 use super::*;
 use crate::look::{button, edges, icon, icons, section, shapes, toggled, tool};
 use crate::making;
@@ -56,6 +58,10 @@ pub(super) enum Act {
     Template(usize),
     /// 向かいのページのコマの絵の続きを、このページに描く
     Join(u32, String),
+    /// 何個かのフキダシに、同じことをする
+    Many(Vec<String>, Many),
+    /// コピーしたフキダシを貼り付ける
+    Paste(Copied, Onto),
 }
 
 /// 足したフキダシの、初めのセリフ
@@ -134,7 +140,7 @@ impl Work {
             return;
         };
         let base = base.clone();
-        let mut told = None;
+        let (mut told, mut several) = (None, vec![]);
         let (edits, added) = match &act {
             Act::Set(id, values) => {
                 // 人物を替えると、その顔を指すしっぽの相手がなくなる
@@ -147,18 +153,27 @@ impl Work {
                 let same = sheet.faces(panel).get(*face).is_some_and(|f| f.label == *label);
                 (same.then(|| sheet.remove_face(panel, *face)).flatten(), None)
             }
-            Act::Reshape(id, shape) => {
-                let mut values = vec![("shape", json!(shape.name()))];
-                if *shape == Shape::None {
-                    // 文字だけのものには、しっぽがない
-                    values.push(("tail_to", Value::Null));
-                } else if base.balloons.iter().any(|b| b.id == *id && b.angle != 0.0) {
-                    // 傾けられるのは、文字だけのとき
-                    values.push(("angle", Value::Null));
-                }
-                let mut edits = if shape.joins() { vec![] } else { sheet.separate(id) };
-                edits.push(set(id, values));
-                (Some(edits), None)
+            Act::Reshape(id, shape) => (Some(reshape(sheet, &base, id, *shape)), None),
+            Act::Many(ids, many) => {
+                let edits = match many {
+                    Many::Set(values) => Some(ids.iter().map(|id| set(id, values.clone())).collect()),
+                    Many::Reshape(shape) => Some(ids.iter().flat_map(|id| reshape(sheet, &base, id, *shape)).collect()),
+                    Many::Clip(clip) => Some(ids.iter().filter_map(|id| sheet.clip(id, *clip)).collect()),
+                    Many::Align(to) => sheet.align(ids, *to),
+                    Many::Distribute(across) => sheet.distribute(ids, *across),
+                    Many::Remove => Some(sheet.remove_balloons(ids)),
+                };
+                (edits.filter(|e: &Vec<Edit>| !e.is_empty()), None)
+            }
+            Act::Paste(copied, onto) => {
+                let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
+                let pasted = sheet.paste(copied, onto, styles);
+                pasted
+                    .map(|(edits, ids)| {
+                        several = ids;
+                        edits
+                    })
+                    .map_or((None, None), |edits| (Some(edits), None))
             }
             Act::Clip(id, clip) => (sheet.clip(id, *clip).map(|e| vec![e]), None),
             Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
@@ -244,6 +259,10 @@ impl Work {
                 self.picked = act_target(&act).map(|id| (page, id.to_owned()));
             }
             self.told = told;
+            if matches!(act, Act::Many(_, Many::Remove)) {
+                self.editing = None;
+                self.group.1.clear();
+            }
             if matches!(act, Act::Remove(_) | Act::Rename(..)) {
                 self.editing = None;
                 self.picked = None;
@@ -251,17 +270,22 @@ impl Work {
             }
             // すぐに書き換えられるように、足したフキダシの初めのセリフを選んでおく
             self.select_all = !matches!(act, Act::Rename(..) | Act::Join(..)) && added.is_some();
-            self.pick_later = added.map(|id| (page, id));
+            several.extend(added);
+            self.pick_later = (!several.is_empty()).then_some((page, several));
         }
     }
 
     /// 足したものが読み込まれたら、選ぶ
     pub(super) fn pick_added(&mut self, ctx: &egui::Context) {
-        let Some((page, id)) = &self.pick_later else { return };
-        let page = *page;
+        let Some((page, ids)) = self.pick_later.clone() else { return };
         let Some(state) = self.pages.get(&page).filter(|s| s.fresh()) else { return };
-        let target = state.marks.iter().map(|m| &m.target).find(|t| t.rsplit('/').next() == Some(id)).cloned();
+        let id = ids.first().map(String::as_str);
+        let target = state.marks.iter().map(|m| &m.target).find(|t| t.rsplit('/').next() == id).cloned();
         self.pick_later = None;
+        if ids.len() > 1 && page == self.selected {
+            self.choose_balloons(ctx, ids);
+            return;
+        }
         let Some(target) = target.filter(|_| page == self.selected) else { return };
         if target.contains('/') {
             self.edit(ctx, page, &target);
@@ -279,8 +303,12 @@ impl Work {
 
     /// つまみを動かしている間、絵で確かめる。離したら保存する
     pub(super) fn preview(&mut self, edit: Edit) {
+        self.preview_all(vec![edit]);
+    }
+
+    pub(super) fn preview_all(&mut self, edits: Vec<Edit>) {
         let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
-        let drag = Some(Drag { edit, by: [0.0; 2] });
+        let drag = Some(Drag { edits, by: [0.0; 2] });
         match self.moving.as_mut().filter(|m| m.held.is_none() && !m.saved) {
             Some(moving) => moving.drag = drag,
             None => {
@@ -293,12 +321,12 @@ impl Work {
     /// 確かめている途中の値
     pub(super) fn previewing(&self, id: &str, key: &str) -> Option<&Value> {
         let moving = self.moving.as_ref().filter(|m| m.page == self.selected)?;
-        match &moving.drag.as_ref()?.edit {
+        moving.drag.as_ref()?.edits.iter().find_map(|edit| match edit {
             Edit::Set { target, values } if target == id => {
                 values.get(key).or_else(|| values.get("cutout").and_then(|c| c.get(key)))
             }
             _ => None,
-        }
+        })
     }
 
     fn previewed(&self, id: &str, key: &str) -> Option<f32> {
@@ -511,6 +539,7 @@ impl Work {
             return;
         };
         let mut act = None;
+        ui.horizontal(|ui| self.copy_buttons(ui));
         section(ui, icons::SHAPES, "形");
         if let Some(shape) = shapes(ui, balloon.shape) {
             act = Some(Act::Reshape(id.clone(), shape));
@@ -669,6 +698,7 @@ impl Work {
             (icons::ARROWS_OUT_CARDINAL, "フキダシとコマの境界は、ドラッグで動かせます"),
             (icons::ANGLE, "コマの境界をクリックすると、角度と空白を変えられます"),
             (icons::CURSOR_CLICK, "右クリックすると、その場所に足したり、消したりできます"),
+            (icons::SELECTION_PLUS, "Shiftを押しながら、クリックするか、ドラッグで囲むと、フキダシを何個も選べます"),
             (
                 icons::ARROWS_OUT_CARDINAL,
                 "選んだフキダシをもう一度クリックすると、矢印キーで0.5mmずつ（Shiftで5mm）動かせます",
@@ -758,6 +788,21 @@ impl Work {
 }
 
 /// 書き換えるもののID
+/// 形を変える編集。つなげない形なら、つないだ相手から離す
+fn reshape(sheet: &Sheet, base: &Page, id: &str, shape: Shape) -> Vec<Edit> {
+    let mut values = vec![("shape", json!(shape.name()))];
+    if shape == Shape::None {
+        // 文字だけのものには、しっぽがない
+        values.push(("tail_to", Value::Null));
+    } else if base.balloons.iter().any(|b| b.id == id && b.angle != 0.0) {
+        // 傾けられるのは、文字だけのとき
+        values.push(("angle", Value::Null));
+    }
+    let mut edits = if shape.joins() { vec![] } else { sheet.separate(id) };
+    edits.push(set(id, values));
+    edits
+}
+
 fn act_target(act: &Act) -> Option<&str> {
     if let Act::Set(id, _) = act { Some(id) } else { None }
 }

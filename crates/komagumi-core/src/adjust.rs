@@ -2,8 +2,10 @@
 
 mod balloons;
 mod borders;
+mod copy;
 mod cut;
 mod faces;
+mod group;
 mod join;
 mod parts;
 mod pour;
@@ -23,8 +25,10 @@ use crate::layout::{Border, Line, Place, Point, Polygon, Slot, plan};
 use crate::manuscript::{Cutout, Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
 use crate::spread::Joint;
 
+pub use copy::{Copied, Onto};
 pub use cut::Cut;
 pub use faces::{Face, Hold};
+pub use group::Align;
 pub use parts::Added;
 
 /// 割合で書く値の桁。B5の幅で0.2mmほど
@@ -36,6 +40,8 @@ const MIN_PANEL: f32 = 10.0;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Grip {
     Balloon(String),
+    /// 選んである、何個かのフキダシ
+    Group(Vec<String>),
     /// しっぽの先
     Tail(String),
     /// フキダシの角。左上から時計回りに何番目か。大きさを変える
@@ -60,7 +66,7 @@ pub enum Grip {
 /// 動かした結果
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drag {
-    pub edit: Edit,
+    pub edits: Vec<Edit>,
     /// 実際に動く長さ（mm）。コマの境界は、コマがつぶれる手前で止まる
     pub by: Point,
 }
@@ -337,6 +343,7 @@ impl Sheet {
     pub fn drag(&self, grip: &Grip, from: Point, to: Point) -> Option<Drag> {
         let by = [to[0] - from[0], to[1] - from[1]];
         let edit = match grip {
+            Grip::Group(ids) => return Some(Drag { edits: self.shift_all(ids, by)?, by }),
             Grip::Balloon(id) => {
                 let b = self.balloon(id)?;
                 let center = [b.center[0] + by[0], b.center[1] + by[1]];
@@ -365,7 +372,7 @@ impl Sheet {
             Grip::Border(border) => return self.move_border(border, by),
             Grip::End(border, end) => Some(self.turn_border(border, *end, by)?),
         };
-        Some(Drag { edit: edit?, by })
+        Some(Drag { edits: vec![edit?], by })
     }
 
     fn tail_at(&self, b: &BalloonSpot, tip: Point) -> Option<Value> {
@@ -421,7 +428,7 @@ impl Sheet {
                 [moved, 0.0]
             }
         };
-        Some(Drag { edit: set("layout", [("rows", all)]), by: moved })
+        Some(Drag { edits: vec![set("layout", [("rows", all)])], by: moved })
     }
 }
 
@@ -559,7 +566,7 @@ text = "やあ"
         let from = [x + 2.0, y - 3.0];
         let grip = sheet.grab(from, 1.0, None, None).unwrap();
         assert_eq!(grip, Grip::Balloon("b1".into()));
-        let edit = sheet.drag(&grip, from, [from[0] - 12.5, from[1] + 20.0]).unwrap().edit;
+        let edit = sheet.drag(&grip, from, [from[0] - 12.5, from[1] + 20.0]).unwrap().edits.remove(0);
         let moved = apply(SOURCE, &[edit]).unwrap();
         // しっぽの先は動かない
         let (b, _) = placed(&moved);
@@ -575,7 +582,7 @@ text = "やあ"
         let left = a.panel(&a.balloons[0].panel).unwrap().shape.frame.bounds()[0];
         let [x, y] = a.balloons[0].center;
         // 左の枠に半分かかる所まで動かす
-        let moved = sheet.drag(&Grip::Balloon("b1".into()), [x, y], [left, y]).unwrap().edit;
+        let moved = sheet.drag(&Grip::Balloon("b1".into()), [x, y], [left, y]).unwrap().edits.remove(0);
         let source = apply(SOURCE, &[moved, sheet.clip("b1", true).unwrap()]).unwrap();
         let (_, sheet) = placed(&source);
         assert_eq!(sheet.clipped("b1"), Some(true));
@@ -594,7 +601,7 @@ text = "やあ"
         let grip = sheet.grab(tip, 1.0, Some("b1"), None).unwrap();
         assert_eq!(grip, Grip::Tail("b1".into()));
         let to = [tip[0] + 15.0, tip[1] - 4.0];
-        let (b, _) = placed(&apply(SOURCE, &[sheet.drag(&grip, tip, to).unwrap().edit]).unwrap());
+        let (b, _) = placed(&apply(SOURCE, &sheet.drag(&grip, tip, to).unwrap().edits).unwrap());
         close(b.balloons[0].tip.unwrap(), to);
         close(b.balloons[0].center, a.balloons[0].center);
     }
@@ -616,7 +623,8 @@ text = "やあ"
         let line = sheet.borders.iter().find(|b| b.place.between.is_none()).unwrap().line;
         let from = [(line[0][0] + line[1][0]) / 2.0, (line[0][1] + line[1][1]) / 2.0];
         let grip = sheet.grab(from, 1.0, None, None).unwrap();
-        let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0] + 9.0, from[1] - 15.0]).unwrap().edit]).unwrap();
+        let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0] + 9.0, from[1] - 15.0]).unwrap().edits.remove(0)])
+            .unwrap();
         assert!(moved.contains("# 上の段") && moved.contains("slant = 8"), "{moved}");
         let (b, _) = placed(&moved);
         let top = |a: &Arrangement| a.panel("p3").unwrap().shape.frame.bounds();
@@ -624,7 +632,8 @@ text = "やあ"
         assert!((top(&a)[3] - top(&b)[3]).abs() < 0.01);
         // どれだけ動かしても、コマはつぶれない
         for far in [-900.0, 900.0] {
-            let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0], from[1] + far]).unwrap().edit]).unwrap();
+            let moved =
+                apply(SOURCE, &[sheet.drag(&grip, from, [from[0], from[1] + far]).unwrap().edits.remove(0)]).unwrap();
             let (b, _) = placed(&moved);
             let heights = ["p1", "p3"].map(|id| b.panel(id).unwrap().shape.frame.bounds()).map(|f| f[3] - f[1]);
             assert!(heights.iter().all(|h| *h > MIN_PANEL - 0.5), "{heights:?}");
@@ -639,8 +648,9 @@ text = "やあ"
             let line = sheet.borders.iter().find(|b| b.place.between.is_some()).unwrap().line;
             let from = [line[0][0], (line[0][1] + line[1][1]) / 2.0];
             let grip = sheet.grab(from, 1.0, None, None).unwrap();
-            let (b, _) =
-                placed(&apply(&source, &[sheet.drag(&grip, from, [from[0] + 12.0, 0.0]).unwrap().edit]).unwrap());
+            let (b, _) = placed(
+                &apply(&source, &[sheet.drag(&grip, from, [from[0] + 12.0, 0.0]).unwrap().edits.remove(0)]).unwrap(),
+            );
             let side = |a: &Arrangement| {
                 let [p1, p2] = ["p1", "p2"].map(|id| a.panel(id).unwrap().shape.frame.bounds());
                 [p1[0], p2[2]]
@@ -668,7 +678,7 @@ text = "やあ"
     }
 
     fn written(drag: &Drag) -> Point {
-        let Edit::Set { values, .. } = &drag.edit else { panic!() };
+        let Edit::Set { values, .. } = &drag.edits[0] else { panic!() };
         [0, 1].map(|i| values["focus"][i].as_f64().unwrap() as f32)
     }
 
@@ -712,7 +722,8 @@ text = "やあ"
         let grip = s.grab(middle, 1.0, Some("p3"), None).unwrap();
         assert_eq!(grip, Grip::Cutout("p3".into()));
         let moved =
-            apply(&source, &[s.drag(&grip, middle, [middle[0] + 20.0, middle[1] - 50.0]).unwrap().edit]).unwrap();
+            apply(&source, &[s.drag(&grip, middle, [middle[0] + 20.0, middle[1] - 50.0]).unwrap().edits.remove(0)])
+                .unwrap();
         assert!(moved.contains("# 手前") && moved.contains("edges = [\"top\"]"), "{moved}");
         let s = sheet(&moved);
         let rect = s.cutout_rect("p3").unwrap();

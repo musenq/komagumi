@@ -306,7 +306,7 @@ text = "あ"
         assert!(!matches!(s.grab(old[0], 1.0, None, None), Some(Grip::Vertex(..))));
         let pull = |from: Point, by: Point| {
             let grip = s.grab(from, 1.0, Some(id), None).unwrap();
-            let edit = s.drag(&grip, from, [from[0] + by[0], from[1] + by[1]])?.edit;
+            let edit = s.drag(&grip, from, [from[0] + by[0], from[1] + by[1]])?.edits.remove(0);
             Some(read(&apply(&source, &[edit]).unwrap()).1.polygon(id).unwrap().to_vec())
         };
         assert_eq!(pull(old[2], [10.0, 20.0]).unwrap()[2], [130.0, 165.0]);

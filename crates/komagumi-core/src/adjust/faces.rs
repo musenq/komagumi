@@ -284,14 +284,14 @@ mod tests {
         assert_eq!(grip, Grip::Face("p2".into(), 0, Hold::Whole));
         assert_eq!(grab(&s, [drawn[0] + 10.0, drawn[1] + 12.0]), Grip::Image("p2".into()));
         let moved = s.drag(&grip, edge, [edge[0] + 10.0, edge[1] - 5.0]).unwrap();
-        let s2 = sheet(&apply(&source, &[moved.edit]).unwrap());
+        let s2 = sheet(&apply(&source, &moved.edits).unwrap());
         near(s2.faces("p2")[0].rect, [drawn[0] + 10.0, drawn[1] - 5.0, drawn[2] + 10.0, drawn[3] - 5.0]);
         let corner = [drawn[2], drawn[3]];
         let grip = grab(&s, corner);
         assert_eq!(grip, Grip::Face("p2".into(), 0, Hold::Corner(2)));
         let wide = s.drag(&grip, corner, [corner[0] + 6.0, corner[1] + 3.0]).unwrap();
         near(
-            sheet(&apply(&source, &[wide.edit]).unwrap()).faces("p2")[0].rect,
+            sheet(&apply(&source, &wide.edits).unwrap()).faces("p2")[0].rect,
             [drawn[0], drawn[1], drawn[2] + 6.0, drawn[3] + 3.0],
         );
         // 絵の端と、反対側の角で止まる

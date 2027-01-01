@@ -113,6 +113,10 @@ impl eframe::App for Window {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.app.show(ui, Some(frame));
+        if self.play.is_some() {
+            // 使っている人のクリップボードを、書き換えないようにする
+            ui.output_mut(|o| o.commands.retain(|c| !matches!(c, egui::OutputCommand::CopyText(_))));
+        }
         if let Some(path) = &self.shot {
             self.settled += u32::from(self.app.ready());
             if self.settled == 1
