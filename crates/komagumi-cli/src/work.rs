@@ -1,5 +1,6 @@
 //! コマンドとMCPで共通の仕事。結果は値で返し、表示は呼ぶ側に任せる。
 
+use komagumi_core::{tr, trf};
 use std::path::Path;
 
 use anyhow::{Context, bail};
@@ -36,7 +37,10 @@ pub fn open(at: At, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
     let project = at.project()?;
     let pages = if pages.is_empty() { project.page_numbers()? } else { pages };
     if pages.is_empty() {
-        bail!("pages フォルダにページがありません。追加するには komagumi add（MCPでは create_page）を使用してください");
+        bail!(tr!(
+            "pages フォルダにページがありません。追加するには komagumi add（MCPでは create_page）を使用してください",
+            "There are no pages in the pages folder. To add one, use komagumi add (create_page in MCP)"
+        ));
     }
     if let Some(&missing) = pages.iter().find(|&&n| !project.page_path(n).exists()) {
         return Err(project.no_page(missing).into());
@@ -46,7 +50,7 @@ pub fn open(at: At, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
 
 pub fn create_parent(path: &Path) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("{} を作れません", dir.display()))?;
+        std::fs::create_dir_all(dir).with_context(|| trf!("{} を作れません", "Cannot create {}", dir.display()))?;
     }
     Ok(())
 }
@@ -143,12 +147,16 @@ impl Drawing {
 /// 1ページずつの画像にする書き出し方。使えない組み合わせなら、直し方を返す
 pub fn image_kind(format: Format, dpi: Option<f32>, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
     if height.is_some() {
-        bail!("height は電子書籍（EPUB）専用オプションです。画像の解像度は dpi で指定してください");
+        bail!(tr!(
+            "height は電子書籍（EPUB）専用オプションです。画像の解像度は dpi で指定してください",
+            "height is only for e-books (EPUB). Set the image resolution with dpi"
+        ));
     }
     if lossless {
-        bail!(
-            "lossless はPDF・電子書籍専用オプションです。画像を無劣化で出力したい場合は png または webp を指定してください"
-        );
+        bail!(tr!(
+            "lossless はPDF・電子書籍専用オプションです。画像を無劣化で出力したい場合は png または webp を指定してください",
+            "lossless is only for PDFs and e-books. To export images without loss, use png or webp"
+        ));
     }
     Ok(Kind::Pages { format, dpi: dpi.unwrap_or(format.usual_dpi()) })
 }
@@ -167,14 +175,20 @@ pub fn printed(mut how: Export, bleed: bool, marks: bool, numbers: bool, tone: T
 pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
     if !epub {
         if height.is_some() {
-            bail!("height は電子書籍（EPUB）専用オプションです。何も書き出していません");
+            bail!(tr!(
+                "height は電子書籍（EPUB）専用オプションです。何も書き出していません",
+                "height is only for e-books (EPUB). Nothing was exported"
+            ));
         }
         return Ok(Kind::Pdf { lossless });
     }
     let height = height.unwrap_or(EPUB_HEIGHT);
     if !EPUB_HEIGHTS.contains(&height) {
         let (from, to) = (EPUB_HEIGHTS.start(), EPUB_HEIGHTS.end());
-        bail!("height は {from}〜{to}（px）の範囲で指定してください。何も書き出していません");
+        bail!(trf!(
+            "height は {from}〜{to}（px）の範囲で指定してください。何も書き出していません",
+            "height must be from {from} to {to} (px). Nothing was exported"
+        ));
     }
     Ok(Kind::Epub { height, lossless })
 }
@@ -182,7 +196,7 @@ pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Res
 /// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す
 pub fn export(at: At, pages: Vec<u32>, how: Export) -> anyhow::Result<Exported> {
     let (project, pages) = open(at, pages)?;
-    export::export(&project, &pages, &how, |_| true)?.context("書き出しを中止しました")
+    export::export(&project, &pages, &how, |_| true)?.context(tr!("書き出しを中止しました", "The export was canceled"))
 }
 
 impl From<ExportedPage> for PageReport {
@@ -228,7 +242,7 @@ pub fn book_view(root: &Path, source: &str) -> Value {
 
 pub fn read_book(root: &Path) -> anyhow::Result<String> {
     let path = root.join(BOOK_FILE);
-    std::fs::read_to_string(&path).with_context(|| format!("{} を読めません", path.display()))
+    std::fs::read_to_string(&path).with_context(|| trf!("{} を読めません", "Cannot read {}", path.display()))
 }
 
 /// ページを足す。中身を省くとひな形になる

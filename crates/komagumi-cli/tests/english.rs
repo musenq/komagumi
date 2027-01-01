@@ -1,10 +1,8 @@
-//! 英語化の進み具合を調べる。`cargo test -p komagumi-cli --test english -- --nocapture` で、残りの数を表示する。
+//! 画面とメッセージの文に、日本語と英語がそろっているかを調べる。日本語だけの文が増えると失敗する。
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-/// 英語化を終えたファイルかフォルダ。終えたら足す。ここにあるファイルに、日本語だけの文が増えると失敗する
-const FINISHED: [&str; 3] = ["komagumi-core/src/", "komagumi-editor/src/", "komagumi-render/src/"];
+use std::process::Command;
 
 /// 表示する文がないので、調べないファイル。言葉を選ぶ仕組みと、日本語の文字そのものを扱うもの
 const SKIPPED: [&str; 4] = [
@@ -106,14 +104,14 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn finished_files_have_both_languages() {
+fn every_text_has_both_languages() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = vec![];
     for name in ["komagumi-core", "komagumi-render", "komagumi-cli", "komagumi-editor"] {
         sources(&crates.join(name).join("src"), &mut files);
     }
     files.sort();
-    let (mut problems, mut finished, mut all) = (vec![], 0, 0);
+    let mut problems = vec![];
     for path in files {
         let name = path.strip_prefix(crates).unwrap().to_str().unwrap().replace('\\', "/");
         let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
@@ -121,11 +119,11 @@ fn finished_files_have_both_languages() {
         if SKIPPED.contains(&name.as_str()) || name.ends_with("testing.rs") {
             continue;
         }
-        let (mut left, mut before) = (vec![], String::new());
+        let mut before = String::new();
         for text in texts(&source) {
             let place = format!("{name}:{}", text.line);
             match text.spoken {
-                Some(0) => (finished, before) = (finished + 1, text.body),
+                Some(0) => before = text.body,
                 Some(_) => {
                     // 《》 や「」は、台本やルビの書き方として出てくる
                     if text.body.contains(|c| matches!(c, 'ぁ'..='ヿ' | '一'..='鿿') && c != '・') {
@@ -140,19 +138,12 @@ fn finished_files_have_both_languages() {
                     }
                 }
                 None if japanese(&text.body) && !text.kept => {
-                    left.push(format!("{place}: 英語がありません: {}", text.body));
+                    problems.push(format!("{place}: 英語がありません: {}", text.body));
                 }
                 None => {}
             }
         }
-        all += left.len();
-        if FINISHED.iter().any(|f| name.starts_with(f)) {
-            problems.extend(left);
-        } else if !left.is_empty() {
-            println!("残り {:>4}  {name}", left.len());
-        }
     }
-    println!("英語あり {finished}、残り {all}");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -170,4 +161,54 @@ fn missing_english_is_noticed() {
     let seen: Vec<_> = found.iter().map(|t| (t.body.as_str(), t.kept)).collect();
     assert_eq!(seen, [("一", true), ("二\"三", true), ("四", false)]);
     assert_eq!(values("{{a}} {n:.1} {}"), BTreeSet::from(["0".into(), "n".into()]));
+}
+
+/// 英語で動かしたときの、標準出力とエラー
+fn said(dir: &Path, args: &[&str]) -> String {
+    let done = Command::new(env!("CARGO_BIN_EXE_komagumi"))
+        .args(args)
+        .current_dir(dir)
+        .env("KOMAGUMI_LANG", "en")
+        .output()
+        .unwrap();
+    [done.stdout, done.stderr].map(|b| String::from_utf8(b).unwrap()).concat()
+}
+
+/// ヘルプの文は属性に書くので、説明のコメントのまま残っていても、ここで見つかる
+#[test]
+fn help_and_answers_are_in_english() {
+    let root = std::env::temp_dir().join(format!("komagumi-cli-english-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let help = said(&root, &["--help"]);
+    let list = help.split("Commands:\n").nth(1).unwrap().split("\n\n").next().unwrap();
+    let commands: Vec<_> = list.lines().filter_map(|l| l.split_whitespace().next()).collect();
+    assert!(commands.contains(&"render") && commands.len() > 15, "{commands:?}");
+    for command in commands.iter().filter(|c| **c != "help") {
+        let help = said(&root, &[command, "--help"]);
+        assert!(help.contains("Usage:") && !japanese(&help), "{help}");
+    }
+    assert!(!japanese(&help), "{help}");
+
+    // 言葉を省くと、画面と同じ英語の作品になる
+    assert!(said(&root, &["new", "."]).starts_with("Created a project"));
+    for args in [
+        &["show", "1"][..],
+        &["lines"],
+        &["replace", "dialogue", "words"],
+        &["undo"],
+        &["redo"],
+        &["add"],
+        &["move", "2", "1"],
+        &["undo", "pages"],
+        &["history"],
+        &["protect", "1"],
+        &["remove", "1"],
+        &["check", "--print"],
+        &["export", "--format", "png", "--output", "a.png"],
+        &["render", "9"],
+    ] {
+        let text = said(&root, args);
+        assert!(!text.is_empty() && !japanese(&text), "{args:?}: {text}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }

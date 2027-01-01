@@ -17,12 +17,18 @@ struct Client {
 impl Client {
     /// 空の作品フォルダでサーバーを始める
     fn new(name: &str) -> Self {
+        Self::speaking(name, "ja")
+    }
+
+    /// 説明と答えの言葉を選んで始める
+    fn speaking(name: &str, language: &str) -> Self {
         let root = std::env::temp_dir().join(format!("komagumi-mcp-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_komagumi"))
             .arg("-p")
             .arg(&root)
             .arg("mcp")
+            .env("KOMAGUMI_LANG", language)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -403,7 +409,8 @@ fn mistakes_come_back_as_text_the_ai_can_read() {
     assert!(c.fails("get_page", json!({ "page": 9 })).contains("009.toml"));
     assert!(c.fails("get_page", json!({ "pages": 1 })).contains("pages"));
     let apply = json!({ "page": 1, "version": "x", "edits": [{ "op": "delete", "target": "b1" }] });
-    assert!(c.fails("apply_edits", apply).contains("remove"));
+    let refused = c.fails("apply_edits", apply);
+    assert!(refused.starts_with("引数が正しくありません") && refused.contains("remove"), "{refused}");
 
     // 組めない原稿でも、直せるように中身を返す
     std::fs::write(c.page(), "schema = 1\nなに\n").unwrap();
@@ -642,4 +649,23 @@ fn a_work_is_translated_with_tools_alone() {
     let out = c.ok("export", json!({ "format": "epub", "edition": "en" }));
     assert!(out.to_string().replace("\\\\", "/").contains("out/en/book.epub"), "{out}");
     assert!(c.root.join("out/en/book.epub").is_file());
+}
+
+#[test]
+fn tools_are_described_in_english() {
+    let japanese = |text: &str| text.contains(|c| matches!(c, 'ぁ'..='ヿ' | '一'..='鿿'));
+    let mut client = Client::speaking("in-english", "en");
+    let tools = client.request("tools/list", json!({}))["result"]["tools"].take();
+    for tool in tools.as_array().unwrap() {
+        assert!(tool["annotations"]["title"].is_string(), "名前がない: {}", tool["name"]);
+        assert!(!japanese(&tool.to_string()), "{tool}");
+    }
+    let resources = client.request("resources/list", json!({})).to_string();
+    assert!(!japanese(&resources), "{resources}");
+    // 言葉を省くと、説明と同じ英語の作品になる
+    client.ok("create_project", json!({}));
+    let book = client.ok("get_book", json!({}));
+    assert!(book["source"].as_str().unwrap().contains("language = \"en\""), "{book}");
+    let refused = client.fails("apply_edits", json!({ "page": 1, "edits": [] }));
+    assert!(refused.starts_with("The arguments are not valid") && !japanese(&refused), "{refused}");
 }

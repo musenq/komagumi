@@ -14,17 +14,26 @@ use crate::history::{self, Target as Place};
 use crate::manuscript::{BOOK_FILE, Book, Language, Project, inside, parse_book, read};
 use crate::{Error, Result};
 
-/// `komagumi.toml` の編集命令。`target` は `book`（作品名）、`page`、`styles.名前` か、英語版の `en`、`en.styles.名前`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "lowercase")]
+#[schemars(description = tr!(
+    "`komagumi.toml` の編集命令。`target` は `book`（作品名）、`page`、`styles.名前` か、英語版の `en`、`en.styles.名前`",
+    "An edit command for `komagumi.toml`. `target` is `book` (the title), `page`, `styles.<name>`, or, for the English edition, `en` or `en.styles.<name>`"
+))]
 pub enum BookEdit {
-    /// 項目を書き換える。`null` にすると消えて、標準の値に戻る。ない書体スタイルを指定すると、新しく作る
+    #[schemars(description = tr!(
+        "項目を書き換える。`null` にすると消えて、標準の値に戻る。ない書体スタイルを指定すると、新しく作る",
+        "Changes keys. `null` removes a key and returns it to the default. A style that does not exist is created"
+    ))]
     Set {
         target: String,
         #[serde(flatten)]
         values: Map<String, Json>,
     },
-    /// 書体スタイルを消す。使っているフキダシがあると失敗する。`en` なら、英語版の設定を消す（訳したセリフは残る）
+    #[schemars(description = tr!(
+        "書体スタイルを消す。使っているフキダシがあると失敗する。`en` なら、英語版の設定を消す（訳したセリフは残る）",
+        "Removes a style. Fails if a balloon uses it. With `en`, removes the settings of the English edition (the translated text stays)"
+    ))]
     Remove { target: String },
 }
 

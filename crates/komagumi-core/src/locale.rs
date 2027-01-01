@@ -22,6 +22,11 @@ pub fn english() -> bool {
     HERE.get().unwrap_or_else(|| ENGLISH.load(Ordering::Relaxed))
 }
 
+/// 今の言葉。新しい作品の言葉の、はじめの値にも使う
+pub fn language() -> Language {
+    if english() { Language::En } else { Language::Ja }
+}
+
 /// 全体の言葉を決める
 pub fn speak(language: Language) {
     ENGLISH.store(language == Language::En, Ordering::Relaxed);

@@ -88,14 +88,14 @@ pub struct StyleEdition {
     pub emphasis: Option<FacePart>,
 }
 
-/// 作品の言語
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(description = tr!("作品の言語", "Language of the project"))]
 pub enum Language {
-    /// 日本語
+    #[schemars(description = tr!("日本語", "Japanese"))]
     #[default]
     Ja,
-    /// 英語
+    #[schemars(description = tr!("英語", "English"))]
     En,
 }
 
@@ -172,9 +172,9 @@ impl PageSetup {
     }
 }
 
-/// 見開きの左右
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(description = tr!("見開きの左右", "Left or right side of a spread"))]
 pub enum Side {
     Left,
     Right,

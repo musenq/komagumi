@@ -14,17 +14,23 @@ use crate::manuscript::{Language, read};
 use crate::protect::unlocked;
 use crate::{Error, Project, Result};
 
-/// 編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "lowercase")]
+#[schemars(description = tr!(
+    "編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`",
+    "An edit command. `target` is the ID of an item (the form `p1/b1` also works) or `layout`"
+))]
 pub enum Edit {
-    /// 項目を書き換える。`null` にすると消す
+    #[schemars(description = tr!("項目を書き換える。`null` にすると消す", "Changes keys. `null` removes a key"))]
     Set {
         target: String,
         #[serde(flatten)]
         values: Map<String, Json>,
     },
-    /// コマ（`panel`）かフキダシ（`balloon`）を1つ足す。場所を省くと最後に入る
+    #[schemars(description = tr!(
+        "コマ（`panel`）かフキダシ（`balloon`）を1つ足す。場所を省くと最後に入る",
+        "Adds one panel (`panel`) or balloon (`balloon`). It goes at the end if no place is given"
+    ))]
     Add {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         panel: Option<Map<String, Json>>,
@@ -35,7 +41,10 @@ pub enum Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
     },
-    /// 書く順を変える。フキダシは後のものほど上に描かれる
+    #[schemars(description = tr!(
+        "書く順を変える。フキダシは後のものほど上に描かれる",
+        "Changes the order in the manuscript. Later balloons are drawn in front"
+    ))]
     Move {
         target: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,7 +52,7 @@ pub enum Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
     },
-    /// コマかフキダシを消す
+    #[schemars(description = tr!("コマかフキダシを消す", "Removes a panel or a balloon"))]
     Remove { target: String },
 }
 
