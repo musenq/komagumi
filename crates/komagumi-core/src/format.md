@@ -159,7 +159,7 @@ page_number = { start = 1, position = "outer", style = "number" }
 
 ### 電子書籍の表紙と目次
 
-`komagumi export --format epub` で、ストアに出せる固定レイアウトの電子書籍（EPUB）を `out/book.epub` に作る。作品名は必ず要る。
+`komagumi export --format epub` で、ストアに出せる固定レイアウトの電子書籍（EPUB）を `out/book.epub` に作る。EPUBCheckではエラー0件。Kindle Previewerや読むアプリで開くことは未確認。作品名は必ず要る。
 
 - 表紙は、1枚だけで見せる最初のページ。何も書かなければ1ページ目が表紙になる。1ページ目から話が始まる作品では、別に用意した絵を、`komagumi.toml` の一番上（`[page]` より前）に `cover = "assets/cover.png"` と書く。絵は切らずにページの大きさに合わせ、縦横の比が違えば端に余白を付ける
 - 目次には、話が始まるページの `[layout]` に書いた `chapter = "第1話"` が並ぶ
@@ -499,7 +499,7 @@ text = "駅前に新しいお店ができたの"
 3. 顔や手が隠れていたら `at` を動かす。人物が切れていたら `focus` と `zoom` を変える
 4. ページが2つ以上あれば、`komagumi overview` で全ページを見開きの形に並べ、流れを見る。`overview 2 3` のように絞ると大きく写る。`--first-side right` か `left` で、1ページ目を置く側を変えて見られる
 5. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
-6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる。`--format psd` は、絵、枠線、フキダシ、文字のレイヤーが分かれたPSDで、CLIP STUDIO PAINTなどで仕上げの加筆ができる（文字も絵になる）。印刷所に出すなら `komagumi export --for print-mono` か `print-color`、Amazonのペーパーバックなら `--for kdp`
+6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる。`--format psd` は、絵、枠線、フキダシ、文字のレイヤーが分かれたPSDで、CLIP STUDIO PAINTなどで仕上げの加筆をするためのもの（文字も絵になる。お絵描きソフトで開くことは未確認）。印刷所に出すなら `komagumi export --for print-mono` か `print-color`、Amazonのペーパーバックなら `--for kdp`
 
 「印刷用の注意」は、`komagumi check --print`（MCPの `check` では `print: true`）と、印刷用に書き出すときにだけ出る。紙の本にしないなら気にしなくてよい。
 
