@@ -4,17 +4,26 @@ AIと人が同じ原稿ファイルを扱えるマンガ組版ツールです。
 
 ![見本ページ](examples/sample/preview.png)
 
-原稿はシンプルな[TOMLファイル](examples/sample/pages/001.toml)で管理します。Claude CodeなどのAIクライアントが原稿を直接編集・描画し、出力画像を確認しながらレイアウトを調整できます。
+原稿はシンプルな[TOMLファイル](examples/sample/pages/001.toml)で管理します。Claude Code・Codex・AntigravityなどのAIクライアントが原稿を直接編集・描画し、出力画像を確認しながらレイアウトを調整できます。
 
 初めて使う方は[マニュアル](docs/manual.md)をご覧ください。インストールから最初の1ページの作成、AIとの連携、書き出しまでを順に解説しています。
 
 ## インストール
 
-[Node.js](https://nodejs.org/)があれば、Claude Codeへの導入は作品フォルダで次の1行を実行するだけです。
+[Node.js](https://nodejs.org/)があれば、お使いのAIクライアントに合わせて1行を実行するだけで導入できます。
 
 ```sh
+# Claude Code（作品フォルダで実行）
 claude mcp add komagumi -- npx -y komagumi@latest mcp
+
+# Codex
+codex mcp add komagumi -- npx -y komagumi@latest mcp
+
+# Antigravity（作品フォルダのパスを指定）
+agy mcp add komagumi -- npx -y komagumi@latest -p /path/to/my-manga mcp
 ```
+
+設定ファイルで登録する方法など、詳しくは[マニュアルの「MCPサーバーを接続する」](docs/manual.md#mcpサーバーを接続する)を参照してください。
 
 `komagumi` コマンドは `npm install -g komagumi` で導入できます。npmで入るのはコマンドとMCPサーバーです（Windows x64・macOS・Linux x64）。
 
@@ -56,7 +65,7 @@ komagumi schema page                        # 原稿フォーマットのJSON Sc
 
 ## AIクライアントとの連携（MCP）
 
-`komagumi -p <作品フォルダ> mcp` を実行すると、標準入出力（stdio）ベースのMCPサーバーとして動作します。Claude Codeでは次のように登録します。
+`komagumi -p <作品フォルダ> mcp` を実行すると、標準入出力（stdio）ベースのMCPサーバーとして動作します。インストール済みの `komagumi` は次のように登録します。Codexでは `claude` を `codex` に、Antigravityでは `agy` に置き換えてください。
 
 ```sh
 claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
@@ -75,7 +84,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 }
 ```
 
-インストールせずにnpmから使う場合は、`komagumi` の代わりに `npx -y komagumi@latest` を指定します。`-p` を省くと、Claude Codeで開いているフォルダが対象になります。
+インストールせずにnpmから使う場合は、`komagumi` の代わりに `npx -y komagumi@latest` を指定します。`-p` を省くと、Claude CodeとCodexでは開いているフォルダが対象になります。Antigravityでは必ず `-p` を指定してください。
 
 登録すると、「1ページ目の3コマ目をもっと大きくして」といった自然言語で指示を出せます。komagumiが読み書きするのは指定した作品フォルダ内のみです（フォントファイルに限り、`komagumi.toml` に直接記述すれば外部パスも利用できます）。
 

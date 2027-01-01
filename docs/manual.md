@@ -246,33 +246,78 @@ at = [0.12, 0.30]
 
 ### MCPサーバーを接続する
 
-MCP（Model Context Protocol）に対応したAIクライアントから利用できます。
+MCP（Model Context Protocol）に対応したAIクライアントから利用できます。お使いのクライアントの手順に沿って登録してください。
 
-**Claude Code の場合**、[Node.js](https://nodejs.org/)があれば、作品フォルダで次の1行を実行するだけで接続できます。`komagumi` を先にインストールしておく必要はありません。
+[Node.js](https://nodejs.org/)があれば、以下の1行を実行するだけで登録できます。`komagumi` を先にインストールしておく必要はなく、起動するたびに最新版を確認します。
+
+#### Claude Code
+
+作品フォルダで次を実行します。
 
 ```sh
 claude mcp add komagumi -- npx -y komagumi@latest mcp
 ```
 
-操作の対象は、Claude Codeで開いているフォルダです。起動するたびに最新版を確認します。
+操作の対象は、Claude Codeで開いているフォルダです。登録は作品フォルダごとに行います。
 
-インストール済みの `komagumi` を使う場合は、作品フォルダ直下に `.mcp.json` を作成して次のように記述します（`/path/to/my-manga` は実際の作品フォルダのパスに置き換えてください）。
+#### Codex
+
+次を1回実行します。
+
+```sh
+codex mcp add komagumi -- npx -y komagumi@latest mcp
+```
+
+操作の対象は、Codexで開いているフォルダです。登録はすべてのフォルダで共通なので、別の作品でもそのまま使えます。Codexを作品フォルダで起動し、`/mcp` と入力して `komagumi` が表示されれば接続できています。
+
+#### Antigravity
+
+`/path/to/my-manga` を実際の作品フォルダのパスに置き換えて、次を実行します。
+
+```sh
+agy mcp add komagumi -- npx -y komagumi@latest -p /path/to/my-manga mcp
+```
+
+Antigravityでは、開いているフォルダが操作の対象になるとは限らないため、必ず `-p` で作品フォルダを指定してください。別の作品に切り替えるときは、パスを変えてもう一度実行すると登録が置き換わります。
+
+`agy` コマンドを使わない場合は、設定ファイル `mcp_config.json` に次のように記述します。
 
 ```json
 {
   "mcpServers": {
     "komagumi": {
-      "command": "komagumi",
-      "args": ["-p", "/path/to/my-manga", "mcp"]
+      "command": "npx",
+      "args": ["-y", "komagumi@latest", "-p", "/path/to/my-manga", "mcp"]
     }
   }
 }
 ```
 
-- Windowsのパスは `C:\\Users\\name\\my-manga` のようにバックスラッシュを二重にします
-- Claude Codeで作品フォルダを開いて新しい会話を開始し、`komagumi` ツールの使用許可を求められたら承認します
+設定ファイルは次の手順で開けます。すでに他のサーバーが登録されている場合は、`mcpServers` の中に `komagumi` の項目だけを追加してください。
 
-**その他のMCP対応クライアントの場合**も、各クライアントのMCPサーバー設定に同じ内容を記述してください。
+- **Antigravity（アプリ）**：「MCP Servers」の見出しにある「Copy Config File Path」でファイルの場所をコピーして開きます
+- **Antigravity IDE**：エージェントパネル上部の「…」から「MCP Servers」→「Manage MCP Servers」→「View raw config」を選びます
+
+作品ごとに設定を分けたい場合は、同じ内容を作品フォルダ内の `.agents/mcp_config.json` に保存します。この設定は、Antigravityでそのフォルダを信頼すると有効になります。
+
+#### その他のクライアント
+
+各クライアントのMCPサーバー設定に、Antigravityの `mcp_config.json` と同じ内容を記述してください。ファイルの場所や書き方は、クライアントの説明を確認してください。
+
+#### インストール済みの komagumi を使う場合
+
+Node.jsを使わない場合は、上の各コマンドの `npx -y komagumi@latest` を `komagumi` に置き換えます。たとえばCodexでは次のようになります。
+
+```sh
+codex mcp add komagumi -- komagumi mcp
+```
+
+設定ファイルに記述する場合は、`command` を `komagumi`、`args` を `["-p", "/path/to/my-manga", "mcp"]` にします。Claude Codeでは、作品フォルダ直下の `.mcp.json` に記述できます。
+
+#### 登録したあと
+
+- 新しい会話を開始し、`komagumi` ツールの使用許可を求められたら承認します
+- 設定ファイル（JSON）に書くWindowsのパスは、`C:\\Users\\name\\my-manga` のようにバックスラッシュを二重にします。コマンドで登録する場合は二重にする必要はありません
 
 ### 指示の例
 
@@ -609,3 +654,4 @@ komagumi render 1 --ids --grid
 | 出力PDFのファイルサイズが大きい | `--lossless` を付けている場合は外してください。それでも大きい場合は元イラストの解像度を下げてください |
 | AIクライアントがkomagumiに接続できない | MCP設定の `command` に `komagumi` のフルパスを指定してください（macOS/Linuxは `which komagumi`、Windowsは `where.exe komagumi` で確認） |
 | AIがkomagumiのMCPツールを使ってくれない | 新しい会話を開始して「komagumiのMCPツールを使って」と明示してください。それでも反応しない場合は設定ファイル内の作品フォルダパスを確認してください |
+| AIが別のフォルダを操作している、作品が見つからないと言われる | 登録時の `mcp` の前に `-p <作品フォルダ>` を付けて、対象のフォルダを指定してください。Antigravityでは必ず指定が必要です |
