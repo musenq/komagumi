@@ -5,6 +5,7 @@ mod chase;
 mod output;
 mod pages;
 mod parts;
+mod setup;
 mod tools;
 
 use std::collections::BTreeMap;
@@ -122,6 +123,10 @@ struct Work {
     show_result: bool,
     /// ページの並びの、戻せる変更
     order: Neighbors,
+    /// 右の欄に出している、作品全体の設定
+    settings: Option<setup::Settings>,
+    /// 作品全体の設定の、戻せる変更
+    book_steps: Neighbors,
     /// AIがしている操作
     activity: Option<Activity>,
     chase: chase::Chase,
@@ -220,6 +225,8 @@ impl App {
             select_all: false,
             show_result: false,
             order: Neighbors::default(),
+            settings: None,
+            book_steps: Neighbors::default(),
             activity: None,
             chase: chase::Chase::new(follow),
             notice: None,
@@ -361,6 +368,13 @@ impl App {
         }
     }
 
+    /// 作品全体の設定を開く（動作の確認用）
+    pub fn set_up(&mut self, ctx: &egui::Context, style: Option<&str>) {
+        if let Some(work) = &mut self.work {
+            work.open_settings(ctx, style);
+        }
+    }
+
     /// 検査結果を押したときと同じように選ぶ（動作の確認用）
     pub fn pick(&mut self, ctx: &egui::Context, page: u32, target: &str) {
         if let Some(work) = &mut self.work {
@@ -418,8 +432,17 @@ impl Work {
             .default_size(LIST)
             .size_range(LIST_RANGE[0]..=LIST_RANGE[1])
             .show(ui, |ui| self.list(ui));
+        // ページの上や検査結果で何かを選んだら、そちらを出す
+        if self.settings.is_some() && (self.picked.is_some() || self.edge.is_some()) {
+            self.close_settings();
+        }
         egui::Panel::right("text").resizable(true).default_size(280.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.words(ui, ime, window));
+            let setting = self.settings.is_some();
+            // 設定と、選んだものの欄で、スクロールの位置を分ける
+            egui::ScrollArea::vertical()
+                .id_salt(setting)
+                .auto_shrink(false)
+                .show(ui, |ui| if setting { self.setup(ui, ime, window) } else { self.words(ui, ime, window) });
         });
         if self.folded {
             egui::Panel::bottom("check-folded").resizable(false).show(ui, |ui| self.results_bar(ui));
@@ -473,7 +496,7 @@ impl Work {
                         let near = book.pages.iter().min_by_key(|n| n.abs_diff(self.selected));
                         self.go(near.copied().unwrap_or_default());
                     }
-                    self.book = Some(book);
+                    self.book = Some(*book);
                 }
                 Update::Page(page) => {
                     self.receive_page(ctx, *page);
@@ -488,6 +511,7 @@ impl Work {
                     }
                 }
                 Update::Order(order) => self.order = order,
+                Update::Setting(steps) => self.book_steps = steps,
                 Update::Activity(activity) => {
                     self.chase.notice(activity.as_ref());
                     self.activity = activity;
@@ -567,6 +591,7 @@ impl Work {
 
     /// 保存する。保存できず、決めてもらうことが残ったら `false`
     fn save(&mut self, ctx: &egui::Context) -> bool {
+        self.save_title();
         let Some(editing) = &mut self.editing else { return true };
         if !editing.dirty() && editing.problem.is_none() {
             return true;
@@ -728,12 +753,18 @@ impl Work {
         }
     }
 
-    /// 見ているページを、AIの編集も含めて1つ戻すか、やり直す
+    /// 見ているページを、AIの編集も含めて1つ戻すか、やり直す。設定を開いていれば、設定のほうを戻す
     fn travel(&mut self, ctx: &egui::Context, step: Step) {
         if !self.save(ctx) {
             return;
         }
         self.moving = None;
+        if self.settings.is_some() {
+            let done = history::travel(&self.root, Target::Book, None, step);
+            self.notice = done.err().map(|e| e.to_string());
+            self.reread_book();
+            return;
+        }
         let done = history::travel(&self.root, Target::Page(self.selected), None, step);
         self.notice = done.err().map(|e| e.to_string());
         self.rescan(self.selected);
@@ -809,7 +840,8 @@ impl Work {
         // 書きかけがあるうちは、打った文字を欄の中で戻す。なければページの編集を戻す
         let (undo, redo) = match self.editing.as_ref().filter(|e| ctx.memory(|m| m.has_focus(field(e)))) {
             Some(e) => (!e.dirty(), !e.dirty() && !can_retype(ctx, e)),
-            None => (true, true),
+            // 設定の名前や数を打っている間は、その欄の中で戻す
+            None => [!(self.settings.is_some() && ctx.egui_wants_keyboard_input()); 2].into(),
         };
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
         if self.moving.as_ref().is_some_and(|m| m.trial().is_some()) && key(Modifiers::NONE, Key::Escape) {
@@ -2452,5 +2484,122 @@ mod tests {
             assert!(root_of(&sample.join(inside)).join(BOOK_FILE).exists(), "{inside}");
         }
         assert_eq!(root_of(Path::new("/ない/フォルダ")).file_name().unwrap(), "フォルダ");
+    }
+
+    #[test]
+    fn settings_of_the_whole_work_are_changed() {
+        let work = testing::Work::new("settings");
+        let mut s = Screen::new(&work);
+        let book = || std::fs::read_to_string(work.0.join(BOOK_FILE)).unwrap();
+        let first = book();
+        s.edit(1, "p1/b1");
+        s.push("作品の設定");
+        assert!(s.work().settings.is_some() && s.work().editing.is_none());
+        s.push("B5（雑誌、同人誌）");
+        s.push("A5");
+        s.reread_all();
+        assert!(book().contains("size = [148, 210]"), "{}", book());
+        for n in [1, 2] {
+            assert_eq!(page(&s.app, n).size, [148.0, 210.0]);
+            assert!(page(&s.app, n).changes.is_empty(), "自分で変えたものは強調しない");
+        }
+        // 数は、ドラッグを離したときに保存する
+        s.send(vec![]);
+        let from = s.find("14").unwrap().center();
+        s.send(vec![Event::PointerMoved(from)]);
+        s.button(from, true);
+        for i in 1..=4 {
+            s.send(vec![Event::PointerMoved(from + vec2(i as f32 * 5.0, 0.0))]);
+        }
+        assert!(!book().contains("margin"), "{}", book());
+        s.button(from + vec2(20.0, 0.0), false);
+        s.reread_all();
+        let margin = s.work().book.as_ref().unwrap().setting.as_ref().unwrap().book.page.margin;
+        assert!(margin.top > 14.0 && margin.bottom == 14.0, "{margin:?} {}", book());
+
+        // 設定を開いている間は、設定を戻す
+        for _ in 0..2 {
+            s.key_with(Key::Z, Modifiers::COMMAND);
+            s.reread_all();
+        }
+        assert_eq!(book(), first);
+        assert_eq!(file(&work, 1), PAGE);
+
+        // 作品の名前は、ほかの所を押すと保存される
+        let title = s.texts.iter().filter(|t| t.0 == "試し").map(|t| t.1).max_by(|a, b| a.left().total_cmp(&b.left()));
+        s.click(title.unwrap().center());
+        s.key_with(Key::A, Modifiers::COMMAND);
+        s.write("雨の日");
+        assert_eq!(book(), first);
+        let [l, t, ..] = page(&s.app, 1).rect_of("p1").unwrap();
+        s.click(s.at([l + 5.0, t + 5.0]));
+        s.reread_all();
+        s.send(vec![]);
+        assert!(book().contains("title = \"雨の日\""), "{}", book());
+        assert!(s.work().settings.is_none(), "コマを選んだら、コマの欄に変わる");
+        assert_eq!(s.work().picked, Some((1, "p1".into())));
+    }
+
+    #[test]
+    fn styles_are_made_changed_and_removed() {
+        let work = testing::Work::new("styles");
+        let mut s = Screen::new(&work);
+        let style = |s: &Screen, name: &str| {
+            let book = &s.work().book.as_ref().unwrap().setting.as_ref().unwrap().book;
+            book.styles.get(name).cloned()
+        };
+        s.app.set_up(&s.ctx, Some("normal"));
+        s.send(vec![]);
+        s.push("新しく作る");
+        s.send(vec![]);
+        s.send(vec![]);
+        s.write("大声");
+        s.push("作る");
+        s.reread_all();
+        assert_eq!(style(&s, "大声").map(|s| (s.font, s.size)), Some(("antique".into(), 20.0)));
+        // 作ったものが選ばれ、続けて直せる
+        s.send(vec![]);
+        s.push("アンチック体（ふつうのセリフ）");
+        s.push("太いゴシック体（叫び、題名）");
+        s.reread_all();
+        assert_eq!(
+            (style(&s, "大声").unwrap().font, style(&s, "normal").unwrap().font),
+            ("gothic".into(), "antique".into())
+        );
+        s.push("2色");
+        s.reread_all();
+        assert!(matches!(style(&s, "大声").unwrap().color, komagumi_core::manuscript::TextColor::Gradient(_)));
+        assert!(s.work().settings.as_ref().unwrap().drawn(), "見本が出ている");
+
+        // 使っているものは消せない。使うのをやめたら消せる
+        let used = PAGE.replacen("text = ", "style = \"大声\"\ntext = ", 1);
+        work.write("pages/002.toml", &used);
+        s.until(|a| page(a, 2).placed.as_ref().is_some_and(|p| p.1.balloons[0].style == "大声"));
+        let remove = |s: &mut Screen| {
+            s.send(vec![]);
+            // ページの一覧にも同じ印があるので、右の欄のものを選ぶ
+            let found = s.texts.iter().filter(|t| t.0 == icons::TRASH).map(|t| t.1);
+            let place = found.max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+            s.click(place.center());
+            s.send(vec![]);
+        };
+        remove(&mut s);
+        assert!(style(&s, "大声").is_some());
+        work.write("pages/002.toml", PAGE);
+        s.until(|a| page(a, 2).placed.as_ref().is_some_and(|p| p.1.balloons[0].style == "normal"));
+        remove(&mut s);
+        s.reread_all();
+        assert!(
+            style(&s, "大声").is_none() && !std::fs::read_to_string(work.0.join(BOOK_FILE)).unwrap().contains("大声")
+        );
+
+        // フキダシの欄から、その書体を直しに行ける
+        s.edit(1, "p1/b1");
+        s.send(vec![]);
+        assert!(s.work().settings.is_none());
+        let pencil = s.find(icons::PENCIL_SIMPLE).unwrap();
+        s.click(pencil.center());
+        s.send(vec![]);
+        assert!(s.find("文字のフチと影").is_some(), "{:?}", s.texts);
     }
 }

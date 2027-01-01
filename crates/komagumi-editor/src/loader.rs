@@ -16,18 +16,22 @@ use komagumi_core::manuscript::{BOOK_FILE, Direction};
 use komagumi_core::{Diagnostic, Page, Project, Result, Scene, arrange};
 use komagumi_render::{Area, Cache, Options, Rendered, render, render_with};
 
+use crate::setting::Setting;
+
 /// 一覧に並べる小さい絵の解像度
 const THUMB_DPI: f32 = 60.0;
 
 /// 画面に知らせること
 pub enum Update {
-    Book(Book),
+    Book(Box<Book>),
     Page(Box<PageView>),
     Picture(Picture),
     /// 見ているページの、戻せる編集とやり直せる編集
     History(u32, Neighbors),
     /// ページの並びの、戻せる変更とやり直せる変更
     Order(Neighbors),
+    /// 作品全体の設定の、戻せる変更とやり直せる変更
+    Setting(Neighbors),
     /// AIがしている操作。終わってしばらくすると `None`
     Activity(Option<Activity>),
 }
@@ -56,6 +60,8 @@ pub struct Book {
     pub pages: Vec<u32>,
     /// 書体スタイルの名前
     pub styles: Vec<String>,
+    /// 今の `komagumi.toml`。読めないときはない
+    pub setting: Option<Setting>,
     /// `komagumi.toml` を読めない理由。このときページは前のまま
     pub error: Option<String>,
 }
@@ -156,6 +162,7 @@ pub struct Loader {
     cache: Cache,
     neighbors: Option<(u32, Neighbors)>,
     order: Neighbors,
+    setting: Neighbors,
     activity: Option<Activity>,
     /// 最後に受け取った頼みの番号
     pub seen: u64,
@@ -175,6 +182,7 @@ impl Loader {
             cache: Cache::default(),
             neighbors: None,
             order: Neighbors::default(),
+            setting: Neighbors::default(),
             activity: None,
             seen: 0,
         }
@@ -220,7 +228,7 @@ impl Loader {
     pub fn scan(&mut self) -> Vec<Update> {
         let stamp = book_stamp(&self.root);
         let changed = self.book_stamp.replace(stamp) != Some(stamp);
-        let mut updates: Vec<_> = changed.then(|| Update::Book(self.open())).into_iter().collect();
+        let mut updates: Vec<_> = changed.then(|| Update::Book(Box::new(self.open()))).into_iter().collect();
         if let Some(project) = &self.project {
             for (n, known) in &self.known {
                 if known.stamp != page_stamp(project, project.page_source(*n).ok().as_deref(), &known.files) {
@@ -239,6 +247,11 @@ impl Loader {
         if self.order != order {
             self.order.clone_from(&order);
             updates.push(Update::Order(order));
+        }
+        let setting = history::neighbors(&self.root, Target::Book);
+        if self.setting != setting {
+            self.setting.clone_from(&setting);
+            updates.push(Update::Setting(setting));
         }
         let activity = activity::current(&self.root);
         if self.activity != activity {
@@ -271,6 +284,7 @@ impl Loader {
             rtl: setup.is_none_or(|b| b.page.direction == Direction::Rtl),
             pages: self.known.keys().copied().collect(),
             styles: setup.map(|b| b.styles.keys().cloned().collect()).unwrap_or_default(),
+            setting: if error.is_none() { Setting::read(&self.root).ok() } else { None },
             error,
         }
     }
@@ -420,7 +434,10 @@ fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
             target: b.target(),
             rect: b.rect(),
             text: page.balloons.iter().find(|p| p.id == b.id).map(|p| p.text.clone()),
-            look: hash(&format!("{:?}", (b.form, b.center, b.radius, b.tip, &b.connect_to, &b.ink, b.skin, glyphs))),
+            look: hash(&format!(
+                "{:?}",
+                (b.form, b.center, b.radius, b.tip, &b.connect_to, &b.ink, b.skin, &b.clip, glyphs)
+            )),
         }
     });
     panels.chain(balloons).collect()
@@ -481,10 +498,10 @@ mod tests {
     fn settle(loader: &mut Loader) -> (Option<Book>, Vec<PageView>, Vec<Picture>) {
         let (mut book, mut pages, mut pictures) = (None, vec![], vec![]);
         let mut take = |u| match u {
-            Update::Book(b) => book = Some(b),
+            Update::Book(b) => book = Some(*b),
             Update::Page(p) => pages.push(*p),
             Update::Picture(p) => pictures.push(p),
-            Update::History(..) | Update::Order(_) | Update::Activity(_) => {}
+            Update::History(..) | Update::Order(_) | Update::Setting(_) | Update::Activity(_) => {}
         };
         loader.scan().into_iter().for_each(&mut take);
         while loader.busy() {

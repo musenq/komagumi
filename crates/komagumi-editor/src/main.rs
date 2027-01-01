@@ -9,6 +9,7 @@ mod loader;
 mod look;
 mod making;
 mod moving;
+mod setting;
 #[cfg(test)]
 mod testing;
 mod worker;
@@ -27,7 +28,7 @@ fn main() -> eframe::Result {
         match arg.to_str() {
             // 開いた画面を画像に保存して閉じる（動作の確認用）
             Some("--shot") => shot = args.next().map(PathBuf::from),
-            // 写真に撮る前に選ぶもの。`1:p1` か `1:p1/b1` の形
+            // 写真に撮る前に選ぶもの。`1:p1` か `1:p1/b1` の形。`book` か `styles.名前` なら、作品の設定を開く
             Some("--pick") => pick = args.next().and_then(|a| a.into_string().ok()),
             Some("--version") => {
                 println!("komagumi-editor {}", env!("CARGO_PKG_VERSION"));
@@ -88,9 +89,12 @@ impl eframe::App for Window {
         if let Some(path) = &self.shot {
             self.settled += u32::from(self.app.ready());
             if self.settled == 1
-                && let Some((page, target)) = self.pick.take().as_deref().and_then(|p| p.split_once(':'))
+                && let Some(pick) = self.pick.take()
             {
-                self.app.pick(ui.ctx(), page.parse().unwrap_or(1), target);
+                match pick.split_once(':') {
+                    Some((page, target)) => self.app.pick(ui.ctx(), page.parse().unwrap_or(1), target),
+                    None => self.app.set_up(ui.ctx(), pick.strip_prefix("styles.")),
+                }
             }
             // 選んだものの絵が届くまで待つ
             if self.settled == 30 {

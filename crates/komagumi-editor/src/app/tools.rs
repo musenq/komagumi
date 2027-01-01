@@ -12,7 +12,14 @@ impl Work {
             ui.spinner();
             return;
         };
-        let (title, empty) = (book.title.clone(), book.pages.is_empty());
+        let (title, empty, readable) = (book.title.clone(), book.pages.is_empty(), book.setting.is_some());
+        let open = self.settings.is_some();
+        let gear = egui::Button::new((icon(icons::GEAR), "作品の設定")).selected(open);
+        let gear = ui.add_enabled(readable || open, gear);
+        let about = "紙の大きさ、余白、コマの間の空白、ページ番号、書体など、全部のページに効くことを変えます";
+        if gear.on_hover_text(about).clicked() {
+            if open { self.close_settings() } else { self.open_settings(ui.ctx(), None) }
+        }
         ui.separator();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let export = ui.add_enabled(!empty, primary(icons::EXPORT, "書き出す…"));
@@ -35,7 +42,7 @@ impl Work {
                 self.zoom_view(1.0 / ZOOM_STEP);
             }
             ui.separator();
-            let Neighbors { undo, redo } = self.neighbors.clone();
+            let Neighbors { undo, redo } = if open { self.book_steps.clone() } else { self.neighbors.clone() };
             let steps = [
                 (icons::ARROW_U_UP_RIGHT, "やり直す", redo, Step::Redo),
                 (icons::ARROW_U_UP_LEFT, "元に戻す", undo, Step::Undo),
@@ -45,6 +52,7 @@ impl Work {
                 let writing = matches!(step, Step::Undo) && self.editing.as_ref().is_some_and(Editing::dirty);
                 let note = if writing { Some("書きかけのセリフ".into()) } else { note };
                 let about = match &note {
+                    Some(note) if open => format!("{name}（作品の設定：{note}）"),
                     Some(note) => format!("{name}（{}ページ：{note}）", self.selected),
                     None => format!("{name}ものはありません"),
                 };

@@ -6,7 +6,7 @@ use komagumi_core::manuscript::{Cutout, Edge, Shape};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::look::{button, edges, icon, icons, section, shapes, toggled};
+use crate::look::{button, edges, icon, icons, section, shapes, toggled, tool};
 use crate::making;
 
 /// 右の欄で決めたこと
@@ -376,12 +376,17 @@ impl Work {
         }
         section(ui, icons::TEXT_AA, "文字");
         let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
-        egui::ComboBox::from_id_salt("style").selected_text(format!("書体：{}", balloon.style)).show_ui(ui, |ui| {
-            for style in styles {
-                if ui.selectable_label(*style == balloon.style, style).clicked() && *style != balloon.style {
-                    act = Some(Act::Set(id.clone(), vec![("style", json!(style))]));
+        let mut edit_style = false;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("style").selected_text(format!("書体：{}", balloon.style)).show_ui(ui, |ui| {
+                for style in styles {
+                    if ui.selectable_label(*style == balloon.style, style).clicked() && *style != balloon.style {
+                        act = Some(Act::Set(id.clone(), vec![("style", json!(style))]));
+                    }
                 }
-            }
+            });
+            let about = "この書体スタイルの、文字の大きさや色、フキダシの色を変えます。同じ書体を使うフキダシが、全部変わります";
+            edit_style = tool(ui, icons::PENCIL_SIMPLE, about, true).clicked();
         });
         let mut scale = self.previewed(&id, "font_scale").unwrap_or(balloon.font_scale);
         let range = balloon.font_scale.min(0.5)..=balloon.font_scale.max(2.0);
@@ -415,6 +420,8 @@ impl Work {
         self.settle_preview(ui);
         if let Some(act) = act {
             self.act(ui.ctx(), act);
+        } else if edit_style {
+            self.open_settings(ui.ctx(), Some(&balloon.style));
         }
     }
 

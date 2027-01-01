@@ -2,9 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use komagumi_core::font::Fonts;
 use komagumi_core::manuscript::inside;
 use komagumi_core::starter;
 
+/// 使えるフォントの種類
+pub const FONTS: [&str; 3] = ["ttf", "otf", "ttc"];
 /// 使える絵の種類
 pub const IMAGES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
@@ -37,12 +40,24 @@ pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
     if !is_image(file) {
         return Err(format!("{} は使えません。PNG、JPEG、WebPの絵を選んでください", file.display()));
     }
+    bring(root, file, "assets")
+}
+
+/// フォントを作品で使えるようにし、設定に書くパスを返す。作品フォルダの外にあれば `fonts` にコピーする
+pub fn add_font(root: &Path, file: &Path) -> Result<String, String> {
+    // 使えないファイルをコピーしないよう、先に読んでみる
+    Fonts::default().load(&file.to_string_lossy(), root).map_err(|e| e.to_string())?;
+    bring(root, file, "fonts")
+}
+
+/// 作品フォルダの外にあるファイルを `place` にコピーし、作品フォルダからのパスを返す
+fn bring(root: &Path, file: &Path, place: &str) -> Result<String, String> {
     let real = |path: &Path| std::fs::canonicalize(path).map_err(|e| format!("{} を開けません: {e}", path.display()));
     let (home, from) = (real(root)?, real(file)?);
     if let Ok(path) = from.strip_prefix(&home) {
         return written(path);
     }
-    let folder = root.join("assets");
+    let folder = root.join(place);
     let failed = |e: std::io::Error| format!("{} にコピーできません: {e}", folder.display());
     std::fs::create_dir_all(&folder).map_err(failed)?;
     let data = std::fs::read(&from).map_err(failed)?;
@@ -67,7 +82,7 @@ pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
             }
             Err(e) => return Err(failed(e)),
         }
-        return written(&Path::new("assets").join(name));
+        return written(&Path::new(place).join(name));
     }
     unreachable!("番号は尽きない")
 }
@@ -119,5 +134,16 @@ mod tests {
         work.write("pages/cut.webp", "c");
         assert_eq!(add_image(&work.0, &work.0.join("pages/cut.webp")).unwrap(), "pages/cut.webp");
         assert!(add("komagumi.toml").is_err() && add("none.png").is_err());
+    }
+
+    #[test]
+    fn only_readable_fonts_are_brought_in() {
+        let (work, other) = (Work::new("fonts"), Work::new("other-fonts"));
+        let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../komagumi-core/fonts/ShipporiAntique-Regular.ttf");
+        assert_eq!(add_font(&work.0, &font).unwrap(), "fonts/ShipporiAntique-Regular.ttf");
+        assert!(work.0.join("fonts/ShipporiAntique-Regular.ttf").exists());
+        other.write("壊れた.ttf", "x");
+        assert!(add_font(&work.0, &other.0.join("壊れた.ttf")).is_err());
+        assert!(!work.0.join("fonts/壊れた.ttf").exists());
     }
 }
