@@ -6,7 +6,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 1. `docs/roadmap.md`：現状、次の作業、決めたことと理由
 2. `docs/design.md`：設計の全体
-3. `crates/komagumi-core/src/format.md`：原稿形式
+3. `crates/komagumi-core/src/format.md`：原稿形式（英語版は `format.en.md`）
 
 ## コードの流れ
 
@@ -19,8 +19,8 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 ## 守ること
 
 - 組版の結果は `Scene` に入れ、描画側では文字やフキダシの位置を計算しない。PNG、PDF、編集画面の結果をそろえるため。
-- 原稿形式を変えたら `format.md` も直す。型のコメントはJSON Schemaの説明になるので、利用者向けに書く。`komagumi format` で利用者とAIが読む。
-- コマンド、エラーの文、はじめの設定を変えたら、`docs/manual.md`（初めての人向けの説明書）も合っているか確かめる。原稿の項目の説明は `format.md` に集め、説明書には増やさない。
+- 原稿形式を変えたら `format.md` と `format.en.md` を一緒に直す。型の項目の説明はJSON Schemaの説明になるので、`#[schemars(description = tr!("…", "…"))]` に利用者向けに書く。`komagumi format` で利用者とAIが読む。
+- コマンド、エラーの文、はじめの設定を変えたら、`docs/manual.md`（初めての人向けの説明書）も合っているか確かめる。原稿の項目の説明は `format.md` に集め、説明書には増やさない。英語版の `docs/manual.en.md` も一緒に直す（READMEは `README.en.md`、npmのページは `dist/npm/README.md` の中の英語の部分）。
 - 画面とメッセージの文は、`tr!("日本語", "English")` か `trf!`（値を埋め込む文）で、日本語と英語を並べて書く。CLIのヘルプとMCPの説明も、コメントではなく属性に同じように書く。用語と書き方は `docs/english.md`。英語の抜けは `crates/komagumi-cli/tests/english.rs` が見張る。
 - エラーと注意には、IDと直し方を入れる。AIが読んで自分で直す。検査のルールを足したら、`crates/komagumi-core/tests/check.rs` で、示した直し方で直ることも確かめる。
 - ペン入れ、トーン、画像生成は作らない。
@@ -28,7 +28,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 ## 配布
 
-`Cargo.toml` と `docs/manual.md` の版を上げてコミットし、`v0.1.0` のように同じ版のタグをプッシュすると、`.github/workflows/release.yml` がReleasesに下書きを作る。公開は人が行う。タグなしで手動で動かすと、ファイルを作って試すだけ。中身と確かめ方は `dist/package.sh`。
+`Cargo.toml` と `docs/manual.md`・`docs/manual.en.md` の版を上げてコミットし、`v0.1.0` のように同じ版のタグをプッシュすると、`.github/workflows/release.yml` がReleasesに下書きを作る。公開は人が行う。タグなしで手動で動かすと、ファイルを作って試すだけ。中身と確かめ方は `dist/package.sh`。
 
 ライブラリを足して `dist/about.toml` にないライセンスで止まったら、同梱してよいか確かめてから足す。
 

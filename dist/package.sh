@@ -32,7 +32,7 @@ fi
 cp "$notices" "$out/$name/licenses/THIRD-PARTY.txt"
 cd "$root"
 cp LICENSE-MIT LICENSE-APACHE crates/komagumi-core/fonts/OFL-*.txt "$out/$name/licenses/"
-cp -R docs/manual.md docs/images "$out/$name/"
+cp -R docs/manual.md docs/manual.en.md docs/images "$out/$name/"
 # 見本は、記録されたファイルだけを入れる（書き出した out/ は入れない）
 git archive HEAD:examples/sample --prefix="$name/sample/" | tar -x -C "$out"
 

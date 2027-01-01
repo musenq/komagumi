@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use komagumi_core::manuscript::{parse_book, parse_page};
-use komagumi_core::{FORMAT_GUIDE, Project, schema};
+use komagumi_core::{FORMAT_GUIDES, Project, schema};
 use serde_json::Value;
 
 /// 見つかった間違い。なければ空
@@ -26,12 +26,15 @@ fn samples_and_examples_are_accepted() {
         assert_eq!(errors(&schema::page(), &project.page_source(n).unwrap()), none);
     }
     // 書き方の説明にある例
-    let examples: Vec<_> = FORMAT_GUIDE.split("```toml\n").skip(1).map(|s| s.split("```").next().unwrap()).collect();
-    let (pages, books): (Vec<&str>, Vec<&str>) =
-        examples.into_iter().filter(|s| s.starts_with("schema")).partition(|s| s.contains("[[panel]]"));
-    assert!(!pages.is_empty() && !books.is_empty());
-    pages.iter().for_each(|s| assert_eq!(errors(&schema::page(), s), none));
-    books.iter().for_each(|s| assert_eq!(errors(&schema::book(), s), none));
+    for guide in FORMAT_GUIDES {
+        let guide = guide.replace("\r\n", "\n");
+        let examples = guide.split("```toml\n").skip(1).map(|s| s.split("```").next().unwrap());
+        let (pages, books): (Vec<&str>, Vec<&str>) =
+            examples.filter(|s| s.starts_with("schema")).partition(|s| s.contains("[[panel]]"));
+        assert!(!pages.is_empty() && !books.is_empty());
+        pages.iter().for_each(|s| assert_eq!(errors(&schema::page(), s), none));
+        books.iter().for_each(|s| assert_eq!(errors(&schema::book(), s), none));
+    }
 }
 
 #[test]

@@ -488,7 +488,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::History { page, json } => show_history(root, page, json),
         Command::Lock => record_fonts(root),
         Command::Format => {
-            print!("{}", komagumi_core::FORMAT_GUIDE);
+            print!("{}", komagumi_core::format_guide());
             Ok(true)
         }
         Command::Schema { kind } => {

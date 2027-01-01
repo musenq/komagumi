@@ -662,6 +662,17 @@ fn tools_are_described_in_english() {
     }
     let resources = client.request("resources/list", json!({})).to_string();
     assert!(!japanese(&resources), "{resources}");
+    // 書き方の説明も英語になり、見出しごとに分けて読める
+    for (section, heading) in [
+        ("page", "## pages/001.toml"),
+        ("book", "## komagumi.toml"),
+        ("check", "## Check and fix"),
+        ("edit", "## Edit commands"),
+    ] {
+        let guide = client.request("tools/call", json!({ "name": "get_format", "arguments": { "section": section } }));
+        let guide = guide["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(guide.contains(heading) && guide.matches("\n## ").count() <= 1, "{section}: {guide}");
+    }
     // 言葉を省くと、説明と同じ英語の作品になる
     client.ok("create_project", json!({}));
     let book = client.ok("get_book", json!({}));

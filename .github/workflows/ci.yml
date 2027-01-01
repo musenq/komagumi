@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
-    # テストで使わない文書だけの変更では動かさない（manual.md と format.md はテストで使う）
-    paths-ignore: [README.md, AGENTS.md, CLAUDE.md, docs/roadmap.md, docs/design.md, "experiments/**"]
+    # テストで使わない文書だけの変更では動かさない（マニュアルと format.md はテストで使う）
+    paths-ignore: [README.md, README.en.md, AGENTS.md, CLAUDE.md, docs/roadmap.md, docs/design.md, docs/english.md, "experiments/**"]
   pull_request:
   workflow_dispatch:
 

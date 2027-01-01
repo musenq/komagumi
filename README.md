@@ -1,5 +1,7 @@
 # komagumi
 
+[English](README.en.md)
+
 AIと人が同じ原稿ファイルを扱えるマンガ組版ツールです。イラストとセリフを用意すれば、コマ割り・フキダシ配置・縦書き写植までをコマンドやAIから仕上げられ、専用のGUIエディタで微調整できます。
 
 ![見本ページ](examples/sample/preview.png)

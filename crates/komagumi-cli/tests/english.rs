@@ -189,6 +189,18 @@ fn help_and_answers_are_in_english() {
     }
     assert!(!japanese(&help), "{help}");
 
+    // 原稿の項目の説明と、書き方の説明。書き方には、ルビのような日本語の例だけが残る
+    for kind in ["page", "book"] {
+        let schema = said(&root, &["schema", kind]);
+        assert!(schema.contains("description") && !japanese(&schema.replace("《》", "")), "{schema}");
+    }
+    let guide = said(&root, &["format"]);
+    assert!(guide.starts_with("# komagumi manuscript format"), "{guide}");
+    let examples = ["text = \"", "｜", "《", "「、」"];
+    for line in guide.lines().filter(|line| japanese(line)) {
+        assert!(examples.iter().any(|e| line.contains(e)), "{line}");
+    }
+
     // 言葉を省くと、画面と同じ英語の作品になる
     assert!(said(&root, &["new", "."]).starts_with("Created a project"));
     for args in [
@@ -236,4 +248,35 @@ fn the_language_chosen_in_the_editor_is_used() {
         assert!(speaks_japanese(Some("ja")) && !speaks_japanese(Some("en")));
     }
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// 日本語の文書だけに項目を足して、英語版に足し忘れることを防ぐ
+#[test]
+fn documents_have_the_same_parts_in_both_languages() {
+    /// 見出し、表の行、箇条書き、コードの並び
+    fn parts(text: &str) -> Vec<&'static str> {
+        let mut code = false;
+        let part = |line: &str| {
+            let line = line.trim_start();
+            if line.starts_with("```") {
+                code = !code;
+                return Some("```");
+            }
+            if code {
+                return None;
+            }
+            let number = line.split_once(". ").is_some_and(|(n, _)| n.parse::<u32>().is_ok());
+            let marks = ["# ", "## ", "### ", "#### ", "| ", "- "];
+            if number { Some("1. ") } else { marks.into_iter().find(|mark| line.starts_with(mark)) }
+        };
+        text.lines().filter_map(part).collect()
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (ja, en) in [
+        ("crates/komagumi-core/src/format.md", "crates/komagumi-core/src/format.en.md"),
+        ("docs/manual.md", "docs/manual.en.md"),
+    ] {
+        let [a, b] = [ja, en].map(|file| std::fs::read_to_string(root.join(file)).unwrap());
+        assert_eq!(parts(&a), parts(&b), "{ja} と {en} の構成が違います。片方だけに足した項目がないか確かめてください");
+    }
 }

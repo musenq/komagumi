@@ -106,15 +106,15 @@ pub struct Gradient {
     pub line: [Point; 2],
 }
 
-/// 文字やフキダシの下に、ずらして敷く影
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
+#[schemars(description = tr!("文字やフキダシの下に、ずらして敷く影", "Shadow placed under text or a balloon, with an offset"))]
 pub struct Shadow {
-    /// ずらす量 [右, 下]（mm）
+    #[schemars(description = tr!("ずらす量 [右, 下]（mm）", "Offset [right, down] (mm)"))]
     pub offset: [f32; 2],
-    /// 影の色
+    #[schemars(description = tr!("影の色", "Color of the shadow"))]
     pub color: Color,
-    /// 影の濃さ（0〜1）
+    #[schemars(description = tr!("影の濃さ（0〜1）", "Opacity of the shadow (0 to 1)"))]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub opacity: f32,
 }

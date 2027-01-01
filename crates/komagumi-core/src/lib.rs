@@ -43,8 +43,14 @@ pub use diagnostic::Diagnostic;
 pub use manuscript::{Book, Page, Project};
 pub use scene::Scene;
 
-/// 原稿形式の説明（`komagumi format` で表示する）
-pub const FORMAT_GUIDE: &str = include_str!("format.md");
+/// 原稿形式の説明（日本語と英語）
+pub const FORMAT_GUIDES: [&str; 2] = [include_str!("format.md"), include_str!("format.en.md")];
+
+/// 表示言語に合わせた、原稿形式の説明（`komagumi format` で表示する）
+pub fn format_guide() -> &'static str {
+    let [ja, en] = FORMAT_GUIDES;
+    if locale::english() { en } else { ja }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

@@ -1,6 +1,6 @@
 # 画面とメッセージの英語化
 
-エディタ・CLI・MCPの文言を英語でも表示するための決まりと用語集です。進み具合は[roadmap.md](roadmap.md)に記録します。
+エディタ・CLI・MCPの文言と文書を英語でも読めるようにするための決まりと用語集です。進み具合は[roadmap.md](roadmap.md)に記録します。
 
 ## 仕組み
 
@@ -23,6 +23,13 @@ trf!("{name}（{}ページ）", "{name} (page {})", self.selected) // 値を埋�
 - 表示する言語は起動時に決めます（`locale.rs` の `start`）。順番は、環境変数 `KOMAGUMI_LANG`、エディタで選んだ言語、OSの言語です。OSの言語は日本語なら日本語、それ以外は英語にします。コンテナのように言語が決まっていない（`C`）ときは英語ですが、WSLではWindowsの言語を見ます
 - エディタで選んだ言語は、使う人ごとの設定ファイルに保存し、CLIとMCPも同じものを読みます（Windowsは `%APPDATA%`、macOSは `~/Library/Application Support`、Linuxは `~/.config` の中の `komagumi/settings.toml`）。`--play` と `--shot` では保存しません
 - コマンドを動かすテストは、OSの言語に左右されないよう `KOMAGUMI_LANG` を指定します
+
+### 文書
+
+- 文書は、日本語版と英語版を別のファイルにします（`manual.md` と `manual.en.md`）。片方を変えたら、もう片方も一緒に直します。`format.md` と `manual.md` は、見出し・表・箇条書きの並びが同じかをテストで確かめます
+- `komagumi format` とMCPの `get_format`、エディタの原稿編集ウィンドウは、表示言語に合わせたほうの解説を出します
+- マニュアルの3章は、日本語版は日本語作品、英語版は英語作品を作る手順です。どちらも、書いてあるとおりに進めて同じ警告が出ることをテストで確かめます
+- 設計（`design.md`）・ロードマップ・この文書は、開発者向けのため日本語だけにします
 
 ### 画面と作品のどちらの言語に合わせるか
 
@@ -95,4 +102,4 @@ trf!("{name}（{}ページ）", "{name} (page {})", self.selected) // 値を埋�
 2. 検査とエラーの文、編集履歴、書き出し（`komagumi-core`、`komagumi-render`。完了）
 3. CLIの表示とヘルプ、MCPの説明（完了）
 4. 言語の自動選択と、エディタでの切り替え（完了）
-5. 原稿フォーマットの解説（`format.md`）・マニュアル・READMEの英語版。JSON Schemaの項目の説明（約170件）も `format.md` と同じ内容なので、ここで一緒に訳す。それまでは英語で使っても、`komagumi format`・`komagumi schema` とMCPの `get_format` は日本語の解説を返す
+5. 原稿フォーマットの解説（`format.en.md`）・マニュアル（`manual.en.md`）・README（`README.en.md` と、npm用の `dist/npm/README.md` の中の英語の部分）、JSON Schemaの項目の説明（完了）

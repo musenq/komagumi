@@ -15,8 +15,12 @@ impl Work {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_in("ja", args)
+    }
+
+    fn run_in(&self, language: &str, args: &[&str]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_komagumi"));
-        command.env("KOMAGUMI_LANG", "ja").arg("-p").arg(&self.0).args(args).output().unwrap()
+        command.env("KOMAGUMI_LANG", language).arg("-p").arg(&self.0).args(args).output().unwrap()
     }
 
     /// 終了コードを確かめ、標準出力のJSONを返す
@@ -451,21 +455,27 @@ fn missing_things_say_what_to_do_next() {
 /// 説明書の「最初の1ページを作る」を、書いてあるとおりに進める
 #[test]
 fn the_manual_makes_a_page() {
+    follow("manual.md", "ja");
+    follow("manual.en.md", "en");
+}
+
+fn follow(manual: &str, language: &str) {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manual = read(&repository.join("docs/manual.md")).replace("\r\n", "\n");
+    let manual = read(&repository.join("docs").join(manual)).replace("\r\n", "\n");
     let blocks: Vec<&str> = manual.split("```toml\n").skip(1).map(|rest| rest.split("```").next().unwrap()).collect();
-    let version = String::from_utf8(Work::new("version").run(&["--version"]).stdout).unwrap();
+    let version = String::from_utf8(Work::new(&format!("version-{language}")).run(&["--version"]).stdout).unwrap();
     assert!(manual.contains(&format!("`{}`", version.trim())), "説明書の版の表示と違う: {version}");
     let [panels, balloons, fixed] = blocks[..] else { panic!("手順のTOMLは3つのはず: {}", blocks.len()) };
 
-    let work = Work::new("manual");
+    let work = Work(std::env::temp_dir().join(format!("komagumi-cli-manual-{language}-{}", std::process::id())));
+    assert!(work.run_in(language, &["new", work.0.to_str().unwrap(), "--language", language]).status.success());
     for n in 1..=4 {
         let name = format!("assets/cut{n:02}.png");
         std::fs::copy(repository.join("examples/sample").join(&name), work.0.join(&name)).unwrap();
     }
     let check = |source: &str| {
         std::fs::write(work.page(), source).unwrap();
-        let out = work.run(&["check"]);
+        let out = work.run_in(language, &["check"]);
         assert!(out.status.success());
         String::from_utf8(out.stderr).unwrap()
     };

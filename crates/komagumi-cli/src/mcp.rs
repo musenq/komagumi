@@ -15,7 +15,7 @@ use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::{Language, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
-use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, lines, locale, schema, starter};
+use komagumi_core::{Project, activity, arrange, format_guide, lines, locale, schema, starter};
 use komagumi_render::export::{Export, Recipient};
 use komagumi_render::tone::Tone;
 use komagumi_render::{Area, Format, Options, render};
@@ -550,17 +550,18 @@ struct UndoArgs {
 
 /// 書き方の説明から、頼まれた所を取り出す。1度に返す量を減らすため
 fn guide(section: Section) -> String {
+    let whole = format_guide();
     let heading = match section {
-        Section::All => return FORMAT_GUIDE.into(),
+        Section::All => return whole.into(),
         Section::Page => "pages/001.toml",
         Section::Book => "komagumi.toml",
-        // 訳さない：format.md の見出し
-        Section::Check => "検査と修正",
-        Section::Edit => "編集コマンド",
+        // format.md と format.en.md の見出し
+        Section::Check => tr!("検査と修正", "Check and fix"),
+        Section::Edit => tr!("編集コマンド", "Edit commands"),
     };
-    let mut parts = FORMAT_GUIDE.split("\n## ");
+    let mut parts = whole.split("\n## ");
     let intro = parts.next().unwrap_or_default();
-    let Some(body) = parts.find(|p| p.starts_with(heading)) else { return FORMAT_GUIDE.into() };
+    let Some(body) = parts.find(|p| p.starts_with(heading)) else { return whole.into() };
     let intro = if section == Section::Page { format!("{intro}\n") } else { String::new() };
     trf!(
         "{intro}## {body}\n---\nその他のセクションは section を指定して取得できます: page（ページ原稿）、book（komagumi.toml：スタイル・色など）、\
@@ -1272,7 +1273,7 @@ impl ServerHandler for Server {
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let (body, mime) = match request.uri.as_str() {
-            FORMAT_URI => (FORMAT_GUIDE.to_string(), "text/markdown"),
+            FORMAT_URI => (format_guide().to_string(), "text/markdown"),
             PAGE_SCHEMA_URI => (schema::page().to_value().to_string(), SCHEMA_MIME),
             BOOK_SCHEMA_URI => (schema::book().to_value().to_string(), SCHEMA_MIME),
             uri => return Err(ErrorData::resource_not_found(trf!("{uri} はありません", "{uri} does not exist"), None)),

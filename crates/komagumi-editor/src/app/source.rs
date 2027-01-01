@@ -1,7 +1,7 @@
 //! ページの原稿（TOML）を、そのまま書く窓。全文の書き換えと、書いた原稿からページを足すのに使う。
 
 use komagumi_core::edit::{ApplyError, replace_page, version};
-use komagumi_core::{FORMAT_GUIDE, Project};
+use komagumi_core::{Project, format_guide};
 
 use super::pages::Order;
 use super::*;
@@ -109,7 +109,7 @@ impl Work {
                 );
                 if let Some(side) = columns.get_mut(1) {
                     egui::ScrollArea::both().id_salt("guide").max_height(height).auto_shrink(false).show(side, |ui| {
-                        ui.add(egui::Label::new(RichText::new(FORMAT_GUIDE).monospace().size(12.0)).wrap());
+                        ui.add(egui::Label::new(RichText::new(format_guide()).monospace().size(12.0)).wrap());
                     });
                 }
             });
