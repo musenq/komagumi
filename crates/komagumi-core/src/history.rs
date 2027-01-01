@@ -83,7 +83,7 @@ impl std::str::FromStr for Target {
             Err(_) if s == "pages" => Ok(Self::Pages),
             Err(_) => Err(tr!(
                 "ページ番号、book（komagumi.toml）、pages（ページ構成）のいずれかを指定してください",
-                "Specify a page number, book (komagumi.toml), or pages (the page order)"
+                "Specify a page number, book (komagumi.toml), or pages (page order)"
             )
             .into()),
         }
@@ -95,7 +95,7 @@ impl std::fmt::Display for Target {
         match self {
             Self::Book => f.write_str(BOOK_FILE),
             Self::Page(n) => f.write_str(&trf!("{n}ページ", "page {n}")),
-            Self::Pages => f.write_str(tr!("ページ構成", "the page order")),
+            Self::Pages => f.write_str(tr!("ページ構成", "page order")),
         }
     }
 }
@@ -207,7 +207,7 @@ impl History {
         if version(&source) != state.version {
             return Err(error(trf!(
                 "版 {} の記録が壊れています",
-                "The record of version {} is damaged",
+                "History record for version {} is corrupted",
                 state.version
             )));
         }
@@ -285,18 +285,17 @@ impl History {
     /// 移る先
     pub(crate) fn goal(&self, step: Step) -> Result<u32> {
         let found = match step {
-            Step::Undo => self
-                .before()
-                .next()
-                .ok_or(tr!("これより前の履歴がありません", "there is no earlier history").to_string()),
-            Step::Redo => self.next().ok_or(tr!("やり直す履歴がありません", "there is nothing to redo").to_string()),
+            Step::Undo => {
+                self.before().next().ok_or(tr!("これより前の履歴がありません", "no earlier history").to_string())
+            }
+            Step::Redo => self.next().ok_or(tr!("やり直す履歴がありません", "nothing to redo").to_string()),
             Step::To(wanted) => self
                 .find(wanted)
-                .ok_or(trf!("版 {wanted} の履歴が見つかりません", "version {wanted} was not found in the history")),
+                .ok_or(trf!("版 {wanted} の履歴が見つかりません", "version {wanted} not found in history")),
         };
         let found = found.map_err(|e| error(trf!("ページ構成の{e}", "Page order: {e}")))?;
         if self.head == Some(found.id) {
-            return Err(error(tr!("ページ構成は既にその版です", "The page order is already at that version")));
+            return Err(error(tr!("ページ構成は既にその版です", "Page order is already at that version")));
         }
         Ok(found.id)
     }
@@ -369,7 +368,7 @@ pub fn remember(root: &Path, target: Target) {
 
 /// 新しく作ったページを履歴に入れる
 pub(crate) fn created(root: &Path, page: u32, source: &str) {
-    let _ = History::open(root, Target::Page(page)).push(source, tr!("ページを作成", "Create the page"));
+    let _ = History::open(root, Target::Page(page)).push(source, tr!("ページを作成", "Create page"));
     pages::added(root, page);
 }
 
@@ -417,7 +416,7 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
     if history.states.is_empty() {
         return Err(error(trf!(
             "{target}の履歴はまだありません。komagumi で編集または書き出しを行うと記録されます",
-            "There is no history for {target} yet. It is recorded when you edit or export with komagumi"
+            "No history for {target} yet. History is recorded when you edit or export with komagumi"
         ))
         .into());
     }
@@ -450,15 +449,13 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
             });
             found.ok_or_else(|| match reason {
                 Some(e) => error(trf!("{target}を元に戻せません: {e}", "Cannot undo {target}: {e}")),
-                None => {
-                    error(trf!("{target}にはこれより前の履歴がありません", "There is no earlier history for {target}"))
-                }
+                None => error(trf!("{target}にはこれより前の履歴がありません", "No earlier history for {target}")),
             })?
         }
         Step::Redo => {
-            let next = history.next().ok_or_else(|| {
-                error(trf!("{target}にはやり直す履歴がありません", "There is nothing to redo for {target}"))
-            })?;
+            let next = history
+                .next()
+                .ok_or_else(|| error(trf!("{target}にはやり直す履歴がありません", "Nothing to redo for {target}")))?;
             (next, readable(next)?)
         }
         Step::To(wanted) => {
@@ -466,18 +463,14 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
             let found = found.ok_or_else(|| {
                 error(trf!(
                     "{target}に版 {wanted} の履歴が見つかりません。komagumi history（MCPでは get_history）で確認してください",
-                    "Version {wanted} was not found in the history of {target}. Check it with komagumi history (get_history in MCP)"
+                    "Version {wanted} not found in {target} history. Check available versions with komagumi history (get_history in MCP)"
                 ))
             })?;
             if found.version == current {
-                return Err(error(trf!(
-                    "{target}は既にその版です",
-                    "The current version of {target} is already that one"
-                ))
-                .into());
+                return Err(error(trf!("{target}は既にその版です", "{target} is already at that version")).into());
             }
             let content = readable(found).map_err(|e| {
-                error(trf!("版 {} には移れません: {e}", "Cannot move to version {}: {e}", found.version))
+                error(trf!("版 {} には移れません: {e}", "Cannot restore version {}: {e}", found.version))
             })?;
             (found, content)
         }
@@ -567,7 +560,7 @@ pub fn list(root: &Path, target: Option<Target>) -> Vec<Entry> {
         if let (Some(version), false, false) = (&file, recorded, history.states.is_empty()) {
             let note = tr!(
                 "直接の書き換え（次に編集するか書き出すと記録されます）",
-                "Direct edit (recorded at the next edit or export)"
+                "Direct edit (recorded on next edit or export)"
             )
             .into();
             let (target, version) = (name.clone(), version.clone());

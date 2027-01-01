@@ -453,7 +453,7 @@ fn unreadable(panel: &str, relative: &Path, reason: &str) -> Diagnostic {
     Diagnostic::new(
         Rule::ImageUnreadable,
         panel,
-        trf!("画像 {} を読み込めません（{reason}）", "Cannot load the image {} ({reason})", relative.display()),
+        trf!("画像 {} を読み込めません（{reason}）", "Cannot load image {} ({reason})", relative.display()),
         tr!(
             "作品フォルダからの相対パスと画像形式（PNG・JPEG・WebP）を確認してください",
             "Check the path relative to the project folder and the image format (PNG, JPEG, or WebP)"
@@ -472,14 +472,10 @@ fn find_image(
         return Err(Box::new(Diagnostic::new(
             Rule::ImageUnreadable,
             panel,
-            trf!(
-                "画像 {} は作品フォルダの外にあります",
-                "The image {} is outside the project folder",
-                relative.display()
-            ),
+            trf!("画像 {} は作品フォルダの外にあります", "Image {} is outside the project folder", relative.display()),
             tr!(
                 "画像を作品フォルダ内にコピーし、そこからの相対パスを指定してください",
-                "Copy the image into the project folder and write its path relative to that folder"
+                "Copy the image into the project folder and use a path relative to the project folder"
             ),
         )));
     }

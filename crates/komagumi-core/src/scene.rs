@@ -108,13 +108,13 @@ pub struct Gradient {
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
-#[schemars(description = tr!("文字やフキダシの下に、ずらして敷く影", "Shadow placed under text or a balloon, with an offset"))]
+#[schemars(description = tr!("文字やフキダシの下に、ずらして敷く影", "Drop shadow under text or a balloon"))]
 pub struct Shadow {
     #[schemars(description = tr!("ずらす量 [右, 下]（mm）", "Offset [right, down] (mm)"))]
     pub offset: [f32; 2],
-    #[schemars(description = tr!("影の色", "Color of the shadow"))]
+    #[schemars(description = tr!("影の色", "Shadow color"))]
     pub color: Color,
-    #[schemars(description = tr!("影の濃さ（0〜1）", "Opacity of the shadow (0 to 1)"))]
+    #[schemars(description = tr!("影の濃さ（0〜1）", "Shadow opacity (0 to 1)"))]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub opacity: f32,
 }
@@ -157,7 +157,7 @@ impl TryFrom<String> for Color {
             Some(&[a, b, c, d, e, f]) => Ok(Self([[a, b], [c, d], [e, f]].map(|[h, l]| h * 16 + l))),
             _ => Err(trf!(
                 "色「{s}」を読めません。\"#384250\" のように、# と16進数6桁で書いてください",
-                "Cannot read the color \"{s}\". Write # and 6 hex digits, such as \"#384250\""
+                "Invalid color \"{s}\". Use # followed by 6 hex digits, such as \"#384250\""
             )),
         }
     }

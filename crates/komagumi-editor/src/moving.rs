@@ -31,7 +31,7 @@ impl Moving {
 pub fn changed() -> &'static str {
     tr!(
         "操作中にAIまたは他のアプリが同じ箇所を変更したため、反映を中止しました。もう一度やり直してください",
-        "An AI or another app changed the same thing while you were working, so your change was not applied. Please try again"
+        "An AI or another app modified the same item while you were editing, so your change was not applied. Try again"
     )
 }
 

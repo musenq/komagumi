@@ -25,32 +25,32 @@ pub const HEADER: &str = "header";
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(description = tr!("`komagumi.toml`：作品全体の設定", "`komagumi.toml`: settings of the whole project"))]
+#[schemars(description = tr!("`komagumi.toml`：作品全体の設定", "`komagumi.toml`: project-wide settings"))]
 pub struct Book {
-    #[schemars(description = tr!("原稿フォーマットのバージョン（現在は 1）", "Version of the manuscript format (currently 1)"))]
+    #[schemars(description = tr!("原稿フォーマットのバージョン（現在は 1）", "Manuscript format version (currently 1)"))]
     #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
     #[schemars(description = tr!(
         "作品名。PDFと電子書籍のタイトルに使用される",
-        "Title of the work. Used as the title of PDFs and e-books"
+        "Project title. Used in PDF and e-book metadata"
     ))]
     #[serde(default)]
     pub title: String,
     #[schemars(description = tr!(
         "作品の言語。`ja` は日本語、`en` は英語。`en` では横書き・左開き・英語用フォントと改行ルールが初期値になる",
-        "Language of the project: `ja` = Japanese, `en` = English. With `en`, the defaults are horizontal text, reading from left to right, and fonts and line breaks for English"
+        "Project language: `ja` (Japanese) or `en` (English). With `en`, defaults switch to horizontal text, left-to-right reading order, and English fonts and wrapping"
     ))]
     #[serde(default)]
     pub language: Language,
     #[schemars(description = tr!(
         "作者名。`[\"原作者\", \"作画者\"]` のように複数指定できる。PDFと電子書籍のメタデータに反映される",
-        "Authors. You can list several, such as `[\"Writer\", \"Artist\"]`. Added to the metadata of PDFs and e-books"
+        "Author names (multiple allowed, e.g., `[\"Writer\", \"Artist\"]`). Included in PDF and e-book metadata"
     ))]
     #[serde(default)]
     pub authors: Vec<String>,
     #[schemars(description = tr!(
         "電子書籍の表紙画像（作品フォルダからの相対パス）。省略すると1ページ目が表紙になる",
-        "Cover image of the e-book (path from the project folder). Page 1 is the cover if omitted"
+        "E-book cover image (path relative to the project folder). Defaults to page 1 if omitted"
     ))]
     pub cover: Option<PathBuf>,
     #[schemars(description = tr!("判型と余白の設定（単位はmm）", "Page size and margins (in mm)"))]
@@ -58,13 +58,13 @@ pub struct Book {
     pub page: PageSetup,
     #[schemars(description = tr!(
         "スタイル定義。フキダシの `style` で名前を指定する。`normal` は省略しても使用できる",
-        "Styles. Balloons refer to them by name with `style`. `normal` can be used even if it is not defined"
+        "Style definitions referenced by balloon `style`. `normal` is available even if omitted"
     ))]
     #[serde(default)]
     pub styles: BTreeMap<String, Style>,
     #[schemars(description = tr!(
         "日本語作品の英語版設定。タイトルやスタイルなど日本語版と異なる項目のみ記述する。セリフは各フキダシの `en` に記述する",
-        "Settings of the English edition of a Japanese project. Write only what differs from the Japanese edition, such as the title and styles. The dialogue goes in `en` of each balloon"
+        "English edition settings for a Japanese project. Specify only fields that differ from the Japanese edition, such as title and styles. Translated dialogue goes under each balloon's `en`"
     ))]
     pub en: Option<BookEdition>,
     /// 英語版として開いているときの元作品
@@ -76,18 +76,18 @@ pub struct Book {
 #[serde(deny_unknown_fields)]
 #[schemars(description = tr!(
     "英語版の全体設定。省略した項目は日本語版の設定を引き継ぐ",
-    "Settings of the English edition. Keys left out are shared with the Japanese edition"
+    "English edition settings. Omitted fields inherit from the Japanese edition"
 ))]
 pub struct BookEdition {
-    #[schemars(description = tr!("英語版の作品名", "Title of the English edition"))]
+    #[schemars(description = tr!("英語版の作品名", "English edition title"))]
     pub title: Option<String>,
-    #[schemars(description = tr!("英語版の作者名", "Authors shown in the English edition"))]
+    #[schemars(description = tr!("英語版の作者名", "English edition authors"))]
     pub authors: Option<Vec<String>>,
-    #[schemars(description = tr!("英語版の電子書籍表紙画像", "Cover image of the English e-book"))]
+    #[schemars(description = tr!("英語版の電子書籍表紙画像", "English edition e-book cover image"))]
     pub cover: Option<PathBuf>,
     #[schemars(description = tr!(
         "英語版のスタイル上書き。`[en.styles.normal]` のように日本語版のスタイル名で指定する。色や枠線は日本語版と共通",
-        "Style overrides for the English edition, under the name of the Japanese style, such as `[en.styles.normal]`. Colors and outlines are shared with the Japanese edition"
+        "Style overrides for the English edition, keyed by the Japanese style name (e.g., `[en.styles.normal]`). Colors and outlines are shared with the Japanese edition"
     ))]
     #[serde(default)]
     pub styles: BTreeMap<String, StyleEdition>,
@@ -97,42 +97,42 @@ pub struct BookEdition {
 #[serde(deny_unknown_fields)]
 #[schemars(description = tr!(
     "英語版のスタイル設定。省略した項目は日本語版のスタイルから自動算出される",
-    "Style of the English edition. Keys left out are worked out from the Japanese style"
+    "English edition style overrides. Omitted fields are derived automatically from the Japanese style"
 ))]
 pub struct StyleEdition {
     #[schemars(description = tr!(
         "フォント。省略すると日本語版が gothic なら bangers、それ以外は comic",
-        "Font. If omitted, bangers when the Japanese edition uses gothic, and comic otherwise"
+        "Font name or path. Defaults to `bangers` if the Japanese style uses `gothic`, otherwise `comic`"
     ))]
     pub font: Option<String>,
     #[schemars(description = tr!(
         "文字サイズ（級）。省略すると日本語版の0.7倍（下限12級）",
-        "Text size (Q). If omitted, 0.7 times the size in the Japanese edition (at least 12 Q)"
+        "Text size (Q). Defaults to 0.7x the Japanese edition size (minimum 12 Q)"
     ))]
     pub size: Option<f32>,
     #[schemars(description = tr!(
         "行送り（文字サイズに対する倍率）。省略すると 1.15",
-        "Line height, relative to the text size. 1.15 if omitted"
+        "Line height as a multiple of text size (default: 1.15)"
     ))]
     pub line_height: Option<f32>,
     #[schemars(description = tr!(
         "字間（文字サイズに対する割合）。省略すると 0",
-        "Space between letters, relative to the text size. 0 if omitted"
+        "Letter spacing as a ratio of text size (default: 0)"
     ))]
     #[schemars(range(min = -0.5, max = 3.0))]
     pub letter_spacing: Option<f32>,
-    #[schemars(description = tr!("英字をすべて大文字で描画する。省略すると `true`", "Draws all letters as capitals. `true` if omitted"))]
+    #[schemars(description = tr!("英字をすべて大文字で描画する。省略すると `true`", "Render letters in all caps (default: `true`)"))]
     pub uppercase: Option<bool>,
     #[schemars(description = tr!(
         "`**語句**` で強調した部分のフォントとサイズ。省略すると斜体",
-        "Font and size of text emphasized with `**words**`. Italic if omitted"
+        "Font and size for text emphasized with `**words**` (defaults to italic)"
     ))]
     pub emphasis: Option<FacePart>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-#[schemars(description = tr!("作品の言語", "Language of the project"))]
+#[schemars(description = tr!("作品の言語", "Project language"))]
 pub enum Language {
     #[schemars(description = tr!("日本語", "Japanese"))]
     #[default]
@@ -156,41 +156,41 @@ impl Language {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct PageSetup {
-    #[schemars(description = tr!("仕上がり寸法 [幅, 高さ]（mm）", "Trimmed size [width, height] (mm)"))]
+    #[schemars(description = tr!("仕上がり寸法 [幅, 高さ]（mm）", "Trim size [width, height] (mm)"))]
     pub size: [f32; 2],
     #[schemars(description = tr!("塗り足し（mm）", "Bleed area (mm)"))]
     pub bleed: f32,
-    #[schemars(description = tr!("コマを置く範囲までの余白（mm）", "Margins around the area for panels (mm)"))]
+    #[schemars(description = tr!("コマを置く範囲までの余白（mm）", "Page margins around the panel area (mm)"))]
     pub margin: Margin,
-    #[schemars(description = tr!("コマとコマの間隔（mm）", "Space between panels (mm)"))]
+    #[schemars(description = tr!("コマとコマの間隔（mm）", "Default gutters between rows and panels (mm)"))]
     pub gutter: Gutter,
-    #[schemars(description = tr!("枠線の太さ（mm）", "Thickness of panel frames (mm)"))]
+    #[schemars(description = tr!("枠線の太さ（mm）", "Panel frame border thickness (mm)"))]
     pub border: f32,
-    #[schemars(description = tr!("コマの枠線の色。`\"#384250\"` のように書く", "Color of panel frames, such as `\"#384250\"`"))]
+    #[schemars(description = tr!("コマの枠線の色。`\"#384250\"` のように書く", "Panel frame color, e.g., `\"#384250\"`"))]
     pub border_color: Color,
     #[schemars(description = tr!(
         "フキダシの線の色。省略すると `border_color` と同じ",
-        "Color of balloon outlines. Same as `border_color` if omitted"
+        "Balloon outline color (defaults to `border_color`)"
     ))]
     pub balloon_border_color: Option<Color>,
     #[schemars(description = tr!(
         "ページの背景色（紙の色）。画像のないコマや透過部分にも表示される。ページ単位で変える場合は `[layout]` に指定する",
-        "Background color of the page (paper color). It also shows in panels without an image and behind transparent images. To change it on one page, set it in `[layout]`"
+        "Page background (paper) color, also visible in empty panels and behind transparent artwork. Override per page in `[layout]`"
     ))]
     pub background_color: Color,
     #[schemars(description = tr!(
         "ページ番号（ノンブル）を下の余白に表示する。`true` または `{ start = 1, position = \"outer\" }` で指定する",
-        "Shows the page number in the bottom margin. Write `true` or, for example, `{ start = 1, position = \"outer\" }`"
+        "Show page numbers in the bottom margin. Set `true` or an object such as `{ start = 1, position = \"outer\" }`"
     ))]
     pub page_number: Option<PageNumber>,
     #[schemars(description = tr!(
         "1ページ目を見開きの左右どちらに配置するか。省略すると1ページ目が単独で始まる冊子形式\n（右から左へ読む場合は `left`、左から右へ読む場合は `right`）",
-        "Side of the spread that page 1 is on. If omitted, page 1 stands alone, as in an ordinary book\n(`left` when reading right to left, `right` when reading left to right)"
+        "Which side of a spread page 1 starts on. If omitted, page 1 stands alone like a printed book\n(`left` for right-to-left, `right` for left-to-right)"
     ))]
     pub first_side: Option<Side>,
     #[schemars(description = tr!(
         "読む方向。`rtl` は右から左、`ltr` は左から右。省略すると日本語作品は `rtl`、英語作品は `ltr`",
-        "Reading direction: `rtl` = right to left, `ltr` = left to right. If omitted, `rtl` for Japanese projects and `ltr` for English ones"
+        "Reading direction: `rtl` (right to left) or `ltr` (left to right). Defaults to `rtl` for Japanese projects and `ltr` for English projects"
     ))]
     #[serde(rename = "direction")]
     pub written_direction: Option<Direction>,
@@ -248,16 +248,16 @@ impl Side {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[schemars(description = tr!("ページ番号の書き方", "How page numbers are written"))]
+#[schemars(description = tr!("ページ番号の書き方", "Page number configuration"))]
 // 訳さない：英語は `EXPECTED` に書く
 #[serde(
     untagged,
     expecting = "page_number は true か、{ start = 1, position = \"outer\", style = \"スタイル名\" } の形で書いてください（position は outer、center、inner、hidden のどれか）"
 )]
 pub enum PageNumber {
-    #[schemars(description = tr!("標準の置き方で入れるか", "Whether to show page numbers in the standard position"))]
+    #[schemars(description = tr!("標準の置き方で入れるか", "Enable page numbers with default placement"))]
     Simple(bool),
-    #[schemars(description = tr!("置き方を決めて入れる", "Shows page numbers with these settings"))]
+    #[schemars(description = tr!("置き方を決めて入れる", "Enable page numbers with custom placement and style"))]
     Placed(NumberSetup),
 }
 
@@ -274,13 +274,13 @@ impl PageNumber {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct NumberSetup {
-    #[schemars(description = tr!("`pages/001.toml` の開始番号", "Number given to `pages/001.toml`"))]
+    #[schemars(description = tr!("`pages/001.toml` の開始番号", "Starting page number for `pages/001.toml`"))]
     pub start: u32,
-    #[schemars(description = tr!("配置位置（いずれも下の余白）", "Position (always in the bottom margin)"))]
+    #[schemars(description = tr!("配置位置（いずれも下の余白）", "Horizontal placement in the bottom margin"))]
     pub position: NumberPosition,
     #[schemars(description = tr!(
         "スタイル名。省略すると背景色に応じた黒または白の12級で描画される",
-        "Name of a style. If omitted, the number is 12 Q and black or white depending on the background color"
+        "Style name. Defaults to 12 Q in black or white based on background contrast"
     ))]
     pub style: Option<String>,
 }
@@ -301,15 +301,15 @@ impl Default for NumberSetup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum NumberPosition {
-    #[schemars(description = tr!("見開きの外側", "Outside of the spread"))]
+    #[schemars(description = tr!("見開きの外側", "Outer edge of the spread"))]
     Outer,
     #[schemars(description = tr!("中央", "Center"))]
     Center,
-    #[schemars(description = tr!("見開きの内側（のど・綴じ側）", "Inside of the spread (spine side)"))]
+    #[schemars(description = tr!("見開きの内側（のど・綴じ側）", "Inner edge of the spread (spine side)"))]
     Inner,
     #[schemars(description = tr!(
         "隠しノンブル。通常は非表示で、`komagumi export --for` などの印刷用出力時のみ、のど側の端に小さく配置する",
-        "Hidden page number. Not shown normally; placed small at the spine edge only when exporting for print, such as with `komagumi export --for`"
+        "Hidden page number. Normally hidden; printed small at the spine edge only in print exports such as `komagumi export --for`"
     ))]
     Hidden,
 }
@@ -360,105 +360,105 @@ pub enum Direction {
 pub struct Style {
     #[schemars(description = tr!(
         "内蔵フォント名（antique / gothic、英語用は comic / comic-italic / bangers）または作品フォルダからの相対パス",
-        "Name of a built-in font (antique / gothic, or for English comic / comic-italic / bangers), or the path of a font file from the project folder"
+        "Built-in font name (antique / gothic; for English: comic / comic-italic / bangers) or a font file path relative to the project folder"
     ))]
     pub font: String,
     #[schemars(description = tr!("文字サイズ（級。1級 = 0.25mm）", "Text size (Q; 1 Q = 0.25 mm)"))]
     pub size: f32,
-    #[schemars(description = tr!("行送り（文字サイズに対する倍率）", "Line height, relative to the text size"))]
+    #[schemars(description = tr!("行送り（文字サイズに対する倍率）", "Line height as a multiple of text size"))]
     #[serde(default = "default_line_height")]
     pub line_height: f32,
     #[schemars(description = tr!(
         "文字色。`\"#384250\"` のように指定する。`[\"#ff9a3c\", \"#ff5277\"]` のように2色指定すると上下グラデーションになる",
-        "Text color, such as `\"#384250\"`. Two colors, such as `[\"#ff9a3c\", \"#ff5277\"]`, make a gradient from top to bottom"
+        "Text color (e.g., `\"#384250\"`), or two colors (e.g., `[\"#ff9a3c\", \"#ff5277\"]`) for a top-to-bottom gradient"
     ))]
     #[serde(default)]
     pub color: TextColor,
-    #[schemars(description = tr!("文字フチの太さ（mm）", "Thickness of the text outline (mm)"))]
+    #[schemars(description = tr!("文字フチの太さ（mm）", "Text outline thickness (mm)"))]
     #[serde(default)]
     pub outline: f32,
-    #[schemars(description = tr!("フチの色", "Color of the text outline"))]
+    #[schemars(description = tr!("フチの色", "Text outline color"))]
     #[serde(default = "white")]
     pub outline_color: Color,
-    #[schemars(description = tr!("フチの外側に重ねる二重フチの太さ（mm）", "Thickness of a second outline around the first one (mm)"))]
+    #[schemars(description = tr!("フチの外側に重ねる二重フチの太さ（mm）", "Outer text outline thickness drawn around the first outline (mm)"))]
     #[serde(default)]
     pub outer_outline: f32,
-    #[schemars(description = tr!("外側フチの色", "Color of the second outline"))]
+    #[schemars(description = tr!("外側フチの色", "Outer text outline color"))]
     #[serde(default = "black")]
     pub outer_outline_color: Color,
     #[schemars(description = tr!(
         "文字の影。`{ offset = [0.6, 0.6], color = \"#384250\", opacity = 0.3 }` のように指定する",
-        "Shadow of the text, such as `{ offset = [0.6, 0.6], color = \"#384250\", opacity = 0.3 }`"
+        "Text drop shadow, e.g., `{ offset = [0.6, 0.6], color = \"#384250\", opacity = 0.3 }`"
     ))]
     pub shadow: Option<Shadow>,
     #[schemars(description = tr!(
         "字間（文字サイズに対する割合）。負の値で詰める",
-        "Space between letters, relative to the text size. Negative values tighten"
+        "Letter spacing as a ratio of text size (negative values tighten)"
     ))]
     #[serde(default)]
     #[schemars(range(min = -0.5, max = 3.0))]
     pub letter_spacing: f32,
     #[schemars(description = tr!(
         "フキダシの背景色。`shape = \"none\"` では無視される（以降のフキダシ装飾項目も同様）",
-        "Fill color of the balloon. Ignored with `shape = \"none\"` (as are the other keys for balloon decoration below)"
+        "Balloon fill color. Ignored when `shape = \"none\"` (along with the other balloon styling keys below)"
     ))]
     #[serde(default = "white")]
     pub fill_color: Color,
     #[schemars(description = tr!(
         "フキダシ背景の不透明度（0〜1）。小さいほど下の絵が透ける",
-        "Opacity of the balloon fill (0 to 1). The smaller it is, the more the art shows through"
+        "Balloon fill opacity (0 to 1); lower values let underlying artwork show through"
     ))]
     #[serde(default = "one")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub fill_opacity: f32,
     #[schemars(description = tr!(
         "フキダシ枠線の色。省略すると `[page]` の `balloon_border_color` を使用",
-        "Color of the balloon outline. `balloon_border_color` in `[page]` if omitted"
+        "Balloon outline color (defaults to `balloon_border_color` in `[page]`)"
     ))]
     pub border_color: Option<Color>,
-    #[schemars(description = tr!("フキダシ枠線の太さ（mm）。0で枠線なし", "Thickness of the balloon outline (mm). 0 for no outline"))]
+    #[schemars(description = tr!("フキダシ枠線の太さ（mm）。0で枠線なし", "Balloon outline thickness (mm); 0 hides the outline"))]
     #[serde(default = "balloon_border")]
     pub border_width: f32,
     #[schemars(description = tr!(
         "角丸の半径（mm）。`shape = \"box\"` のみ有効。大きくするとカプセル型の帯になる",
-        "Radius of the corners (mm). Only for `shape = \"box\"`. Large values make a pill-shaped band"
+        "Corner radius (mm) for `shape = \"box\"` only. Large values create a pill-shaped banner"
     ))]
     #[serde(default)]
     pub corner_radius: f32,
     #[schemars(description = tr!(
         "文字と枠線の間の内側余白 [横, 縦]（mm）。`size` を省略した `shape = \"box\"` のみ有効。省略時は文字サイズから自動決定",
-        "Space between the text and the outline [horizontal, vertical] (mm). Only for `shape = \"box\"` without `size`. Based on the text size if omitted"
+        "Inner padding [horizontal, vertical] (mm) for auto-sized `shape = \"box\"` balloons. Calculated from text size if omitted"
     ))]
     pub padding: Option<[f32; 2]>,
     #[schemars(description = tr!(
         "枠線の内側に引く二重線の間隔（mm）。1.0前後が目安。0で無効",
-        "Distance of a second line inside the outline (mm). About 1.0 is typical. 0 turns it off"
+        "Gap to an inner double border (mm); around 1.0 is typical, 0 disables it"
     ))]
     #[serde(default)]
     pub double_border: f32,
-    #[schemars(description = tr!("フキダシの影。指定形式は `shadow` と同じ", "Shadow of the balloon, written like `shadow`"))]
+    #[schemars(description = tr!("フキダシの影。指定形式は `shadow` と同じ", "Balloon drop shadow (same format as `shadow`)"))]
     pub balloon_shadow: Option<Shadow>,
-    #[schemars(description = tr!("漢字のみフォントやサイズを変更する設定", "A different font or size for kanji only"))]
+    #[schemars(description = tr!("漢字のみフォントやサイズを変更する設定", "Font and size override for kanji only"))]
     pub kanji: Option<FacePart>,
     #[schemars(description = tr!(
         "かな・約物のみフォントやサイズを変更する設定",
-        "A different font or size for kana and Japanese punctuation only"
+        "Font and size override for kana and Japanese punctuation only"
     ))]
     pub kana: Option<FacePart>,
     #[schemars(description = tr!(
         "`**語句**` で強調した部分のフォントやサイズ。省略時は日本語で太いゴシック体、英語で斜体",
-        "Font and size of text emphasized with `**words**`. If omitted, bold gothic in Japanese and italic in English"
+        "Font and size for text emphasized with `**words**` (defaults to bold gothic in Japanese, italic in English)"
     ))]
     pub emphasis: Option<FacePart>,
     #[schemars(description = tr!(
         "英字をすべて大文字で描画する。原稿自体は通常の大文字・小文字で記述できる",
-        "Draws all letters as capitals. The manuscript itself can keep normal upper and lower case"
+        "Render Latin letters in all caps while keeping normal mixed case in the manuscript"
     ))]
     #[serde(default)]
     pub uppercase: bool,
     #[schemars(description = tr!(
         "フキダシで `style` を省略したときに、このスタイルを自動適用する形状のリスト（例: `[\"burst\"]`）",
-        "Balloon shapes that use this style when `style` is omitted (for example, `[\"burst\"]`)"
+        "Balloon shapes that automatically use this style when `style` is omitted (e.g., `[\"burst\"]`)"
     ))]
     #[serde(default)]
     pub shapes: Vec<Shape>,
@@ -496,16 +496,16 @@ impl Style {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
-#[schemars(description = tr!("文字の色", "Color of the text"))]
+#[schemars(description = tr!("文字の色", "Text color"))]
 // 訳さない：英語は `EXPECTED` に書く
 #[serde(
     untagged,
     expecting = "color は \"#384250\" のように、# と16進数6桁で書いてください。上から下へ色を変えるなら [\"#ff9a3c\", \"#ff5277\"] のように2つ書きます"
 )]
 pub enum TextColor {
-    #[schemars(description = tr!("1色", "One color"))]
+    #[schemars(description = tr!("1色", "Solid color"))]
     Plain(Color),
-    #[schemars(description = tr!("上の端と下の端の色", "Colors at the top and the bottom"))]
+    #[schemars(description = tr!("上の端と下の端の色", "Top and bottom gradient colors"))]
     Gradient([Color; 2]),
 }
 
@@ -523,16 +523,16 @@ impl From<Color> for TextColor {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(description = tr!("一部の文字だけに使う書体", "Font for only some of the letters"))]
+#[schemars(description = tr!("一部の文字だけに使う書体", "Font override for a subset of characters"))]
 pub struct FacePart {
-    #[schemars(description = tr!("省略するとスタイルの `font`", "`font` of the style if omitted"))]
+    #[schemars(description = tr!("省略するとスタイルの `font`", "Font name or path (defaults to the style's `font`)"))]
     pub font: Option<String>,
-    #[schemars(description = tr!("大きさの倍率。字送りは変えない", "Magnification. The advance of the letters does not change"))]
+    #[schemars(description = tr!("大きさの倍率。字送りは変えない", "Size multiplier (character advance stays unchanged)"))]
     #[serde(default = "one")]
     pub scale: f32,
     #[schemars(description = tr!(
         "右へずらす量（文字の大きさに対する割合）。縦書きのときだけ効く",
-        "Offset to the right, relative to the text size. Only for vertical text"
+        "Rightward offset as a ratio of text size (vertical text only)"
     ))]
     #[serde(default)]
     pub shift: f32,
@@ -555,18 +555,18 @@ fn default_line_height() -> f32 {
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(description = tr!("`pages/NNN.toml`：1ページの原稿", "`pages/NNN.toml`: the manuscript of one page"))]
+#[schemars(description = tr!("`pages/NNN.toml`：1ページの原稿", "`pages/NNN.toml`: single-page manuscript"))]
 pub struct Page {
-    #[schemars(description = tr!("原稿形式の版。今は 1", "Version of the manuscript format (currently 1)"))]
+    #[schemars(description = tr!("原稿形式の版。今は 1", "Manuscript format version (currently 1)"))]
     #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
     #[schemars(description = tr!(
         "編集ロック。`true` の場合、完成済みページとして変更を拒否する。エディタまたは `komagumi protect` で切り替える",
-        "Page lock. With `true`, the page is finished and changes are refused. Switch it in the editor or with `komagumi protect`"
+        "Edit lock. When `true`, edits are blocked to protect a finished page. Toggle in the editor or with `komagumi protect`"
     ))]
     #[serde(default)]
     pub locked: bool,
-    #[schemars(description = tr!("段と比率によるコマ割り", "Panel layout, made of rows and ratios"))]
+    #[schemars(description = tr!("段と比率によるコマ割り", "Row-and-ratio panel layout"))]
     #[serde(default)]
     pub layout: Layout,
     #[schemars(description = tr!("コマ。`[[panel]]` で1つずつ書く", "Panels, each written as `[[panel]]`"))]
@@ -574,7 +574,7 @@ pub struct Page {
     pub panels: Vec<Panel>,
     #[schemars(description = tr!(
         "フキダシと描き文字。`[[balloon]]` で1つずつ、読む順に書く。後のものほど上に描く",
-        "Balloons and sound effects, each written as `[[balloon]]` in reading order. Later ones are drawn in front"
+        "Balloons and sound effects written as `[[balloon]]` in reading order. Later entries draw on top"
     ))]
     #[serde(default, rename = "balloon")]
     pub balloons: Vec<Balloon>,
@@ -594,33 +594,33 @@ pub struct Layout {
     pub rows: Vec<Row>,
     #[schemars(description = tr!(
         "1段目の上に余白とは別に追加する空きスペース（mm）。タイトル配置などに使用",
-        "Extra space above the first row, besides the margin (mm). Used for titles and so on"
+        "Extra header space above the first row, in addition to the top margin (mm), e.g., for page titles"
     ))]
     #[serde(default)]
     pub top: f32,
     #[schemars(description = tr!(
         "このページ固有の背景色（紙の色）。省略すると `komagumi.toml` の `background_color` を使用",
-        "Background color of this page (paper color). `background_color` in `komagumi.toml` if omitted"
+        "Page-specific background (paper) color (defaults to `background_color` in `komagumi.toml`)"
     ))]
     pub background_color: Option<Color>,
     #[schemars(description = tr!(
         "このページ固有のコマ間隔（mm）。省略した項目は `komagumi.toml` の `gutter` を使用",
-        "Space between panels on this page (mm). Keys left out use `gutter` in `komagumi.toml`"
+        "Page-specific gutters (mm). Omitted fields fall back to `gutter` in `komagumi.toml`"
     ))]
     #[serde(default)]
     pub gutter: PageGutter,
     #[schemars(description = tr!(
         "このページにページ番号を表示するか。`komagumi.toml` で `page_number` が有効な場合のみ効く",
-        "Whether to show the page number on this page. Only works when `page_number` is on in `komagumi.toml`"
+        "Whether to display the page number on this page (applies only when `page_number` is enabled in `komagumi.toml`)"
     ))]
     #[serde(default = "yes")]
     pub page_number: bool,
     #[schemars(description = tr!(
         "このページから始まる話・章のタイトル。電子書籍の目次に反映される",
-        "Title of the chapter that starts on this page. Shown in the contents of an e-book"
+        "Title of the chapter starting on this page (used in e-book table of contents)"
     ))]
     pub chapter: Option<String>,
-    #[schemars(description = tr!("英語版のみの上書き設定", "Overrides for the English edition only"))]
+    #[schemars(description = tr!("英語版のみの上書き設定", "English edition overrides"))]
     pub en: Option<LayoutEdition>,
 }
 
@@ -628,10 +628,10 @@ pub struct Layout {
 #[serde(deny_unknown_fields)]
 #[schemars(description = tr!(
     "英語版のページ設定。コマ割りは日本語版と共通",
-    "Page settings of the English edition. The panel layout is shared with the Japanese edition"
+    "English edition page settings. Panel layout is shared with the Japanese edition"
 ))]
 pub struct LayoutEdition {
-    #[schemars(description = tr!("英語版の話・章タイトル", "Chapter title of the English edition"))]
+    #[schemars(description = tr!("英語版の話・章タイトル", "English edition chapter title"))]
     pub chapter: Option<String>,
 }
 
@@ -679,35 +679,35 @@ pub struct PageGutter {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
-    #[schemars(description = tr!("段の高さの比", "Height of the row, as a ratio"))]
+    #[schemars(description = tr!("段の高さの比", "Relative row height"))]
     pub height: f32,
     #[schemars(description = tr!(
         "コマのID。読む順に書く。IDの代わりに `{ rows = [...] }` と書くと、その場所をさらに段に分ける",
-        "Panel IDs, in reading order. Write `{ rows = [...] }` in place of an ID to divide that space into rows of its own"
+        "Panel IDs in reading order. Use `{ rows = [...] }` in place of an ID to subdivide that slot into nested rows"
     ))]
     pub panels: Vec<Cell>,
-    #[schemars(description = tr!("コマの幅の比。省略すると等分", "Panel widths, as ratios. Equal if omitted"))]
+    #[schemars(description = tr!("コマの幅の比。省略すると等分", "Relative panel widths in this row (equal widths if omitted)"))]
     pub widths: Option<Vec<f32>>,
     #[schemars(description = tr!(
         "この段の下の境界の傾き（mm）。正の値で左端が下がり、右端が上がる",
-        "Slant of the lower border of this row (mm). Positive values lower the left end and raise the right end"
+        "Slant of this row's bottom border (mm). Positive values lower the left end and raise the right end"
     ))]
     #[serde(default)]
     pub slant: f32,
     #[schemars(description = tr!(
         "コマの間の境界の傾き（mm）。正の値で上端が右、下端が左に寄る",
-        "Slant of the borders between panels (mm). Positive values move the top end right and the bottom end left"
+        "Slant of borders between panels (mm). Positive values shift the top right and the bottom left"
     ))]
     #[serde(default)]
     pub lean: Vec<f32>,
     #[schemars(description = tr!(
         "この段と次の段の間の空白（mm）。0でくっつく。省略すると `gutter` の `rows`",
-        "Space between this row and the next (mm). They touch at 0. `rows` of `gutter` if omitted"
+        "Gutter below this row (mm); 0 makes rows touch. Defaults to `gutter.rows`"
     ))]
     pub gap_below: Option<f32>,
     #[schemars(description = tr!(
         "コマの間の空白（mm）。境界ごとに、読む順に書く。0でくっつく。書かなかった境界は `gutter` の `panels`",
-        "Space between panels (mm), one value per border in reading order. They touch at 0. Borders left out use `panels` of `gutter`"
+        "Gutters between panels in this row (mm), in reading order; 0 makes borders touch. Omitted borders use `gutter.panels`"
     ))]
     #[serde(default)]
     pub gap_between: Vec<f32>,
@@ -722,13 +722,13 @@ impl Row {
 
 #[derive(Debug, Clone, JsonSchema)]
 #[schemars(untagged)]
-#[schemars(description = tr!("段の中の1つの場所", "One place in a row"))]
+#[schemars(description = tr!("段の中の1つの場所", "Slot in a row"))]
 pub enum Cell {
     #[schemars(description = tr!("コマのID", "Panel ID"))]
     Panel(String),
     #[schemars(description = tr!(
         "この場所だけの段。段をまたぐ縦長のコマの横に、コマを積むときに使う",
-        "Rows inside this place only. Used to stack panels beside a tall panel that spans several rows"
+        "Nested rows inside this slot, used to stack panels beside a tall panel spanning multiple rows"
     ))]
     Rows(Stack),
 }
@@ -748,7 +748,7 @@ impl Cell {
 pub struct Stack {
     #[schemars(description = tr!(
         "段。書き方は `layout` の `rows` と同じ。`height` は、この中での比",
-        "Rows, written like `rows` of `layout`. `height` is a ratio within this space"
+        "Nested rows (same format as `layout.rows`; `height` is relative to this slot)"
     ))]
     pub rows: Vec<Row>,
 }
@@ -762,7 +762,7 @@ impl<'de> Deserialize<'de> for Cell {
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                 f.write_str(tr!(
                     "コマのID（\"p1\" など）か、縦に積むときの { rows = [...] }",
-                    "a panel ID (such as \"p1\") or, to stack panels, { rows = [...] }"
+                    "a panel ID (e.g., \"p1\") or { rows = [...] } to stack panels"
                 ))
             }
             fn visit_str<E>(self, id: &str) -> std::result::Result<Cell, E> {
@@ -779,54 +779,54 @@ impl<'de> Deserialize<'de> for Cell {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
-    #[schemars(description = tr!("ページ内で重複しない名前", "Name that is unique on the page"))]
+    #[schemars(description = tr!("ページ内で重複しない名前", "Unique panel ID on this page"))]
     pub id: String,
     #[schemars(description = tr!(
         "作品フォルダからの画像のパス（PNG、JPEG、WebP）。フォルダの外は使えない",
-        "Path of the image from the project folder (PNG, JPEG, or WebP). Files outside the folder cannot be used"
+        "Image path relative to the project folder (PNG, JPEG, or WebP). Files outside the project folder are not allowed"
     ))]
     pub image: Option<PathBuf>,
     #[schemars(description = tr!(
         "画像のうち、コマの中心に置きたい点（0〜1）",
-        "Point of the image to put at the center of the panel (0 to 1)"
+        "Point in the image to center in the panel (0 to 1)"
     ))]
     #[serde(default = "center")]
     pub focus: [f32; 2],
-    #[schemars(description = tr!("1でコマをちょうど覆う大きさ", "Magnification. At 1, the image just covers the panel"))]
+    #[schemars(description = tr!("1でコマをちょうど覆う大きさ", "Zoom factor (at 1, the image fills the panel with no margin)"))]
     #[serde(default = "one")]
     #[schemars(range(min = 1.0))]
     pub zoom: f32,
     #[schemars(description = tr!(
         "画像を左右反転する。`focus` と `keepout` は、反転する前の画像の位置のまま書く",
-        "Mirrors the image. `focus` and `keepout` stay written for the image before it is mirrored"
+        "Mirror the image horizontally. `focus` and `keepout` remain in unmirrored image coordinates"
     ))]
     #[serde(default)]
     pub flip: bool,
     #[schemars(description = tr!(
         "保護領域（顔や手など隠したくない領域）。切れたり隠れたりしたときに警告が出る。`label` はしっぽの対象としても指定できる",
-        "Protected areas (faces, hands, and so on that must not be hidden). You get a warning if one is cut or covered. `label` can also be the target of a tail"
+        "Protected areas (such as faces or hands) that should not be clipped or covered. Triggers check warnings, and `label` can be used as a balloon tail target"
     ))]
     #[serde(default)]
     pub keepout: Vec<Keepout>,
     #[schemars(description = tr!(
         "コマ枠より手前に描画する透過画像（人物の飛び出し表現など）",
-        "Transparent image drawn in front of the frame (such as a person breaking out of the panel)"
+        "Transparent breakout image drawn in front of the panel frame"
     ))]
     pub cutout: Option<Cutout>,
-    #[schemars(description = tr!("断ち切りにする辺（ページ外周に面した辺のみ）", "Edges that bleed (only edges on the outside of the page)"))]
+    #[schemars(description = tr!("断ち切りにする辺（ページ外周に面した辺のみ）", "Panel edges that bleed to the page edge (outer edges only)"))]
     #[serde(default)]
     pub bleed: Vec<Edge>,
-    #[schemars(description = tr!("コマ枠線を描画するか", "Whether to draw the frame"))]
+    #[schemars(description = tr!("コマ枠線を描画するか", "Whether to draw the panel border"))]
     #[serde(default = "yes")]
     pub border: bool,
     #[schemars(description = tr!(
         "向かいのページのコマID。そのコマの画像を見開きでのどをまたいで連結描画する（片方のページのみに指定）。\n`image`、`focus`、`zoom`、`flip`、`keepout` は画像側のコマに記述する",
-        "ID of a panel on the facing page. Its image continues across the spine into this panel (set this on one of the two pages only).\nWrite `image`, `focus`, `zoom`, `flip`, and `keepout` on the panel that has the image"
+        "ID of a panel on the facing page whose image continues across the spine into this panel (set on one page only).\nPlace `image`, `focus`, `zoom`, `flip`, and `keepout` on the panel that owns the image"
     ))]
     pub continues: Option<String>,
     #[schemars(description = tr!(
         "段組みを使わず、頂点座標（ページ左上からのmm）で自由な多角形を定義する",
-        "Free shape given as a list of points (mm from the top left of the page), without using rows"
+        "Free-form polygon vertices (mm from top-left of the page), bypassing row layout"
     ))]
     pub polygon: Option<Vec<[f32; 2]>>,
 }
@@ -872,45 +872,45 @@ impl Panel {
 #[serde(deny_unknown_fields)]
 #[schemars(description = tr!(
     "枠線より手前、フキダシより奥に描く人物。`at` と `height` を省略し、コマの `image` と縦横比が同じなら、`image` にぴったり重なる",
-    "Figure drawn in front of the frame and behind the balloons. If `at` and `height` are omitted and the proportions match `image` of the panel, it lies exactly on top of `image`"
+    "Breakout artwork drawn in front of panel frames and behind balloons. If `at` and `height` are omitted and its aspect ratio matches the panel's `image`, it aligns directly over `image`"
 ))]
 pub struct Cutout {
     #[schemars(description = tr!(
         "作品フォルダからの画像のパス。人物だけを切り抜いた、背景が透明なPNGかWebP",
-        "Path of the image from the project folder: a PNG or WebP of the figure with a transparent background"
+        "Image path relative to the project folder (PNG or WebP with a transparent background)"
     ))]
     pub image: PathBuf,
     #[schemars(description = tr!(
         "飛び出してよい辺。ほかの辺では枠線の内側で切れる。飛び出す所が横にも広いときは、左右も書く",
-        "Edges the image may cross. At the other edges, it is clipped inside the frame. If the part that sticks out is also wide, add the left and right edges"
+        "Edges the breakout may cross; other edges clip inside the frame. Include left/right if the protruding part is wider than the panel"
     ))]
     #[serde(default)]
     pub edges: Vec<Edge>,
     #[schemars(description = tr!(
         "人物の中心の位置。フキダシの `at` と同じく、コマに対する割合。透明な余白は数えない",
-        "Center of the figure, relative to the panel like `at` of a balloon. Transparent space around it is not counted"
+        "Center of the figure relative to the panel (like balloon `at`), ignoring transparent padding"
     ))]
     pub at: Option<[f32; 2]>,
     #[schemars(description = tr!(
         "人物の高さ。コマの高さに対する割合で、1なら同じ高さ。透明な余白は数えない",
-        "Height of the figure, relative to the height of the panel (1 = the same height). Transparent space around it is not counted"
+        "Figure height relative to the panel height (1 = same height), ignoring transparent padding"
     ))]
     #[schemars(range(min = 0.01, max = 20.0))]
     pub height: Option<f32>,
     #[schemars(description = tr!(
         "何人かが離れて写っているとき、1人だけを使う。その人の体のどこかの点を、画像に対する割合 [横, 縦] で書く",
-        "Uses only one of several separate figures. Write a point somewhere on it, relative to the image [horizontal, vertical]"
+        "Isolate one of several disconnected figures by giving a point on it in relative image coordinates [x, y]"
     ))]
     pub pick: Option<[f32; 2]>,
     #[schemars(description = tr!(
         "左右反転する。`pick` と `keepout` は、反転する前の画像の位置のまま書く",
-        "Mirrors the image. `pick` and `keepout` stay written for the image before it is mirrored"
+        "Mirror horizontally. `pick` and `keepout` remain in unmirrored image coordinates"
     ))]
     #[serde(default)]
     pub flip: bool,
     #[schemars(description = tr!(
         "この絵の中の、見せたい範囲。書き方と働きは、コマの `keepout` と同じ",
-        "Protected areas in this image. They are written and work like `keepout` of a panel"
+        "Protected areas within this breakout image (same format and behavior as panel `keepout`)"
     ))]
     #[serde(default)]
     pub keepout: Vec<Keepout>,
@@ -919,9 +919,9 @@ pub struct Cutout {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Keepout {
-    #[schemars(description = tr!("「顔」「手」などの名前", "Name, such as \"face\" or \"hand\""))]
+    #[schemars(description = tr!("「顔」「手」などの名前", "Area label, e.g., \"face\" or \"hand\""))]
     pub label: String,
-    #[schemars(description = tr!("画像に対する割合 [左, 上, 幅, 高さ]", "Area relative to the image [left, top, width, height]"))]
+    #[schemars(description = tr!("画像に対する割合 [左, 上, 幅, 高さ]", "Rectangle in relative image coordinates [left, top, width, height]"))]
     pub rect: [f32; 4],
 }
 
@@ -951,19 +951,19 @@ impl Edge {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Balloon {
-    #[schemars(description = tr!("ページ内で重複しない名前", "Name that is unique on the page"))]
+    #[schemars(description = tr!("ページ内で重複しない名前", "Unique balloon ID on this page"))]
     pub id: String,
     #[schemars(description = tr!(
         "位置の基準にするコマのID。`header` で1段目の上部領域（タイトルなど）、`page` でページ全体を基準にする",
-        "ID of the panel the position is relative to. `header` is the space above the first row (for titles and so on), and `page` is the whole page"
+        "Panel ID used as the positioning reference (`header` for the space above the first row, `page` for the whole page)"
     ))]
     pub panel: String,
-    #[schemars(description = tr!("フキダシの形状", "Shape of the balloon"))]
+    #[schemars(description = tr!("フキダシの形状", "Balloon shape"))]
     #[serde(default)]
     pub shape: Shape,
     #[schemars(description = tr!(
         "`komagumi.toml` のスタイル名。省略すると `shapes` でこの形状に割り当てたスタイル、なければ `normal`",
-        "Name of a style in `komagumi.toml`. If omitted, the style whose `shapes` lists this shape, or else `normal`"
+        "Style name from `komagumi.toml`. Defaults to any style listing this shape in `shapes`, otherwise `normal`"
     ))]
     #[serde(default)]
     pub style: String,
@@ -972,47 +972,47 @@ pub struct Balloon {
     pub style_by_shape: bool,
     #[schemars(description = tr!(
         "中心位置。`panel` に対する割合（左上が 0,0、右下が 1,1）",
-        "Center position, relative to `panel` (0,0 is the top left and 1,1 the bottom right)"
+        "Balloon center relative to `panel` (0,0 = top-left, 1,1 = bottom-right)"
     ))]
     pub at: [f32; 2],
     #[schemars(description = tr!(
         "サイズ [幅, 高さ]（mm）。省略すると文字量から自動計算される",
-        "Size [width, height] (mm). Worked out from the text if omitted"
+        "Balloon size [width, height] (mm). Sized automatically from the text if omitted"
     ))]
     pub size: Option<[f32; 2]>,
     #[schemars(description = tr!(
         "しっぽの先端。同じコマの `keepout` の `label` または `at` と同じ基準の座標 [横, 縦]。省略するとしっぽなし",
-        "Tip of the tail: a `label` in `keepout` of the same panel, or a position [horizontal, vertical] measured like `at`. No tail if omitted"
+        "Tail target: a `keepout` `label` on the same panel, or `[x, y]` coordinates like `at`. No tail if omitted"
     ))]
     pub tail_to: Option<TailTo>,
     #[schemars(description = tr!(
         "しっぽの先端と `keepout` の間隔（mm）。`tail_to` に `label` を指定した場合のみ有効。省略時は対象サイズから自動算出。\nフキダシが近すぎて描画できない場合は自動で詰める",
-        "Space between the tip of the tail and the `keepout` (mm). Only when `tail_to` is a `label`. Based on the size of the target if omitted.\nShortened automatically if the balloon is too close"
+        "Gap between the tail tip and the `keepout` area (mm), when `tail_to` is a `label`. Calculated from target size if omitted.\nAutomatically shortened if the balloon is too close"
     ))]
     #[schemars(range(min = 0.0, max = 30.0))]
     pub tail_gap: Option<f32>,
     #[schemars(description = tr!(
         "連結先のフキダシID。同じ話者が続けて話すときに2つを一体化する。背景色と枠線は連結元のスタイルが適用される",
-        "ID of the balloon to connect to. Joins the two into one when the same person keeps talking. The fill and outline come from the style of the first balloon"
+        "ID of another balloon to merge with when the same speaker continues. Fill and outline follow the first balloon's style"
     ))]
     pub connect_to: Option<String>,
     #[schemars(description = tr!(
         "コマ枠の内側のみに描画する（枠からはみ出す部分は枠線の内側でクリップされる）。連結したフキダシは先頭の指定に合わせる",
-        "Draws the balloon only inside the frame (parts that stick out are clipped). Connected balloons follow the first one"
+        "Clip the balloon to the inside of its panel frame. Connected balloons follow the first balloon's setting"
     ))]
     #[serde(default)]
     pub clip: bool,
-    #[schemars(description = tr!("文字サイズの倍率", "Magnification of the text"))]
+    #[schemars(description = tr!("文字サイズの倍率", "Text size multiplier"))]
     #[serde(default = "one")]
     pub font_scale: f32,
     #[schemars(description = tr!(
         "1行の文字数上限。0で自動改行を無効化。省略時は改行のない長い文のみ自動折り返し",
-        "Maximum number of characters per line. 0 turns off automatic wrapping. If omitted, only long text without line breaks is wrapped"
+        "Maximum characters per line (0 disables automatic wrapping). If omitted, only long lines without manual breaks wrap"
     ))]
     pub wrap: Option<u32>,
     #[schemars(description = tr!(
         "横書きにする（行は中央揃え）。省略時は日本語作品が縦書き、英語作品が横書き",
-        "Horizontal text (centered). If omitted, Japanese projects use vertical text and English ones horizontal text"
+        "Use horizontal centered text. Defaults to vertical in Japanese projects and horizontal in English projects"
     ))]
     #[serde(rename = "horizontal")]
     pub written_horizontal: Option<bool>,
@@ -1021,24 +1021,24 @@ pub struct Balloon {
     pub horizontal: bool,
     #[schemars(description = tr!(
         "文字の回転角度（度、正の値で時計回り）。`shape = \"none\"` のみ有効",
-        "Rotation of the text (degrees; positive values turn clockwise). Only for `shape = \"none\"`"
+        "Text rotation in degrees (positive = clockwise). Only applies to `shape = \"none\"`"
     ))]
     #[serde(default)]
     #[schemars(range(min = -180.0, max = 180.0))]
     pub angle: f32,
     #[schemars(description = tr!(
         "セリフ本文。改行位置でそのまま改行される。ルビは `｜漢字《かんじ》`、強調は `**語句**`",
-        "The dialogue. Line breaks are kept. Write ruby (furigana) in the style of Aozora Bunko, with the reading in `《》`, and emphasis as `**words**`"
+        "Dialogue text (line breaks are preserved). Write Japanese ruby (furigana) in Aozora Bunko syntax with readings in `《》`, and emphasis as `**words**`"
     ))]
     pub text: String,
     #[schemars(description = tr!(
         "指定した言語版のみに表示する。省略時は日本語版・英語版の両方に表示",
-        "Shows the balloon only in the edition of this language. Shown in both the Japanese and English editions if omitted"
+        "Show this balloon only in the specified language edition. Shown in both editions if omitted"
     ))]
     pub only: Option<Language>,
     #[schemars(description = tr!(
         "英語版のセリフおよび日本語版との差分設定",
-        "English text, and settings that differ from the Japanese edition"
+        "English edition dialogue and overrides"
     ))]
     pub en: Option<BalloonEdition>,
     /// 英語版で開いているときの、もとのセリフ。英語版だけのフキダシにはない
@@ -1053,72 +1053,72 @@ pub struct Balloon {
 #[serde(deny_unknown_fields)]
 #[schemars(description = tr!(
     "英語版のフキダシ。省略した項目は、日本語版と同じ",
-    "Balloon in the English edition. Keys left out are the same as in the Japanese edition"
+    "English edition balloon overrides. Omitted keys inherit from the Japanese edition"
 ))]
 pub struct BalloonEdition {
     #[schemars(description = tr!("英語のセリフ", "English text"))]
     pub text: Option<String>,
     #[schemars(description = tr!(
         "中心の位置。基準にするコマは日本語版と同じ",
-        "Center position, relative to the same panel as in the Japanese edition"
+        "Center position relative to the panel"
     ))]
     pub at: Option<[f32; 2]>,
     #[schemars(description = tr!(
         "大きさ [幅, 高さ]（mm）。省略すると、日本語版に `size` があっても、英語のセリフの量から決める",
-        "Size [width, height] (mm). If omitted, it is worked out from the English text, even if the Japanese edition has `size`"
+        "Size [width, height] (mm). Auto-sized from the English text if omitted, even when the Japanese edition sets `size`"
     ))]
     pub size: Option<[f32; 2]>,
-    #[schemars(description = tr!("位置の基準にするコマのID", "ID of the panel the position is relative to"))]
+    #[schemars(description = tr!("位置の基準にするコマのID", "Reference panel ID"))]
     pub panel: Option<String>,
-    #[schemars(description = tr!("フキダシの形", "Shape of the balloon"))]
+    #[schemars(description = tr!("フキダシの形", "Balloon shape"))]
     pub shape: Option<Shape>,
-    #[schemars(description = tr!("スタイル名", "Name of a style"))]
+    #[schemars(description = tr!("スタイル名", "Style name"))]
     pub style: Option<String>,
     #[schemars(description = tr!(
         "しっぽの先端。`\"\"` を指定すると、日本語版にしっぽがあっても表示しない",
-        "Tip of the tail. `\"\"` removes the tail of the Japanese edition"
+        "Tail target. Set `\"\"` to hide a tail present in the Japanese edition"
     ))]
     pub tail_to: Option<TailTo>,
     #[schemars(description = tr!(
         "しっぽの先端と保護領域 `keepout` の間隔（mm）",
-        "Space between the tip of the tail and the protected area (`keepout`) (mm)"
+        "Gap between the tail tip and the protected area (`keepout`) (mm)"
     ))]
     #[schemars(range(min = 0.0, max = 30.0))]
     pub tail_gap: Option<f32>,
     #[schemars(description = tr!(
         "連結する相手のフキダシ ID。`\"\"` を指定すると、日本語版で連結していても解除する",
-        "ID of the balloon to connect to. `\"\"` removes the connection of the Japanese edition"
+        "ID of the balloon to connect to. Set `\"\"` to break a connection from the Japanese edition"
     ))]
     pub connect_to: Option<String>,
-    #[schemars(description = tr!("コマの枠の中だけに描く", "Draws the balloon only inside the frame"))]
+    #[schemars(description = tr!("コマの枠の中だけに描く", "Clip balloon to the panel frame"))]
     pub clip: Option<bool>,
-    #[schemars(description = tr!("文字の倍率", "Magnification of the text"))]
+    #[schemars(description = tr!("文字の倍率", "Text size multiplier"))]
     pub font_scale: Option<f32>,
     #[schemars(description = tr!(
         "1行の文字数の上限。0で自動の改行をやめる。省略すると、フキダシの形に合わせて折る",
-        "Maximum number of characters per line. 0 turns off automatic wrapping. If omitted, the text wraps to fit the shape of the balloon"
+        "Maximum characters per line (0 disables automatic wrapping). Defaults to fitting the balloon shape"
     ))]
     pub wrap: Option<u32>,
-    #[schemars(description = tr!("横書きにする。省略すると横書き", "Horizontal text. `true` if omitted"))]
+    #[schemars(description = tr!("横書きにする。省略すると横書き", "Horizontal text (default: `true`)"))]
     pub horizontal: Option<bool>,
     #[schemars(description = tr!(
         "文字を回す角度（度）。`shape = \"none\"` のときだけ使える",
-        "Rotation of the text (degrees). Only for `shape = \"none\"`"
+        "Text rotation in degrees (`shape = \"none\"` only)"
     ))]
     #[schemars(range(min = -180.0, max = 180.0))]
     pub angle: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-#[schemars(description = tr!("しっぽの先の書き方", "How the tip of the tail is written"))]
+#[schemars(description = tr!("しっぽの先の書き方", "Tail target"))]
 // 訳さない：英語は `EXPECTED` に書く
 #[serde(untagged, expecting = "tail_to は [横, 縦] か、同じコマの keepout の label で書いてください")]
 pub enum TailTo {
-    #[schemars(description = tr!("コマに対する割合", "Position relative to the panel"))]
+    #[schemars(description = tr!("コマに対する割合", "Coordinates relative to the panel"))]
     At([f32; 2]),
     #[schemars(description = tr!(
         "同じコマの `keepout` の `label`（`continues` のコマなら、向かいのコマのもの）。その手前まで伸ばす",
-        "`label` in `keepout` of the same panel (for a panel with `continues`, of the facing panel). The tail ends just short of it"
+        "`keepout` `label` on the same panel (or the facing panel if using `continues`). The tail stops just short of the area"
     ))]
     Keepout(String),
 }
@@ -1129,15 +1129,15 @@ pub enum Shape {
     #[schemars(description = tr!("楕円", "Ellipse"))]
     #[default]
     Ellipse,
-    #[schemars(description = tr!("ナレーション用の四角", "Box for narration"))]
+    #[schemars(description = tr!("ナレーション用の四角", "Caption box"))]
     Box,
-    #[schemars(description = tr!("叫びのトゲ", "Spikes, for shouting"))]
+    #[schemars(description = tr!("叫びのトゲ", "Spiky burst for shouting"))]
     Burst,
-    #[schemars(description = tr!("考えごとの雲", "Cloud, for thoughts"))]
+    #[schemars(description = tr!("考えごとの雲", "Cloud for thoughts"))]
     Cloud,
-    #[schemars(description = tr!("ゆれた線。脱力や震え声", "Wavy line, for a weak or trembling voice"))]
+    #[schemars(description = tr!("ゆれた線。脱力や震え声", "Wavy outline for a weak or trembling voice"))]
     Wavy,
-    #[schemars(description = tr!("放射状の線で囲む、ウニフラッシュ。強い驚き", "Radiating lines, for strong surprise"))]
+    #[schemars(description = tr!("放射状の線で囲む、ウニフラッシュ。強い驚き", "Radiating lines for strong shock"))]
     Flash,
     #[schemars(description = tr!("文字だけ", "Text only"))]
     None,
@@ -1259,9 +1259,7 @@ impl Project {
             return Err(Error::PageExists(number));
         }
         if number == 0 {
-            return Err(Error::Edit(
-                tr!("ページ番号は1以上にしてください", "The page number must be 1 or more").into(),
-            ));
+            return Err(Error::Edit(tr!("ページ番号は1以上にしてください", "Page number must be at least 1").into()));
         }
         self.parse_page(number, source)?;
         let path = self.page_path(number);
@@ -1297,7 +1295,7 @@ pub(crate) fn read(path: &Path) -> Result<String> {
                 &path,
                 tr!(
                     "文字コードがUTF-8ではありません。UTF-8で保存し直してください",
-                    "The file is not in UTF-8. Save it again as UTF-8"
+                    "File is not valid UTF-8. Re-save it as UTF-8"
                 ),
             ),
             _ => Error::Io { path, cause },
@@ -1317,13 +1315,13 @@ fn parse<T: serde::de::DeserializeOwned>(source: &str, path: &str) -> Result<T> 
 const EXPECTED: [(&str, &str); 3] = [
     (
         "page_number",
-        "page_number must be true or { start = 1, position = \"outer\", style = \"style name\" } (position is outer, center, inner, or hidden)",
+        "page_number must be true or { start = 1, position = \"outer\", style = \"style name\" } (position must be outer, center, inner, or hidden)",
     ),
     (
         "color",
-        "color must be # and 6 hex digits, such as \"#384250\". To blend from top to bottom, write two, such as [\"#ff9a3c\", \"#ff5277\"]",
+        "color must be # followed by 6 hex digits (e.g., \"#384250\"), or two colors for a top-to-bottom gradient (e.g., [\"#ff9a3c\", \"#ff5277\"])",
     ),
-    ("tail_to", "tail_to must be [x, y] or a keepout label of the same panel"),
+    ("tail_to", "tail_to must be [x, y] coordinates or a keepout label on the same panel"),
 ];
 
 fn expected(message: String) -> String {
@@ -1347,7 +1345,7 @@ fn check_schema(schema: u32, path: &str) -> Result<()> {
         path,
         trf!(
             "schema = {schema} には対応していません（この版が読めるのは {SCHEMA}）",
-            "schema = {schema} is not supported (this version reads {SCHEMA})"
+            "schema = {schema} is not supported (this version supports {SCHEMA})"
         ),
     ))
 }
@@ -1365,7 +1363,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
             path,
             trf!(
                 "cover の画像 {cover} は作品フォルダ外にあります。フォルダ内にコピーし、そこからの相対パスを指定してください",
-                "The cover image {cover} is outside the project folder. Copy it into the folder and write its path relative to that folder"
+                "Cover image {cover} is outside the project folder. Copy it into the project folder and use a relative path"
             ),
         ));
     }
@@ -1377,14 +1375,14 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
             path,
             tr!(
                 "page の寸法が正しくありません（余白を引いた残りが正、他は0以上）",
-                "The sizes in page are not valid (the space inside the margins must be more than 0, and the other values 0 or more)"
+                "Invalid dimensions in [page] (printable area inside margins must be positive, and other values 0 or more)"
             ),
         ));
     }
     if p.size.iter().any(|v| *v > 1200.0) {
         return Err(invalid(
             path,
-            tr!("page.size が大きすぎます（単位はmm、上限1200）", "page.size is too large (in mm, up to 1200)"),
+            tr!("page.size が大きすぎます（単位はmm、上限1200）", "page.size is too large (maximum 1200 mm)"),
         ));
     }
     check_styles(&book, path)?;
@@ -1399,7 +1397,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
             path,
             trf!(
                 "page.page_number: スタイル「{style}」がありません（{}）",
-                "page.page_number: style \"{style}\" does not exist ({})",
+                "page.page_number: style \"{style}\" not found ({})",
                 known_styles(&book)
             ),
         ));
@@ -1410,7 +1408,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
                 path,
                 tr!(
                     "作品の言語が英語のため、英語版設定 [en] は不要です。[en] を削除してください",
-                    "The project is already in English, so the English edition settings [en] are not needed. Remove [en]"
+                    "Project language is already English, so [en] is unnecessary. Remove [en]"
                 ),
             ));
         }
@@ -1419,7 +1417,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
                 path,
                 trf!(
                     "en.styles.{name}: スタイル「{name}」がありません（{}）",
-                    "en.styles.{name}: style \"{name}\" does not exist ({})",
+                    "en.styles.{name}: style \"{name}\" not found ({})",
                     known_styles(&book)
                 ),
             ));
@@ -1436,7 +1434,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
                 path,
                 trf!(
                     "styles.{name}: size と line_height は正の数にしてください",
-                    "styles.{name}: size and line_height must be more than 0"
+                    "styles.{name}: size and line_height must be positive"
                 ),
             ));
         }
@@ -1467,7 +1465,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
                 path,
                 trf!(
                     "styles.{name}: fill_opacity と影の opacity は0〜1の数にしてください",
-                    "styles.{name}: fill_opacity and opacity of the shadow must be from 0 to 1"
+                    "styles.{name}: fill_opacity and shadow opacity must be between 0 and 1"
                 ),
             ));
         }
@@ -1476,7 +1474,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
                 path,
                 trf!(
                     "styles.{name}: 影の offset は数（mm）を2つ書いてください",
-                    "styles.{name}: offset of the shadow must be two numbers (mm)"
+                    "styles.{name}: shadow offset must be two numbers (mm)"
                 ),
             ));
         }
@@ -1485,7 +1483,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
                 path,
                 trf!(
                     "styles.{name}: letter_spacing は-0.5〜3の数にしてください",
-                    "styles.{name}: letter_spacing must be from -0.5 to 3"
+                    "styles.{name}: letter_spacing must be between -0.5 and 3"
                 ),
             ));
         }
@@ -1495,7 +1493,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
                     path,
                     trf!(
                         "styles.{name}.{part}: scale は正の数、shift は数にしてください",
-                        "styles.{name}.{part}: scale must be more than 0, and shift must be a number"
+                        "styles.{name}.{part}: scale must be positive and shift must be a finite number"
                     ),
                 ));
             }
@@ -1509,7 +1507,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
                 path,
                 trf!(
                     "styles.{other} と styles.{name} の shapes に同じ形「{shape}」が重複しています。1つの形に割り当てられるスタイルは1つだけのため、片方から削除してください",
-                    "The shape \"{shape}\" is in shapes of both styles.{other} and styles.{name}. Only one style can be used for a shape, so remove it from one of them"
+                    "Shape \"{shape}\" is assigned to both styles.{other} and styles.{name}. Each shape can only belong to one style; remove it from one of them"
                 ),
             ));
         }
@@ -1531,7 +1529,7 @@ fn misplaced(message: &str) -> Option<String> {
     if message.contains("unknown variant `double`") {
         return Some(trf!(
             "二重線は shape ではなく、{BOOK_FILE} の [styles.<名前>] に double_border = 1.0 のように指定します。どの形でも使用できます",
-            "A double border is not a shape. Set it in [styles.<name>] of {BOOK_FILE}, such as double_border = 1.0. It can be used with any shape"
+            "Double border is not a shape; set double_border = 1.0 in [styles.<name>] in {BOOK_FILE} instead (works with any shape)"
         ));
     }
     const STYLE: [&str; 17] = [
@@ -1557,27 +1555,27 @@ fn misplaced(message: &str) -> Option<String> {
     if STYLE.contains(&key) {
         return Some(trf!(
             "{key} は {BOOK_FILE} の [styles.<名前>] に記述する項目です。フキダシには style = \"<名前>\" を指定してください",
-            "{key} belongs in [styles.<name>] of {BOOK_FILE}. On the balloon, set style = \"<name>\""
+            "{key} belongs in [styles.<name>] in {BOOK_FILE}. Set style = \"<name>\" on the balloon"
         ));
     }
     match key {
         "gap_below" | "gap_between" => {
             return Some(trf!(
                 "{key} は layout.rows の各段の中に記述してください",
-                "Write {key} inside each row of layout.rows"
+                "Set {key} inside a row in layout.rows"
             ));
         }
         "gutter" => {
             return Some(trf!(
                 "gutter は [layout] または {BOOK_FILE} の [page] に記述してください。特定の箇所だけ変える場合は、段に gap_below または gap_between を指定します",
-                "Write gutter in [layout], or in [page] of {BOOK_FILE}. To change only one place, set gap_below or gap_between on the row"
+                "Set gutter in [layout] or in [page] in {BOOK_FILE}. To override a single gap, set gap_below or gap_between on the row"
             ));
         }
         _ => {}
     }
     ["background_color", "page_number", "chapter"]
         .contains(&key)
-        .then(|| trf!("{key} は [layout] に書いてください", "Write {key} in [layout]"))
+        .then(|| trf!("{key} は [layout] に書いてください", "Set {key} in [layout]"))
 }
 
 /// `b` を `to` につなげない理由
@@ -1586,13 +1584,13 @@ fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
     let Some(other) = find(to) else {
         return Some(trf!(
             "connect_to で指定されたフキダシ「{to}」が見つかりません。connect_to を削除するか修正してください",
-            "the balloon \"{to}\", set in connect_to, was not found. Remove or correct connect_to"
+            "connect_to target balloon \"{to}\" not found. Remove or fix connect_to"
         ));
     };
     if let Some(wrong) = [b, other].into_iter().find(|o| !o.shape.joins()) {
         return Some(trf!(
             "「{}」は shape = \"{}\" のため connect_to で連結できません。shape を変更するか connect_to を削除してください",
-            "\"{}\" cannot be connected with connect_to, because it has shape = \"{}\". Change shape or remove connect_to",
+            "\"{}\" has shape = \"{}\" and cannot be connected with connect_to. Change shape or remove connect_to",
             wrong.id,
             wrong.shape.name()
         ));
@@ -1604,7 +1602,7 @@ fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
             Some(o) if o.id == b.id => {
                 return Some(trf!(
                     "connect_to が「{to}」との間で循環しています。後から話す側のみに指定してください",
-                    "connect_to forms a loop with \"{to}\". Set it only on the balloon that speaks later"
+                    "connect_to forms a cycle with \"{to}\". Set it only on the balloon spoken later"
                 ));
             }
             Some(o) => next = o.connect_to.as_deref().and_then(find),
@@ -1628,20 +1626,20 @@ fn check_rows<'a>(
         if !positive(&row.height) || count == 0 {
             return Err(trf!(
                 "{at}: height は正の数、panels は1つ以上にしてください",
-                "{at}: height must be more than 0, and panels needs at least one item"
+                "{at}: height must be positive and panels must contain at least one item"
             ));
         }
         if row.widths.as_ref().is_some_and(|w| w.len() != count || !w.iter().all(positive)) {
             return Err(trf!(
                 "{at}: widths はコマと同じ数（{count}個）の正の数にしてください",
-                "{at}: widths must have one number more than 0 for each panel ({count})"
+                "{at}: widths must have {count} positive numbers (one per panel)"
             ));
         }
         for (key, list) in [("lean", &row.lean), ("gap_between", &row.gap_between)] {
             if list.len() >= count {
                 return Err(trf!(
                     "{at}: {key} はコマの境界の数（{}個）までです",
-                    "{at}: {key} can have at most one value for each border between panels ({})",
+                    "{at}: {key} exceeds the number of borders between panels (max {})",
                     count - 1
                 ));
             }
@@ -1657,17 +1655,20 @@ fn check_rows<'a>(
                 Cell::Panel(id) if !page.panels.iter().any(|p| p.id == *id) => {
                     return Err(trf!(
                         "{at}: コマ「{id}」の [[panel]] がありません",
-                        "{at}: there is no [[panel]] for panel \"{id}\""
+                        "{at}: panel \"{id}\" has no matching [[panel]] entry"
                     ));
                 }
                 Cell::Panel(id) if !placed.insert(id) => {
-                    return Err(trf!("{at}: コマ「{id}」が2回出てきます", "{at}: panel \"{id}\" appears twice"));
+                    return Err(trf!(
+                        "{at}: コマ「{id}」が2回出てきます",
+                        "{at}: panel \"{id}\" is listed more than once"
+                    ));
                 }
                 Cell::Panel(_) => {}
                 Cell::Rows(stack) if stack.rows.is_empty() => {
                     return Err(trf!(
                         "{at}の{}番目: 入れ子の rows に1つ以上の段を記述してください",
-                        "{at}, item {}: the nested rows needs at least one row",
+                        "{at}, item {}: nested rows must contain at least one row",
                         k + 1
                     ));
                 }
@@ -1701,7 +1702,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     let mut ids = HashSet::new();
     for id in page.panels.iter().map(|p| &p.id).chain(page.balloons.iter().map(|b| &b.id)) {
         if !ids.insert(id) {
-            return Err(invalid(path, trf!("ID「{id}」が重複しています", "The ID \"{id}\" is used more than once")));
+            return Err(invalid(path, trf!("ID「{id}」が重複しています", "Duplicate ID \"{id}\"")));
         }
     }
 
@@ -1713,7 +1714,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             path,
             trf!(
                 "layout.top は0以上かつ{usable}mm未満の数値を指定してください",
-                "layout.top must be 0 or more and less than {usable} mm"
+                "layout.top must be at least 0 and less than {usable} mm"
             ),
         ));
     }
@@ -1723,7 +1724,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             path,
             tr!(
                 "layout.gutter の rows と panels は0以上の数値（mm）を指定してください",
-                "rows and panels of layout.gutter must be 0 or more (mm)"
+                "layout.gutter rows and panels must be 0 or more (mm)"
             ),
         ));
     }
@@ -1737,7 +1738,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                     path,
                     trf!(
                         "コマ「{}」: polygon を使うコマは layout から外してください",
-                        "Panel \"{}\": remove a panel that uses polygon from layout",
+                        "Panel \"{}\": panels using polygon must not be listed in layout.rows",
                         p.id
                     ),
                 ));
@@ -1747,7 +1748,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                     path,
                     trf!(
                         "コマ「{}」: polygon には3つ以上の頂点が必要です",
-                        "Panel \"{}\": polygon needs at least 3 points",
+                        "Panel \"{}\": polygon requires at least 3 vertices",
                         p.id
                     ),
                 ));
@@ -1765,7 +1766,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "コマ「{}」: zoom は1以上にしてください（1でコマをちょうど覆う）",
-                    "Panel \"{}\": zoom must be 1 or more (at 1, the image just covers the panel)",
+                    "Panel \"{}\": zoom must be at least 1 (1 fills the panel)",
                     p.id
                 ),
             ));
@@ -1784,7 +1785,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "コマ「{}」: continues のコマには {key} を書けません。向かいのページのコマに書いてください",
-                    "Panel \"{}\": a panel with continues cannot have {key}. Write it on the panel of the facing page",
+                    "Panel \"{}\": cannot set {key} on a panel with continues; set it on the facing panel instead",
                     p.id
                 ),
             ));
@@ -1794,22 +1795,22 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         }
         if let Some(c) = &p.cutout {
             let wrong = |what: &str| {
-                Err(invalid(path, trf!("コマ「{}」の cutout: {what}", "cutout of panel \"{}\": {what}", p.id)))
+                Err(invalid(path, trf!("コマ「{}」の cutout: {what}", "Panel \"{}\" cutout: {what}", p.id)))
             };
             if c.image.as_os_str().is_empty() {
                 return wrong(tr!("image が空です", "image is empty"));
             }
             if c.at.is_some_and(|at| !at.iter().all(|v| v.is_finite())) {
-                return wrong(tr!("at は数を2つ書いてください", "at must be two numbers"));
+                return wrong(tr!("at は数を2つ書いてください", "at must be two finite numbers"));
             }
             if c.height.is_some_and(|h| !(0.01..=20.0).contains(&h)) {
                 return wrong(tr!(
                     "height は0.01〜20の数にしてください（1でコマと同じ高さ）",
-                    "height must be from 0.01 to 20 (1 is the height of the panel)"
+                    "height must be between 0.01 and 20 (1 = panel height)"
                 ));
             }
             if c.pick.is_some_and(|at| !at.iter().all(|v| (0.0..=1.0).contains(v))) {
-                return wrong(tr!("pick は0〜1の数を2つ書いてください", "pick must be two numbers from 0 to 1"));
+                return wrong(tr!("pick は0〜1の数を2つ書いてください", "pick must be two numbers between 0 and 1"));
             }
         }
     }
@@ -1820,7 +1821,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: コマの上部に空きがありません。[layout] に top = 13 などを指定して余白を確保してください",
-                    "Balloon \"{}\": there is no space above the panels. Make space with top in [layout], such as top = 13",
+                    "Balloon \"{}\": no header space above panels. Add space with top in [layout], e.g., top = 13",
                     b.id
                 ),
             ));
@@ -1830,7 +1831,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: コマ「{}」が見つかりません。コマ上部を基準にする場合は \"{HEADER}\"、ページ全体の場合は \"{WHOLE_PAGE}\" を指定してください",
-                    "Balloon \"{}\": panel \"{}\" was not found. Use \"{HEADER}\" for the space above the panels, or \"{WHOLE_PAGE}\" for the whole page",
+                    "Balloon \"{}\": panel \"{}\" not found. Use \"{HEADER}\" for the space above the panels, or \"{WHOLE_PAGE}\" for the whole page",
                     b.id,
                     b.panel
                 ),
@@ -1841,7 +1842,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: clip はコマ内のフキダシのみ使用できます。clip を削除するか、panel にコマのIDを指定してください",
-                    "Balloon \"{}\": clip can only be used for a balloon in a panel. Remove clip, or set panel to a panel ID",
+                    "Balloon \"{}\": clip only applies to balloons inside a panel. Remove clip, or set panel to a panel ID",
                     b.id
                 ),
             ));
@@ -1851,7 +1852,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: angle は-180〜180の数（度）にしてください",
-                    "Balloon \"{}\": angle must be from -180 to 180 (degrees)",
+                    "Balloon \"{}\": angle must be between -180 and 180 degrees",
                     b.id
                 ),
             ));
@@ -1876,17 +1877,12 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             let known: Vec<_> = panel.iter().flat_map(|p| p.keepouts()).map(|k| k.label.as_str()).collect();
             let problem = match known.iter().filter(|k| *k == label).count() {
                 1 => None,
-                0 if known.is_empty() => Some(
-                    tr!("見つかりません（keepout が定義されていません）", "was not found (no keepout is defined)")
-                        .into(),
-                ),
-                0 => Some(trf!("見つかりません（使用可能: {}）", "was not found (available: {})", known.join(", "))),
+                0 if known.is_empty() => {
+                    Some(tr!("見つかりません（keepout が定義されていません）", "not found (no keepout defined)").into())
+                }
+                0 => Some(trf!("見つかりません（使用可能: {}）", "not found (available: {})", known.join(", "))),
                 _ => Some(
-                    tr!(
-                        "重複しています。label を別の名前にしてください",
-                        "is used more than once. Give label another name"
-                    )
-                    .into(),
+                    tr!("重複しています。label を別の名前にしてください", "is duplicated; use unique labels").into(),
                 ),
             };
             if let Some(problem) = problem {
@@ -1894,7 +1890,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                     path,
                     trf!(
                         "フキダシ「{}」: tail_to の指す keepout「{label}」が「{}」に{problem}",
-                        "Balloon \"{}\": in \"{}\", the keepout \"{label}\" set in tail_to {problem}",
+                        "Balloon \"{}\": tail_to keepout \"{label}\" in \"{}\" {problem}",
                         b.id,
                         b.panel
                     ),
@@ -1906,7 +1902,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: スタイル「{}」がありません（{}）",
-                    "Balloon \"{}\": style \"{}\" does not exist ({})",
+                    "Balloon \"{}\": style \"{}\" not found ({})",
                     b.id,
                     b.style,
                     known_styles(book)
@@ -1918,7 +1914,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: tail_gap は0〜30の数（mm）にしてください",
-                    "Balloon \"{}\": tail_gap must be from 0 to 30 (mm)",
+                    "Balloon \"{}\": tail_gap must be between 0 and 30 mm",
                     b.id
                 ),
             ));
@@ -1928,7 +1924,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 path,
                 trf!(
                     "フキダシ「{}」: size と font_scale は正の数にしてください",
-                    "Balloon \"{}\": size and font_scale must be more than 0",
+                    "Balloon \"{}\": size and font_scale must be positive",
                     b.id
                 ),
             ));

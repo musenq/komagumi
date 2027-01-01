@@ -23,11 +23,11 @@ pub(super) enum Many {
 fn copy_note() -> &'static str {
     tr!(
         "コピー（Ctrl+C）。他のページや別作品にも Ctrl+V や右クリックで貼り付けられます",
-        "Copy (Ctrl+C). Paste with Ctrl+V or a right-click, also into other pages and projects"
+        "Copy (Ctrl+C). Paste with Ctrl+V or right-click on any page or project"
     )
 }
 fn double_note() -> &'static str {
-    tr!("少しずらした位置に複製（Ctrl+D）", "Duplicate with a small offset (Ctrl+D)")
+    tr!("少しずらした位置に複製（Ctrl+D）", "Duplicate slightly offset (Ctrl+D)")
 }
 
 /// 整列のボタン
@@ -244,7 +244,7 @@ impl Work {
             ui.label(RichText::new(trf!("フキダシ {}個を選択中", "Balloons selected: {}", list.len())).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if button(ui, icons::TRASH, tr!("削除", "Delete"))
-                    .on_hover_text(tr!("「元に戻す」で復元できます", "Undo brings them back"))
+                    .on_hover_text(tr!("「元に戻す」で復元できます", "Delete selected balloons (can be undone)"))
                     .clicked()
                 {
                     many = Some(Many::Remove);
@@ -253,7 +253,7 @@ impl Work {
         });
         ui.weak(tr!(
             "ドラッグまたは矢印キーでまとめて移動できます（Shift+クリックで選択の追加・解除）",
-            "Drag or use the arrow keys to move them together (Shift+click to add or remove)"
+            "Drag or use arrow keys to move together (Shift+click to add or remove)"
         ));
         ui.horizontal(|ui| self.copy_buttons(ui));
 
@@ -272,7 +272,10 @@ impl Work {
             ] {
                 let button = ui.add_enabled(list.len() > 2, egui::Button::new((icon(code), name)));
                 if button
-                    .on_disabled_hover_text(tr!("3個以上選択すると使用できます", "Select three or more to use this"))
+                    .on_disabled_hover_text(tr!(
+                        "3個以上選択すると使用できます",
+                        "Select 3 or more balloons to distribute"
+                    ))
                     .clicked()
                 {
                     many = Some(Many::Distribute(across));
@@ -335,7 +338,7 @@ impl Work {
         ui.weak(trf!("フキダシ {}個を選択中", "Balloons selected: {}", ids.len()));
         self.copy_buttons(ui);
         ui.separator();
-        if button(ui, icons::TRASH, tr!("まとめて削除", "Delete all selected")).clicked() {
+        if button(ui, icons::TRASH, tr!("まとめて削除", "Delete selected")).clicked() {
             ui.close();
             self.act(ui.ctx(), Act::Many(ids, Many::Remove));
         }

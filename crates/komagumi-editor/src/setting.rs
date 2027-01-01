@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 pub fn changed() -> &'static str {
     tr!(
         "AIまたは他のアプリが同じ設定を先に変更しました。最新の値を表示していますので、確認してから再度変更してください",
-        "An AI or another app changed this setting first. The latest value is shown now. Check it, then change it again"
+        "An AI or another app modified this setting first. The latest value is now shown; review it and apply your change again"
     )
 }
 

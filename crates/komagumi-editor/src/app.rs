@@ -398,7 +398,7 @@ impl App {
                             "New here? Start by creating a project"
                         ));
                         ui.add_space(4.0);
-                        if ui.add(primary(icons::FILE_PLUS, tr!("新しい作品を作成", "Create a new project"))).clicked()
+                        if ui.add(primary(icons::FILE_PLUS, tr!("新しい作品を作成", "Create new project"))).clicked()
                         {
                             self.ask_new();
                         }
@@ -426,7 +426,7 @@ impl App {
     }
 
     fn ask_folder(&self, window: Option<&eframe::Frame>) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().set_title(tr!("作品フォルダを選択", "Choose a project folder"));
+        let mut dialog = rfd::FileDialog::new().set_title(tr!("作品フォルダを選択", "Choose project folder"));
         if let Some(window) = window {
             dialog = dialog.set_parent(window);
         }
@@ -442,7 +442,7 @@ impl App {
         let (mut create, mut cancel) = (false, false);
         let shown = egui::Modal::new(egui::Id::unique("new work")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(RichText::new(tr!("新しい作品を作成", "Create a new project")).strong().size(18.0));
+            ui.label(RichText::new(tr!("新しい作品を作成", "Create new project")).strong().size(18.0));
             ui.add_space(8.0);
             ui.label(tr!("作品名", "Title"));
             let id = title_field();
@@ -466,7 +466,7 @@ impl App {
             ui.horizontal(|ui| {
                 if ui.button(tr!("変更…", "Change...")).clicked() {
                     let mut dialog = rfd::FileDialog::new()
-                        .set_title(tr!("保存先フォルダを選択", "Choose where to save"))
+                        .set_title(tr!("保存先フォルダを選択", "Choose destination folder"))
                         .set_directory(&making.place);
                     if let Some(window) = window {
                         dialog = dialog.set_parent(window);
@@ -479,7 +479,7 @@ impl App {
             });
             ui.weak(tr!(
                 "このフォルダ内に作品名のサブフォルダが作成されます",
-                "A folder named after the title is created here"
+                "A subfolder named after the title will be created here"
             ));
             if let Some(problem) = &making.problem {
                 ui.colored_label(ERROR, problem);
@@ -1207,7 +1207,7 @@ impl Work {
                                 .collect();
                             let about = trf!(
                                 "このページの{name}です（クリックすると検査結果へ移動します）\n{}",
-                                "{name} on this page (click to see the check results)\n{}",
+                                "{name} on this page (click to jump to check results)\n{}",
                                 list.join("\n")
                             );
                             if label.on_hover_text(about).on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -1281,18 +1281,18 @@ impl Work {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let (arrow, about) = if self.folded {
-                (icons::CARET_RIGHT, tr!("検査結果を開く", "Show the check results"))
+                (icons::CARET_RIGHT, tr!("検査結果を開く", "Show check results"))
             } else {
-                (icons::CARET_DOWN, tr!("検査結果をたたむ", "Hide the check results"))
+                (icons::CARET_DOWN, tr!("検査結果をたたむ", "Hide check results"))
             };
             let name = (icon(arrow), RichText::new(tr!("検査結果", "Check")).strong());
             if ui.add(egui::Button::new(name).frame(false)).on_hover_text(about).clicked() {
                 self.folded = !self.folded;
             }
             ui.label(icon(code).color(color));
-            ui.label(trf!("全ページ：エラー {errors}件、警告 {warnings}件", "All pages: errors {errors}, warnings {warnings}"));
+            ui.label(trf!("全ページ：エラー {errors}件、警告 {warnings}件", "All pages - Errors: {errors}, Warnings: {warnings}"));
             let about = tr!("印刷・製本時の問題もチェックします（のど側の断ち切り、余白へのセリフはみ出し、\
-                         ページ数、モノクロ画像の解像度）", "Also check for problems in print: bleed on the spine side, text in the margins, page count, and the resolution of black-and-white images");
+                         ページ数、モノクロ画像の解像度）", "Check for print issues too: spine-side bleed, text in margins, page count, and black-and-white image resolution");
             if ui.checkbox(&mut self.printing, tr!("印刷用チェックを含める", "Include print checks")).on_hover_text(about).changed() {
                 self.worker.tell(Request::Printing(self.printing));
             }
@@ -1329,15 +1329,12 @@ impl Work {
                         if picked && d.rule == Rule::FontChanged {
                             let about = tr!(
                                 "現在のフォントを作品の使用フォントとして記録し直します（fonts.lock）",
-                                "Record the current fonts as the ones this project uses (fonts.lock)"
+                                "Update fonts.lock with the fonts currently in use"
                             );
-                            record |= button(
-                                ui,
-                                icons::WRENCH,
-                                tr!("現在のフォントで記録を更新", "Record the current fonts"),
-                            )
-                            .on_hover_text(about)
-                            .clicked();
+                            record |=
+                                button(ui, icons::WRENCH, tr!("現在のフォントで記録を更新", "Record current fonts"))
+                                    .on_hover_text(about)
+                                    .clicked();
                         }
                         if picked && !d.fixes.is_empty() {
                             ui.horizontal_wrapped(|ui| {
@@ -1350,7 +1347,7 @@ impl Work {
                                     if button
                                         .on_hover_text(tr!(
                                             "クリックして自動修正を適用します（「元に戻す」で復元できます）",
-                                            "Click to apply this fix (you can undo it)"
+                                            "Apply this fix (can be undone)"
                                         ))
                                         .clicked()
                                     {
@@ -1418,7 +1415,7 @@ impl Work {
                     icons::TAG,
                     tr!(
                         "IDを変更（AIへの指示や原稿で使われる識別名）",
-                        "Change the ID (the name used in the manuscript and when talking to an AI)"
+                        "Rename ID (used in the manuscript and AI prompts)"
                     ),
                     true,
                 )
@@ -1430,10 +1427,13 @@ impl Work {
                         tr!("英語版から削除", "Remove"),
                         tr!(
                             "日本語版には残ります（「元に戻す」で復元できます）",
-                            "Removes it from the English edition only (Undo brings it back)"
+                            "Remove from the English edition only (can be undone)"
                         ),
                     ),
-                    None => (tr!("削除", "Delete"), tr!("「元に戻す」で復元できます", "Undo brings it back")),
+                    None => (
+                        tr!("削除", "Delete"),
+                        tr!("「元に戻す」で復元できます", "Delete this balloon (can be undone)"),
+                    ),
                 };
                 remove = button(ui, icons::TRASH, name).on_hover_text(about).clicked();
             });
@@ -1470,7 +1470,7 @@ impl Work {
                         .add(primary(icons::FLOPPY_DISK, tr!("保存", "Save")))
                         .on_hover_text(tr!(
                             "入力欄の外をクリックしても自動保存されます",
-                            "Clicking outside the text field also saves"
+                            "Save changes (clicking outside the field also saves automatically)"
                         ))
                         .clicked();
                     undo_all = ui.button(tr!("変更を破棄", "Discard changes")).clicked();
@@ -1481,7 +1481,7 @@ impl Work {
                     WARNING,
                     tr!(
                         "未翻訳です。英語を入力すると日本語の代わりに表示されます",
-                        "Not translated yet. Type the English to show it instead of the Japanese"
+                        "Untranslated. Enter English text to replace the Japanese"
                     ),
                 );
             }
@@ -1546,7 +1546,7 @@ impl Work {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => {
                     tr!(
                         "まだページがありません。左上の「ページ」ボタンから作成できます",
-                        "No pages yet. Create one with the \"Page\" button at the top left"
+                        "No pages yet. Click \"Page\" at the top left to add one"
                     )
                 }
                 Some(b) if b.pages.is_empty() => "",
@@ -1559,7 +1559,7 @@ impl Work {
             ui.centered_and_justified(|ui| {
                 ui.label(tr!(
                     "このページを読み込めません。下の検査結果を確認してください",
-                    "This page cannot be read. See the check results below"
+                    "Could not load this page. See the check results below"
                 ))
             });
             return;
@@ -1820,12 +1820,11 @@ impl Work {
         if idle && matches!(grip, Some(Grip::Border(_))) {
             let about = tr!(
                 "ドラッグでコマ境界を移動、クリックで傾きと間隔を調整できます",
-                "Drag to move this border, or click to change its slant and gutter"
+                "Drag to move border; click to adjust slant and gutter"
             );
             response = response.on_hover_text_at_pointer(about);
         } else if idle && matches!(grip, Some(Grip::End(..))) {
-            response =
-                response.on_hover_text_at_pointer(tr!("ドラッグで境界を傾けられます", "Drag to slant the border"));
+            response = response.on_hover_text_at_pointer(tr!("ドラッグで境界を傾けられます", "Drag to slant border"));
         } else if idle && matches!(grip, Some(Grip::Vertex(_, _, true))) {
             response =
                 response.on_hover_text_at_pointer(tr!("ドラッグで新しい頂点を追加します", "Drag to add a corner"));
@@ -1837,7 +1836,7 @@ impl Work {
             // 選んだものは右に出ているので、重ねて隠さない
             let text = match &mark.text {
                 Some(text) if text.is_empty() && english => {
-                    trf!("{page}ページ {}\n（未翻訳）", "Page {page}, {}\n(not translated)", mark.target)
+                    trf!("{page}ページ {}\n（未翻訳）", "Page {page}, {}\n(untranslated)", mark.target)
                 }
                 Some(text) => trf!("{page}ページ {}\n{text}", "Page {page}, {}\n{text}", mark.target),
                 None => trf!("{page}ページ {}", "Page {page}, {}", mark.target),
@@ -1908,12 +1907,12 @@ fn trouble(ui: &mut egui::Ui, editing: &mut Editing) -> (bool, bool) {
                 ERROR,
                 tr!(
                     "編集中にAIまたは他のアプリが同じセリフを変更しました。どちらを残しますか？",
-                    "An AI or another app changed this text while you were editing it. Which one do you want to keep?"
+                    "An AI or another app modified this text while you were editing. Which version do you want to keep?"
                 ),
             );
             ui.group(|ui| ui.label(if file.is_empty() { tr!("（空）", "(empty)") } else { &file }));
             ui.horizontal_wrapped(|ui| {
-                undo_all = ui.button(tr!("外部の変更を採用", "Keep their version")).clicked();
+                undo_all = ui.button(tr!("外部の変更を採用", "Keep external")).clicked();
                 if ui.button(tr!("自分の編集で上書き", "Keep mine")).clicked() {
                     editing.insist();
                     save = true;
@@ -1925,15 +1924,15 @@ fn trouble(ui: &mut egui::Ui, editing: &mut Editing) -> (bool, bool) {
                 ERROR,
                 tr!(
                     "編集中にこのフキダシが削除されました。必要な文章はコピーしてから破棄してください",
-                    "This balloon was deleted while you were editing it. Copy any text you need, then discard"
+                    "This balloon was deleted while you were editing. Copy any text you need, then discard your changes"
                 ),
             );
             undo_all = ui.button(tr!("変更を破棄", "Discard changes")).clicked();
         }
         Some(Problem::Failed(reason)) => {
-            ui.colored_label(ERROR, trf!("保存できません：{reason}", "Cannot save: {reason}"));
+            ui.colored_label(ERROR, trf!("保存できません：{reason}", "Could not save: {reason}"));
             ui.horizontal_wrapped(|ui| {
-                save |= ui.button(tr!("再試行", "Try again")).clicked();
+                save |= ui.button(tr!("再試行", "Retry")).clicked();
                 undo_all = ui.button(tr!("変更を破棄", "Discard changes")).clicked();
             });
         }

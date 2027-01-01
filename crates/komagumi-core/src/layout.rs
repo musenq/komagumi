@@ -490,7 +490,7 @@ impl Builder<'_> {
                             id,
                             trf!(
                                 "「{}」はページ外周に面していないため、断ち切りにできません",
-                                "The {} edge is not on the outside of the page, so it cannot bleed",
+                                "The {} edge does not touch the outer edge of the page, so it cannot bleed",
                                 e.name()
                             ),
                             tr!("bleed からこの辺を外してください", "Remove this edge from bleed"),
@@ -509,10 +509,10 @@ impl Builder<'_> {
             self.plan.found.push(Diagnostic::new(
                 Rule::PanelCollapsed,
                 id,
-                tr!("コマがつぶれています", "The panel has collapsed"),
+                tr!("コマがつぶれています", "Panel has collapsed"),
                 tr!(
                     "段の高さ、幅、傾き（slant、lean）、コマ間隔（gutter、gap_below、gap_between）を見直してください",
-                    "Review the row height, the width, the slant (slant, lean), and the gutters (gutter, gap_below, gap_between)"
+                    "Adjust row height, width, slant (slant, lean), or gutters (gutter, gap_below, gap_between)"
                 ),
             ));
         }

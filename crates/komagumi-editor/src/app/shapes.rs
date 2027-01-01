@@ -14,7 +14,7 @@ impl Work {
         section(ui, icons::POLYGON, tr!("形状・配置", "Shape and placement"));
         if let Some(points) = sheet.polygon(id) {
             ui.weak(
-                tr!("ページ上で頂点ハンドルをドラッグすると変形でき、辺の中点をドラッグすると頂点を追加できます。枠線をドラッグすると全体を移動できます", "On the page, drag a corner to reshape the panel, the middle of a side to add a corner, or the border to move the whole panel"),
+                tr!("ページ上で頂点ハンドルをドラッグすると変形でき、辺の中点をドラッグすると頂点を追加できます。枠線をドラッグすると全体を移動できます", "On the page, drag a corner to reshape, drag a side midpoint to add a corner, or drag the border to move the panel"),
             );
             let held = self.previewing(id, "polygon").and_then(|v| {
                 let point = |p: &serde_json::Value| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32]);
@@ -27,7 +27,7 @@ impl Work {
                 .show(ui, |ui| {
                     ui.weak(tr!(
                         "ページ左上を原点 (0, 0) とした座標です",
-                        "Measured from the top left of the page (0, 0)"
+                        "Coordinates relative to the page's top-left corner (0, 0)"
                     ));
                     let few = points.len() <= 3;
                     for (i, [x, y]) in points.iter_mut().enumerate() {
@@ -37,7 +37,7 @@ impl Work {
                             ui.label("Y");
                             changed |= amount(ui, y, -30.0..=1300.0, 0.2, "mm");
                             let about = if few {
-                                tr!("頂点は3点未満にできません", "A panel needs at least three corners")
+                                tr!("頂点は3点未満にできません", "A panel must have at least 3 corners")
                             } else {
                                 tr!("この頂点を削除", "Delete this corner")
                             };
@@ -55,9 +55,9 @@ impl Work {
             }
             let about = tr!(
                 "最下部に新しい段を追加して、そこへ組み戻します",
-                "Adds a new row at the bottom and puts the panel back there"
+                "Add a new row at the bottom and return this panel to row layout"
             );
-            if button(ui, icons::LAYOUT, tr!("通常の段組みに戻す", "Put back into rows")).on_hover_text(about).clicked()
+            if button(ui, icons::LAYOUT, tr!("通常の段組みに戻す", "Return to rows")).on_hover_text(about).clicked()
             {
                 act = Some(Act::IntoRow(id.to_owned()));
             }
@@ -66,7 +66,7 @@ impl Work {
             let about = tr!(
                 "このページの全コマを見た目を保ったまま自由な多角形に変換します。\
                          変換後は境界線ドラッグや隣接コマ追加は使えなくなります（「元に戻す」で戻せます）",
-                "Turns every panel on this page into a free polygon without changing how it looks. After that you can no longer drag shared borders or add adjoining panels (you can undo this)"
+                "Convert every panel on this page into a free-form polygon without changing its appearance. Disables shared border dragging and adding adjacent panels (can be undone)"
             );
             if button(ui, icons::POLYGON, tr!("自由変形（多角形）に変換", "Convert to free polygons"))
                 .on_hover_text(about)
@@ -78,7 +78,7 @@ impl Work {
         if sheet.stacks() {
             ui.horizontal(|ui| {
                 ui.label(tr!("重なり順", "Stacking")).on_hover_text(
-                    tr!("コマどうしが重なる場合の前後関係を設定します（飛び出し画像は常にコマ枠より前面に描画されます）", "Which panel is in front where panels overlap (breakout images are always drawn in front of panel borders)"),
+                    tr!("コマどうしが重なる場合の前後関係を設定します（飛び出し画像は常にコマ枠より前面に描画されます）", "Control which panel appears in front when panels overlap (breakout images always draw above panel borders)"),
                 );
                 for (front, name) in [(true, tr!("最前面へ", "Bring to front")), (false, tr!("最背面へ", "Send to back"))] {
                     let usable = sheet.stack(id, front).is_some();

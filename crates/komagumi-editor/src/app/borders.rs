@@ -77,7 +77,7 @@ impl Work {
         if turned
             .on_hover_text(tr!(
                 "右に動かすと「／」、左に動かすと「＼」方向に傾きます",
-                "Move right to slant like /, left to slant like \\"
+                "Drag right to slant like /, left to slant like \\"
             ))
             .changed()
         {
@@ -86,7 +86,7 @@ impl Work {
         }
         let mut gap = border.gap;
         let spaced = ui.add(slider(&mut gap, 0.0..=border.gap.max(MAX_GAP), 0.5, tr!("間隔", "Gutter")).suffix("mm"));
-        if spaced.on_hover_text(tr!("0mm にするとコマどうしが接します", "At 0 mm the panels touch")).changed()
+        if spaced.on_hover_text(tr!("0mm にするとコマどうしが接します", "At 0 mm, panels touch")).changed()
         {
             self.change_border(|sheet| sheet.space_border(place, gap));
         }
@@ -96,14 +96,14 @@ impl Work {
                 act = Some(Act::Straighten(place.clone()));
             }
             if (border.gap - usual).abs() > 0.05
-                && ui.button(trf!("既定の間隔（{usual}mm）に戻す", "Reset to the default ({usual} mm)")).clicked()
+                && ui.button(trf!("既定の間隔（{usual}mm）に戻す", "Reset to default ({usual} mm)")).clicked()
             {
                 act = Some(Act::UsualGap(place.clone()));
             }
         });
         ui.weak(tr!(
             "ページ上で境界線をドラッグすると位置を移動でき、端のハンドルをドラッグすると傾けられます",
-            "Drag the border on the page to move it, or drag a handle at its end to slant it"
+            "Drag the border on the page to move it, or drag an endpoint handle to slant it"
         ));
         self.settle_preview(ui);
         if let Some(act) = act {

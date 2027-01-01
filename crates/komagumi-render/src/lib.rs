@@ -31,23 +31,23 @@ use tone::Tone;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{}", trf!("{}: 画像 {} を読み込めません: {}", "{}: cannot load the image {}: {}", .panel, .path, .message))]
+    #[error("{}", trf!("{}: 画像 {} を読み込めません: {}", "{}: cannot load image {}: {}", .panel, .path, .message))]
     Image { panel: String, path: String, message: String },
     #[error("{}", trf!(
         "このサイズでは描画できません（{}×{}px）。dpi を下げてください",
-        "Cannot draw at this size ({} x {} px). Lower dpi",
+        "Cannot render at this size ({} x {} px). Lower dpi",
         .width, .height
     ))]
     TooLarge { width: f32, height: f32 },
-    #[error("{}", trf!("{}: 保存できません: {}", "{}: cannot be saved: {}", .path, .message))]
+    #[error("{}", trf!("{}: 保存できません: {}", "{}: cannot save file: {}", .path, .message))]
     Save { path: String, message: String },
-    #[error("{}", trf!("画像を生成できません: {}", "Cannot make the image: {}", .0))]
+    #[error("{}", trf!("画像を生成できません: {}", "Cannot create image: {}", .0))]
     Encode(String),
-    #[error("{}", trf!("PDF を生成できません: {}", "Cannot make the PDF: {}", .0))]
+    #[error("{}", trf!("PDF を生成できません: {}", "Cannot create PDF: {}", .0))]
     Pdf(String),
-    #[error("{}", trf!("EPUB を生成できません: {}", "Cannot make the EPUB: {}", .0))]
+    #[error("{}", trf!("EPUB を生成できません: {}", "Cannot create EPUB: {}", .0))]
     Epub(String),
-    #[error("{}", trf!("PSD を生成できません: {}", "Cannot make the PSD: {}", .0))]
+    #[error("{}", trf!("PSD を生成できません: {}", "Cannot create PSD: {}", .0))]
     Psd(String),
     #[error("{0}")]
     Export(String),
@@ -436,7 +436,7 @@ impl Rendered {
                 return Err(Error::Psd(
                     tr!(
                         "合成済みの1枚画像からはレイヤーを分離できません",
-                        "A flattened image cannot be split into layers"
+                        "Cannot split a flattened image into layers"
                     )
                     .into(),
                 ));
@@ -539,7 +539,7 @@ impl Part {
         }
         IntSize::from_wh(tw, th)
             .and_then(|size| Pixmap::from_vec(part.into_raw(), size))
-            .ok_or(tr!("大きすぎます", "it is too large").into())
+            .ok_or(tr!("大きすぎます", "image is too large").into())
     }
 }
 

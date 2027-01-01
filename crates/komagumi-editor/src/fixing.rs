@@ -16,9 +16,9 @@ pub fn label(edit: &Edit) -> String {
             return trf!("{target} を {before} より先に読む順に変更", "Read {target} before {before}");
         }
         Edit::Move { target, after: Some(after), .. } => {
-            return trf!("{target} を {after} の次に読む順に変更", "Read {target} right after {after}");
+            return trf!("{target} を {after} の次に読む順に変更", "Read {target} after {after}");
         }
-        Edit::Move { target, .. } => return trf!("{target} の順番を変更", "Change the order of {target}"),
+        Edit::Move { target, .. } => return trf!("{target} の順番を変更", "Reorder {target}"),
         Edit::Remove { target } => return trf!("{target} を削除", "Delete {target}"),
         Edit::Add { .. } => return tr!("追加", "Add").into(),
     };
@@ -94,7 +94,7 @@ pub fn apply((root, edition): (&Path, Option<Language>), page: u32, version: &st
 pub fn changed() -> &'static str {
     tr!(
         "ページが更新されたため再検査しました。修正案を選び直してください",
-        "The page has changed, so it was checked again. Choose a fix from the new list"
+        "Page was updated and re-checked. Choose a suggested fix from the updated list"
     )
 }
 

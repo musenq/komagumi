@@ -36,11 +36,11 @@ pub fn check_for(scene: &mut Scene, least: Option<f32>) {
                     panel,
                     trf!(
                         "提出先の規定より画像解像度が低くなっています（仕上がりで約{dpi:.0}dpi、規定は{least:.0}dpi以上）",
-                        "The image resolution is lower than required (about {dpi:.0} dpi in print; {least:.0} dpi or more is required)"
+                        "Image resolution is below the target requirement (about {dpi:.0} dpi at print size; at least {least:.0} dpi required)"
                     ),
                     trf!(
                         "コマを小さくするか、{w:.0}×{h:.0}px以上の画像に差し替えてください",
-                        "Make the panel smaller, or replace the image with one of at least {w:.0} x {h:.0} px"
+                        "Shrink the panel, or replace the image with one at least {w:.0} x {h:.0} px"
                     ),
                 ));
             }
@@ -53,11 +53,11 @@ pub fn check_for(scene: &mut Scene, least: Option<f32>) {
             trf!(
                 "印刷時にモノクロ線画がぼやけるおそれがあります（仕上がりで約{dpi:.0}dpi、\
                  目安は{MIN_DPI:.0}dpi以上、推奨{ENOUGH:.0}dpi）",
-                "Black and white line art may look blurry in print (about {dpi:.0} dpi in print; at least {MIN_DPI:.0} dpi is needed and {ENOUGH:.0} dpi is recommended)"
+                "Black-and-white line art may look blurry in print (about {dpi:.0} dpi at print size; at least {MIN_DPI:.0} dpi needed, {ENOUGH:.0} dpi recommended)"
             ),
             trf!(
                 "コマを小さくするか、{w:.0}×{h:.0}px以上の画像に差し替えてください。電子表示のみの場合はそのままで問題ありません",
-                "Make the panel smaller, or replace the image with one of at least {w:.0} x {h:.0} px. If the work is only shown on screens, no change is needed"
+                "Shrink the panel, or replace the image with one at least {w:.0} x {h:.0} px. Safe to ignore for screen-only viewing"
             ),
         ));
     }

@@ -13,7 +13,7 @@ use crate::setting;
 pub(super) fn shared_note() -> &'static str {
     tr!(
         "画像とコマ割りは日本語版と英語版で共通です。英語版で個別に調整できるのはセリフおよびフキダシの位置・サイズ・形・しっぽです",
-        "The Japanese and English editions share images and layout. In the English edition you can change the text, and the position, size, shape, and tail of each balloon"
+        "Images and panel layout are shared between the Japanese and English editions. In the English edition, you can edit dialogue and each balloon's position, size, shape, and tail"
     )
 }
 
@@ -26,17 +26,17 @@ fn name(edition: Option<Language>) -> &'static str {
 pub(super) fn offer(ui: &mut egui::Ui, made: bool) -> bool {
     section(ui, icons::TRANSLATE, tr!("英語版", "English edition"));
     if made {
-        ui.weak(tr!("英語版が有効です。ツールバーの「日本語」「英語版」で切り替えられます。英語タイトルやスタイルは英語版に切り替えてから「作品設定」で変更します", "This project has an English edition. Switch with \"Japanese\" and \"English edition\" in the toolbar. To change the English title or styles, switch to the English edition and open Settings"));
+        ui.weak(tr!("英語版が有効です。ツールバーの「日本語」「英語版」で切り替えられます。英語タイトルやスタイルは英語版に切り替えてから「作品設定」で変更します", "English edition is enabled. Switch between \"Japanese\" and \"English edition\" in the toolbar. To edit the English title or styles, switch to the English edition and open Settings"));
         return false;
     }
     ui.weak(tr!(
         "画像とコマ割りを共有したまま、セリフだけを英語にした版を同じ作品内に作成できます",
-        "Create an English version inside this project. It shares the images and layout; only the text differs"
+        "Create an English edition inside this project. Images and layout stay shared; only dialogue and balloons differ"
     ));
     let make = button(ui, icons::TRANSLATE, tr!("英語版を作成", "Create an English edition"));
     make.on_hover_text(tr!(
         "日本語のセリフはそのまま保持されます（「元に戻す」で取り消せます）",
-        "The Japanese text is kept as it is (you can undo this)"
+        "Keep Japanese text untouched (can be undone)"
     ))
     .clicked()
 }
@@ -102,7 +102,7 @@ impl Work {
         if self.change_setting(&setting::Change::AddEdition) && self.switch(ctx, Some(Language::En)) {
             self.open_settings(ctx, None);
             self.told = Some(
-                tr!("英語版を作成しました。右パネルで英語タイトルを設定し、フキダシまたは「セリフ一覧」から翻訳を入力できます。ツールバーからいつでも日本語版に切り替えられます", "English edition created. Set the English title in the right panel, then translate in each balloon or under Dialogue. You can switch back to Japanese in the toolbar at any time")
+                tr!("英語版を作成しました。右パネルで英語タイトルを設定し、フキダシまたは「セリフ一覧」から翻訳を入力できます。ツールバーからいつでも日本語版に切り替えられます", "English edition created. Set the English title in the right panel, then translate directly in balloons or under Dialogue. Switch back to Japanese anytime from the toolbar")
                     .into(),
             );
         }
@@ -119,14 +119,14 @@ impl Work {
                 None,
                 tr!(
                     "日本語版を表示・編集します（画像とコマ割りの変更は英語版にも反映されます）",
-                    "Show and edit the Japanese edition (changes to images and layout also apply to the English edition)"
+                    "View and edit the Japanese edition (image and layout changes also apply to the English edition)"
                 ),
             ),
             (
                 Some(Language::En),
                 tr!(
                     "英語版を表示・編集します（日本語のセリフには影響しません）",
-                    "Show and edit the English edition (the Japanese text is not affected)"
+                    "View and edit the English edition (Japanese text is unaffected)"
                 ),
             ),
         ] {
@@ -159,13 +159,13 @@ impl Work {
         let ([here, count], [done, all]) = (progress(std::iter::once(&page)), self.translated());
         ui.label(trf!(
             "翻訳済み：このページ {here}/{count}、全体 {done}/{all}",
-            "Translated: {here}/{count} on this page, {done}/{all} in total"
+            "Translated: {here}/{count} on this page, {done}/{all} total"
         ));
         let about = tr!(
             "全ページのセリフを日本語原文と並べて翻訳できます",
-            "Translate the dialogue on every page next to the Japanese original"
+            "Translate dialogue across all pages alongside the Japanese original"
         );
-        if button(ui, icons::CHATS, tr!("セリフ一覧で翻訳", "Translate under Dialogue")).on_hover_text(about).clicked()
+        if button(ui, icons::CHATS, tr!("セリフ一覧で翻訳", "Translate in Dialogue")).on_hover_text(about).clicked()
         {
             self.open_lines(ui.ctx());
             return;
@@ -175,9 +175,9 @@ impl Work {
             ui.weak(shared_note());
             let about = tr!(
                 "日本語版に切り替えて選択中の要素を編集します（英語版にも反映されます）",
-                "Switch to the Japanese edition and edit the selected item (this also changes the English edition)"
+                "Switch to the Japanese edition to edit the selected item (changes also apply to the English edition)"
             );
-            if button(ui, icons::LAYOUT, tr!("日本語版に切り替えて編集", "Edit in the Japanese edition"))
+            if button(ui, icons::LAYOUT, tr!("日本語版に切り替えて編集", "Edit in Japanese edition"))
                 .on_hover_text(about)
                 .clicked()
             {
@@ -189,7 +189,7 @@ impl Work {
             ui.add_space(4.0);
             ui.label(tr!("話タイトル", "Chapter title")).on_hover_text(tr!(
                 "英語版電子書籍の目次に表示されます（空欄にすると日本語版と同じになります）",
-                "Shown in the table of contents of the English e-book (leave empty to use the Japanese title)"
+                "Shown in the English e-book's table of contents (leave blank to use the Japanese title)"
             ));
             let typed = self.chapter.as_ref().filter(|c| c.0 == self.selected).map(|c| c.1.as_str());
             let typed = chapter_field(ui, self.selected, typed.unwrap_or(chapter), ime);
@@ -207,14 +207,14 @@ impl Work {
                 icons::CHAT_CIRCLE_TEXT,
                 tr!(
                     "フキダシをクリックすると、原文を確認しながら翻訳できます",
-                    "Click a balloon to translate it with the original in view"
+                    "Click a balloon to translate it while viewing the original Japanese"
                 ),
             ),
             (
                 icons::ARROWS_OUT_CARDINAL,
                 tr!(
                     "フキダシやしっぽは英語版のみ個別に位置調整できます（日本語版は動きません）",
-                    "Balloons and tails move in the English edition only (the Japanese edition stays as it is)"
+                    "Adjust balloon and tail positions independently in the English edition (the Japanese edition stays unchanged)"
                 ),
             ),
             (
@@ -272,7 +272,7 @@ impl Work {
                 }
             }
         });
-        menu.response.on_hover_text(tr!("描き文字や注釈など、片方の版にのみ表示したい場合に使用します。非表示にしたフキダシはページ設定パネルから再表示できます", "Use this for sound effects or notes that belong to one edition only. You can bring hidden balloons back from the page panel"));
+        menu.response.on_hover_text(tr!("描き文字や注釈など、片方の版にのみ表示したい場合に使用します。非表示にしたフキダシはページ設定パネルから再表示できます", "Show sound effects or notes in one edition only. Hidden balloons can be restored from page settings"));
         act
     }
 
@@ -284,7 +284,7 @@ impl Work {
         let other = if self.edition.is_some() {
             tr!("日本語版", "the Japanese edition")
         } else {
-            tr!("英語版", "English edition")
+            tr!("英語版", "the English edition")
         };
         section(ui, icons::EYE_SLASH, &trf!("{other}のみに表示中のフキダシ", "Balloons only in {other}"));
         let mut act = None;

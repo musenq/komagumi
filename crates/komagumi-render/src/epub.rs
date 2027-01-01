@@ -84,7 +84,7 @@ fn names(language: Language) -> Names {
             cover: "Cover",
             body: "Story",
             contents: "Contents",
-            summary: "A comic whose pages are images. No text alternatives are included.",
+            summary: "A fixed-layout comic made of image pages. No text alternatives are included.",
         },
     }
 }
@@ -96,7 +96,7 @@ impl Epub {
         if title.is_empty() {
             let hint = tr!(
                 "作品名が設定されていません。komagumi.toml に title = \"作品名\" を記述してください",
-                "The project has no title. Write title = \"Title\" in komagumi.toml"
+                "Project title is not set. Add title = \"Title\" to komagumi.toml"
             );
             return Err(Error::Epub(hint.into()));
         }
@@ -106,7 +106,7 @@ impl Epub {
             notes.push(
                 tr!(
                     "作者名が設定されていません。komagumi.toml に authors = [\"作者名\"] を記述すると電子書籍のメタデータに反映されます",
-                    "No author is set. Write authors = [\"Name\"] in komagumi.toml to add it to the metadata of the e-book"
+                    "No author is set. Add authors = [\"Name\"] to komagumi.toml to include it in the e-book metadata"
                 ).into(),
             );
         }
@@ -115,7 +115,7 @@ impl Epub {
                 let path = path.display();
                 Error::Epub(trf!(
                     "表紙画像 {path} を読み込めません（{e}）。komagumi.toml の cover を確認してください",
-                    "Cannot load the cover image {path} ({e}). Check cover in komagumi.toml"
+                    "Cannot load cover image {path} ({e}). Check cover in komagumi.toml"
                 ))
             })
         });
@@ -169,7 +169,7 @@ impl Epub {
         if first && self.leaves[0].name != "cover" {
             self.notes.push(trf!(
                 "表紙画像が未設定のため、{page}ページをサムネイルに使用しました。表紙を設定するには komagumi.toml に cover = \"assets/cover.png\" などを記述してください",
-                "No cover image is set, so page {page} was used for the thumbnail. To set a cover, write a line such as cover = \"assets/cover.png\" in komagumi.toml"
+                "No cover image is set, so page {page} was used as the thumbnail. To set a cover, add a line such as cover = \"assets/cover.png\" to komagumi.toml"
             ));
         }
         if let Some(title) = chapter.map(str::trim).filter(|t| !t.is_empty()) {
@@ -181,7 +181,7 @@ impl Epub {
     /// 組み立て終えたファイルの中身と、知らせること
     pub fn finish(mut self) -> Result<(Vec<u8>, Vec<String>), Error> {
         let Some(size) = self.size else {
-            return Err(Error::Epub(tr!("ページがありません", "There are no pages").into()));
+            return Err(Error::Epub(tr!("ページがありません", "No pages to export").into()));
         };
         if self.next != start(self.rtl) {
             self.blank()?;
@@ -249,13 +249,13 @@ impl Epub {
         if inner_w * 100 < width * 99 || inner_h * 100 < height * 99 {
             self.notes.push(trf!(
                 "表紙画像の縦横比がページと異なるため、端に余白を追加しました。{width}×{height}px の画像なら余白なしで収まります",
-                "The cover image has different proportions from the pages, so blank space was added at the edges. An image of {width} x {height} px fits without it"
+                "The cover image's aspect ratio differs from the pages, so padding was added at the edges. A {width} x {height} px image fits without padding"
             ));
         }
         if scale > 1.1 {
             self.notes.push(trf!(
                 "表紙画像が小さいため拡大しました。{width}×{height}px 以上の画像に差し替えてください",
-                "The cover image is small and was enlarged. Replace it with one of at least {width} x {height} px"
+                "The cover image is too small and was scaled up. Replace it with an image of at least {width} x {height} px"
             ));
         }
         let small = imageops::resize(&flat, inner_w, inner_h, imageops::FilterType::Lanczos3);
@@ -533,7 +533,7 @@ impl Zip {
             Error::Epub(
                 tr!(
                     "ファイルサイズが上限（4GB）を超えています。画像の解像度を下げるか分冊してください",
-                    "The file is over the size limit (4 GB). Lower the image resolution or split the book"
+                    "File exceeds the 4 GB size limit. Lower the image resolution or split the book"
                 )
                 .into(),
             )
@@ -561,7 +561,7 @@ impl Zip {
 
     fn finish(mut self) -> Result<Vec<u8>, Error> {
         let at = u32::try_from(self.data.len())
-            .map_err(|_| Error::Epub(tr!("大きすぎます（上限は4GB）", "It is too large (the limit is 4 GB)").into()))?;
+            .map_err(|_| Error::Epub(tr!("大きすぎます（上限は4GB）", "File is too large (4 GB limit)").into()))?;
         let size = self.index.len() as u32;
         self.data.extend(&self.index);
         self.data.extend(b"PK\x05\x06\0\0\0\0");

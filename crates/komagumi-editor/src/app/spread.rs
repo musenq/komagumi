@@ -50,7 +50,7 @@ impl Work {
                 Ok(done) => (spread.saving, spread.saved) = (None, Some(done)),
                 Err(TryRecvError::Disconnected) => {
                     (spread.saving, spread.saved) =
-                        (None, Some(Err(tr!("途中で止まりました", "It stopped before it finished").into())));
+                        (None, Some(Err(tr!("途中で止まりました", "Saving stopped unexpectedly").into())));
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -70,9 +70,9 @@ impl Work {
                 ui.label(RichText::new(tr!("見開き一覧", "Spreads")).strong().size(18.0));
                 ui.add_space(8.0);
                 let sides = [
-                    (None, tr!("作品設定に従う", "as in Settings")),
-                    (Some(Side::Right), tr!("右ページ開始", "on the right")),
-                    (Some(Side::Left), tr!("左ページ開始", "on the left")),
+                    (None, tr!("作品設定に従う", "From Settings")),
+                    (Some(Side::Right), tr!("右ページ開始", "Right")),
+                    (Some(Side::Left), tr!("左ページ開始", "Left")),
                 ];
                 let now = sides.iter().find(|s| s.0 == spread.first).map_or("", |s| s.1);
                 let menu =
@@ -84,18 +84,20 @@ impl Work {
                 });
                 menu.response.on_hover_text(tr!(
                     "1ページ目を見開きの左右どちらに配置するかを、このプレビュー内のみ変更します",
-                    "Which side of the spread page 1 is on. This changes only this preview"
+                    "Choose which side of the spread page 1 starts on (preview only)"
                 ));
                 ui.label(tr!("表示ページ", "Pages"));
                 let only =
-                    egui::TextEdit::singleline(&mut spread.only).desired_width(110.0).hint_text(tr!("すべて", "all"));
+                    egui::TextEdit::singleline(&mut spread.only).desired_width(110.0).hint_text(tr!("すべて", "All"));
                 ui.add(only).on_hover_text(tr!(
                     "1-4, 7 のように指定すると、該当ページのみ表示します",
-                    "For example 1-4, 7 shows only those pages"
+                    "Enter a range like 1-4, 7 to show only those pages"
                 ));
                 let saving = spread.saving.is_some();
-                let about =
-                    tr!("この見開き一覧を out/overview.png として保存します", "Save these spreads as out/overview.png");
+                let about = tr!(
+                    "この見開き一覧を out/overview.png として保存します",
+                    "Save this spread overview as out/overview.png"
+                );
                 let able = !saving && pages.as_ref().is_ok_and(|p| !p.is_empty());
                 let keep = egui::Button::new((icon(icons::FLOPPY_DISK), tr!("画像として保存", "Save as image")));
                 save = ui.add_enabled(able, keep).on_hover_text(about).clicked();
@@ -110,7 +112,7 @@ impl Work {
                 None => {
                     _ = ui.weak(tr!(
                         "ページ全体の構成やめくりを確認できます。ページをクリックするとそのページへ移動します",
-                        "See the flow of the whole story and its page turns. Click a page to go to it"
+                        "Review pacing and page turns across the whole project. Click any page to jump to it"
                     ))
                 }
             }

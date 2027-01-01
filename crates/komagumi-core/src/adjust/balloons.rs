@@ -125,13 +125,13 @@ impl Sheet {
         if [WHOLE_PAGE, HEADER, "layout"].contains(&name) {
             return Err(trf!(
                 "「{name}」は予約語のため使用できません。別の名前にしてください",
-                "\"{name}\" is a reserved word. Choose another name"
+                "\"{name}\" is reserved. Choose another name"
             ));
         }
         if name != id && self.used(name) {
             return Err(trf!(
                 "「{name}」はこのページで既に使用されています。別の名前にしてください",
-                "\"{name}\" is already used on this page. Choose another name"
+                "\"{name}\" is already in use on this page. Choose another name"
             ));
         }
         if name == id {

@@ -39,7 +39,7 @@ pub fn open(at: At, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
     if pages.is_empty() {
         bail!(tr!(
             "pages フォルダにページがありません。追加するには komagumi add（MCPでは create_page）を使用してください",
-            "There are no pages in the pages folder. To add one, use komagumi add (create_page in MCP)"
+            "No pages found in the pages folder. Add one with komagumi add (or create_page in MCP)"
         ));
     }
     if let Some(&missing) = pages.iter().find(|&&n| !project.page_path(n).exists()) {
@@ -149,13 +149,13 @@ pub fn image_kind(format: Format, dpi: Option<f32>, lossless: bool, height: Opti
     if height.is_some() {
         bail!(tr!(
             "height は電子書籍（EPUB）専用オプションです。画像の解像度は dpi で指定してください",
-            "height is only for e-books (EPUB). Set the image resolution with dpi"
+            "height is only supported for e-books (EPUB). Use dpi to set image resolution"
         ));
     }
     if lossless {
         bail!(tr!(
             "lossless はPDF・電子書籍専用オプションです。画像を無劣化で出力したい場合は png または webp を指定してください",
-            "lossless is only for PDFs and e-books. To export images without loss, use png or webp"
+            "lossless is only supported for PDFs and e-books. For lossless images, use png or webp"
         ));
     }
     Ok(Kind::Pages { format, dpi: dpi.unwrap_or(format.usual_dpi()) })
@@ -177,7 +177,7 @@ pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Res
         if height.is_some() {
             bail!(tr!(
                 "height は電子書籍（EPUB）専用オプションです。何も書き出していません",
-                "height is only for e-books (EPUB). Nothing was exported"
+                "height is only supported for e-books (EPUB). Nothing was exported"
             ));
         }
         return Ok(Kind::Pdf { lossless });
@@ -187,7 +187,7 @@ pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Res
         let (from, to) = (EPUB_HEIGHTS.start(), EPUB_HEIGHTS.end());
         bail!(trf!(
             "height は {from}〜{to}（px）の範囲で指定してください。何も書き出していません",
-            "height must be from {from} to {to} (px). Nothing was exported"
+            "height must be between {from} and {to} px. Nothing was exported"
         ));
     }
     Ok(Kind::Epub { height, lossless })
@@ -196,7 +196,7 @@ pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Res
 /// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す
 pub fn export(at: At, pages: Vec<u32>, how: Export) -> anyhow::Result<Exported> {
     let (project, pages) = open(at, pages)?;
-    export::export(&project, &pages, &how, |_| true)?.context(tr!("書き出しを中止しました", "The export was canceled"))
+    export::export(&project, &pages, &how, |_| true)?.context(tr!("書き出しを中止しました", "Export canceled"))
 }
 
 impl From<ExportedPage> for PageReport {

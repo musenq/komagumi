@@ -56,23 +56,23 @@ locked が true のページは完成済みとして編集ロックされてお�
 書き出しには export を使用する。PDFのほか、format で電子書籍（epub）・ページごとの画像・レイヤー分けPSDを出力できる。
 フォーマット解説に記載の `komagumi check` 等のコマンドは、対応するMCPツールに読み替えて使用する。",
         "\
-This tool lays out manga and comic manuscripts (TOML). It works only on the one project folder given at startup.
-Basic steps:
-1. First, read the manuscript format with get_format (for styles, colors, and balloon decoration, set section to \"book\")
-2. Get the manuscript and the calculated positions with get_page, and look at the finished page with render_page (ids: true overlays the IDs, and grid: true overlays the grid for at)
-3. Edit with apply_edits. Pass the version you got last as version. To rewrite a whole page, such as when starting from the template, use replace_page. Do not rewrite the manuscript files directly
-4. Use check to bring the errors to 0. Items of the returned fixes can be passed as they are in edits of apply_edits
-5. Always finish by looking at the page with render_page. Make sure that no face or hand is hidden and that the reading order is natural. With several pages, also check the flow of the spreads with render_overview
-Use get_lines to list the dialogue of all pages, and replace_text to unify wording at once.
-To cancel an edit, use undo instead of writing the old content back by hand. To go back on several pages, check the history with get_history.
-Use create_page to add a page, move_page to move one, and remove_page to remove one. To insert a page in the middle, add it at the end and then move it. All of these can be undone with undo (target: \"pages\").
-Use get_book and apply_book_edits to change the page size, styles, colors, balloon decoration, shadows, and page numbers.
-A page with locked set to true is finished and locked, so editing and removing it is refused. If it needs a fix, tell the user why and ask them to unlock it (do not unlock it yourself or edit the file directly).
-To make an English edition of a Japanese project, check the original text (original) and the untranslated lines with get_lines (edition: \"en\"), \
-then set text to the translation page by page with apply_edits (edition: \"en\"). Also pass edition: \"en\" to check and render_page. These changes apply only to the English edition and do not affect the Japanese edition. \
-The layout and images are shared, so edit without edition to change them. For the title and fonts of the English edition, see get_format (section: \"book\").
-Use export to export the project. Besides PDF, format can make an e-book (epub), one image per page, or PSD files with layers.
-When the format guide mentions commands such as `komagumi check`, use the matching MCP tool instead."
+Typesets manga and comic manuscripts (TOML). All operations are scoped to the single project folder given at startup.
+Basic workflow:
+1. Start by calling get_format to review the manuscript format (set section to \"book\" for styles, colors, and balloon styling).
+2. Call get_page to inspect the manuscript and computed layout coordinates, and render_page to view the rendered page (use ids: true to overlay IDs and grid: true to overlay the coordinate grid for at).
+3. Make changes with apply_edits, passing the latest version string. To rewrite an entire page (e.g., when starting from a template), use replace_page. Never edit manuscript files directly.
+4. Run check until there are 0 errors. Entries in the returned fixes array can be passed directly to apply_edits in edits.
+5. Always inspect the final result visually with render_page to verify that faces and hands are not obscured and the reading order feels natural. For multi-page projects, also check spread flow with render_overview.
+Use get_lines to list dialogue across all pages, and replace_text for batch find-and-replace.
+To revert changes, use undo instead of manually editing content back. Check history across pages with get_history.
+Use create_page, move_page, and remove_page to manage pages. To insert a page in the middle, append it at the end and move it into place. All page operations can be undone with undo (target: \"pages\").
+Use get_book and apply_book_edits to change page size, styles, colors, balloon styling, shadows, and page numbers.
+Pages with locked: true are finalized and locked against edits and removal. If changes are needed, explain why and ask the user to unlock the page (do not unlock it yourself or edit the file directly).
+To create an English edition of a Japanese project, inspect original text and untranslated lines with get_lines (edition: \"en\"), \
+then translate each page using apply_edits (edition: \"en\") to update text. Pass edition: \"en\" to check and render_page as well. These edits only affect the English edition and leave the Japanese edition untouched. \
+Because layouts and artwork are shared, omit edition when editing them. See get_format (section: \"book\") for English edition title and font settings.
+Use export to produce final output: PDF by default, or use format for an e-book (epub), per-page images, or layered PSDs.
+Where the format guide references CLI commands such as `komagumi check`, use the corresponding MCP tool instead."
     )
 }
 
@@ -110,30 +110,30 @@ struct Server {
 fn edition() -> &'static str {
     tr!(
         "英語版を扱うときは en。省略すると、もとの作品",
-        "en to work on the English edition. The original project if omitted"
+        "Set to \"en\" to target the English edition; omit for the original edition"
     )
 }
 
 fn pages() -> &'static str {
-    tr!("ページ番号。省略すると全ページ", "Page numbers. All pages if omitted")
+    tr!("ページ番号。省略すると全ページ", "Page numbers to process (defaults to all pages)")
 }
 
 fn page_version() -> &'static str {
     tr!(
         "読んだ時点の版。get_page、check、apply_edits が返す",
-        "The version you read. get_page, check, and apply_edits return it"
+        "Version string from the last read (returned by get_page, check, and apply_edits)"
     )
 }
 
 fn edits() -> &'static str {
     tr!(
         "上から順に適用する。1つでも失敗すると何も変わらない",
-        "Applied from top to bottom. If any of them fails, nothing changes"
+        "Edit commands applied in order. Rolls back all changes if any command fails"
     )
 }
 
 fn dry_run() -> &'static str {
-    tr!("真なら、確かめるだけで書き換えない", "If true, only checks the change without writing it")
+    tr!("真なら、確かめるだけで書き換えない", "If true, validate changes without modifying the manuscript")
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -154,7 +154,7 @@ struct CheckArgs {
     pages: Vec<u32>,
     #[schemars(description = tr!(
         "印刷・製本向けのチェックも行うか（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度）",
-        "Whether to also check for printing and binding (bleed on the spine side, text in the margins, page count, black and white resolution)"
+        "Include print and binding checks (spine-side bleed, text in margins, page count, black-and-white resolution)"
     ))]
     #[serde(default)]
     print: bool,
@@ -171,7 +171,7 @@ struct OverviewArgs {
     pages: Vec<u32>,
     #[schemars(description = tr!(
         "1ページ目の配置側（left / right）。右開きでは right で1-2、left で2-3が見開きになる。\n省略時は作品設定（komagumi.toml の first_side）",
-        "Side of page 1 (left or right). For right-to-left reading, right makes pages 1-2 a spread and left makes 2-3 one.\nThe project settings are used if omitted (first_side in komagumi.toml)"
+        "Which side page 1 starts on (left or right). For right-to-left reading, right pairs pages 1-2 and left pairs 2-3.\nDefaults to first_side in komagumi.toml"
     ))]
     #[serde(default)]
     first_side: Option<Side>,
@@ -204,7 +204,7 @@ struct ReplacePageArgs {
     page: u32,
     #[schemars(description = page_version())]
     version: String,
-    #[schemars(description = tr!("新しい原稿（TOML）の全文", "The whole new manuscript (TOML)"))]
+    #[schemars(description = tr!("新しい原稿（TOML）の全文", "Full replacement manuscript (TOML)"))]
     source: String,
     #[schemars(description = dry_run())]
     #[serde(default)]
@@ -219,7 +219,7 @@ struct LinesArgs {
     pages: Vec<u32>,
     #[schemars(description = tr!(
         "この文を含むセリフだけを返す。ルビの読みと改行は無視して探す",
-        "Returns only the lines that contain this text. Ruby and line breaks are ignored"
+        "Return only lines containing this text (ignores ruby and line breaks)"
     ))]
     #[serde(default)]
     find: Option<String>,
@@ -233,12 +233,12 @@ struct LinesArgs {
 struct ReplaceTextArgs {
     #[schemars(description = tr!(
         "探す文。ルビの読みと改行は無視して探し、ルビの付いた言葉は読みごと置き換える",
-        "Text to find. Ruby and line breaks are ignored, and words with ruby are replaced together with the ruby"
+        "Text to search for. Ignores ruby and line breaks; words with ruby are replaced together with their ruby"
     ))]
     find: String,
     #[schemars(description = tr!(
         "置き換える文。空なら消す。ルビも書ける",
-        "Text to replace it with. If empty, the text is deleted. Ruby can be used"
+        "Replacement text (empty string deletes matches). Supports ruby notation"
     ))]
     replace: String,
     #[schemars(description = pages())]
@@ -254,7 +254,7 @@ struct ReplaceTextArgs {
 
 #[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-#[schemars(description = tr!("フォーマット解説の取得セクション", "Section of the format guide to get"))]
+#[schemars(description = tr!("フォーマット解説の取得セクション", "Format guide section to retrieve"))]
 enum Section {
     #[schemars(description = tr!("ページ原稿の記述方法", "How to write page manuscripts"))]
     Page,
@@ -263,18 +263,18 @@ enum Section {
         "How to write komagumi.toml (page size, margins, styles, colors)"
     ))]
     Book,
-    #[schemars(description = tr!("自動検査のルールと修正方法", "Rules of the automatic check and how to fix problems"))]
+    #[schemars(description = tr!("自動検査のルールと修正方法", "Automatic check rules and how to fix issues"))]
     Check,
     #[schemars(description = tr!("編集コマンド・履歴・ページ操作", "Edit commands, history, and page operations"))]
     Edit,
-    #[schemars(description = tr!("すべて", "Everything"))]
+    #[schemars(description = tr!("すべて", "All sections"))]
     All,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FormatArgs {
-    #[schemars(description = tr!("取得するセクション（省略時は page）", "Section to get (page if omitted)"))]
+    #[schemars(description = tr!("取得するセクション（省略時は page）", "Section to retrieve (default: page)"))]
     #[serde(default)]
     section: Option<Section>,
 }
@@ -284,7 +284,7 @@ struct FormatArgs {
 struct ApplyBookArgs {
     #[schemars(description = tr!(
         "読んだ時点の版。get_book か apply_book_edits が返す",
-        "The version you read. get_book and apply_book_edits return it"
+        "Version string from the last read (returned by get_book and apply_book_edits)"
     ))]
     version: String,
     #[schemars(description = edits())]
@@ -299,11 +299,11 @@ struct ApplyBookArgs {
 struct CreateProjectArgs {
     #[schemars(description = tr!(
         "作品の言語（ja: 日本語［既定］、en: 英語／横書き・左開き・アメコミ判）",
-        "Language of the project (ja: Japanese, en: English [default], with horizontal text, left-to-right reading, and US comic book size)"
+        "Project language (ja: Japanese; en: English [default], horizontal text, left-to-right, US comic size)"
     ))]
     #[serde(default)]
     language: Option<Language>,
-    #[schemars(description = tr!("作品名（省略時はデフォルト名）", "Title of the project (a default title if omitted)"))]
+    #[schemars(description = tr!("作品名（省略時はデフォルト名）", "Project title (uses a default title if omitted)"))]
     #[serde(default)]
     title: Option<String>,
 }
@@ -311,12 +311,12 @@ struct CreateProjectArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CreatePageArgs {
-    #[schemars(description = tr!("ページ番号。省略すると最後に足す", "Page number. Added at the end if omitted"))]
+    #[schemars(description = tr!("ページ番号。省略すると最後に足す", "Page number to add (appends at the end if omitted)"))]
     #[serde(default)]
     page: Option<u32>,
     #[schemars(description = tr!(
         "原稿（TOML）の全文。省略するとひな形になる",
-        "The whole manuscript (TOML). A template is used if omitted"
+        "Full TOML manuscript (uses a template if omitted)"
     ))]
     #[serde(default)]
     source: Option<String>,
@@ -325,16 +325,16 @@ struct CreatePageArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct MovePageArgs {
-    #[schemars(description = tr!("動かすページ番号", "Number of the page to move"))]
+    #[schemars(description = tr!("動かすページ番号", "Page number to move"))]
     page: u32,
     #[schemars(description = tr!(
         "動かすページの、読んだ時点の版。get_page、check、apply_edits が返す",
-        "The version of the page to move, as you read it. get_page, check, and apply_edits return it"
+        "Version string of the page being moved (returned by get_page, check, and apply_edits)"
     ))]
     version: String,
     #[schemars(description = tr!(
         "動かした後のページ番号。今あるページ番号のどれか",
-        "Page number after the move. One of the existing page numbers"
+        "Target page number (must be an existing page number)"
     ))]
     to: u32,
 }
@@ -342,11 +342,11 @@ struct MovePageArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RemovePageArgs {
-    #[schemars(description = tr!("消すページ番号", "Number of the page to remove"))]
+    #[schemars(description = tr!("消すページ番号", "Page number to remove"))]
     page: u32,
     #[schemars(description = tr!(
         "消すページの、読んだ時点の版。get_page、check、apply_edits が返す",
-        "The version of the page to remove, as you read it. get_page, check, and apply_edits return it"
+        "Version string of the page being removed (returned by get_page, check, and apply_edits)"
     ))]
     version: String,
 }
@@ -356,24 +356,24 @@ struct RemovePageArgs {
 struct RenderArgs {
     #[schemars(description = tr!("ページ番号", "Page number"))]
     page: u32,
-    #[schemars(description = tr!("このIDのコマだけを拡大して描く", "Draw only the panel with this ID, enlarged"))]
+    #[schemars(description = tr!("このIDのコマだけを拡大して描く", "Render only the specified panel ID, zoomed in"))]
     #[serde(default)]
     panel: Option<String>,
     #[schemars(description = tr!(
         "true の場合、コマ・フキダシのIDと保護領域（keepout）を重ねて表示する",
-        "If true, overlays the IDs of panels and balloons and the protected areas (keepout)"
+        "If true, overlay panel/balloon IDs and protected areas (keepout)"
     ))]
     #[serde(default)]
     ids: bool,
     #[schemars(description = tr!(
         "true の場合、コマごとに at の座標グリッド（0.1刻み）を重ねて表示する",
-        "If true, overlays a grid for at on each panel (steps of 0.1)"
+        "If true, overlay a 0.1-step coordinate grid for at on each panel"
     ))]
     #[serde(default)]
     grid: bool,
     #[schemars(description = tr!(
         "true の場合、印刷・製本時の安全領域（仕上がりから5mm、のど側10mm内側）を重ねて表示する",
-        "If true, overlays the safe area for printing and binding (5 mm inside the trim, 10 mm on the spine side)"
+        "If true, overlay the print safe area (5 mm inside trim, 10 mm on the spine side)"
     ))]
     #[serde(default)]
     safe: bool,
@@ -386,23 +386,23 @@ struct RenderArgs {
 #[serde(rename_all = "lowercase")]
 #[schemars(description = tr!("書き出す形式", "Export format"))]
 enum Output {
-    #[schemars(description = tr!("1冊のPDF", "One PDF"))]
+    #[schemars(description = tr!("1冊のPDF", "Single PDF"))]
     #[default]
     Pdf,
-    #[schemars(description = tr!("1冊の電子書籍（固定レイアウトのEPUB）", "One e-book (fixed-layout EPUB)"))]
+    #[schemars(description = tr!("1冊の電子書籍（固定レイアウトのEPUB）", "Single e-book (fixed-layout EPUB)"))]
     Epub,
     #[schemars(description = tr!("1ページずつのPNG", "One PNG per page"))]
     Png,
     #[schemars(description = tr!("1ページずつのJPEG", "One JPEG per page"))]
     #[serde(alias = "jpg")]
     Jpeg,
-    #[schemars(description = tr!("1ページずつのWebP（劣化なし）", "One WebP per page (lossless)"))]
+    #[schemars(description = tr!("1ページずつのWebP（劣化なし）", "One lossless WebP per page"))]
     Webp,
-    #[schemars(description = tr!("1ページずつのPSD（レイヤー分け）", "One PSD per page (with layers)"))]
+    #[schemars(description = tr!("1ページずつのPSD（レイヤー分け）", "One layered PSD per page"))]
     Psd,
     #[schemars(description = tr!(
         "1ページずつの、レイヤーを1枚にまとめたPSD。印刷所に出すときに使う",
-        "One PSD per page, flattened into one layer. For sending to a printer"
+        "One flattened single-layer PSD per page (for print submission)"
     ))]
     #[serde(rename = "psd-flat")]
     PsdFlat,
@@ -410,28 +410,28 @@ enum Output {
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-#[schemars(description = tr!("提出先", "Recipient"))]
+#[schemars(description = tr!("提出先", "Recipient preset"))]
 enum To {
     #[schemars(description = tr!(
         "印刷所に出す、白黒の本文。600dpiのグレースケールのPSD",
-        "Printer, black and white pages. 600 dpi grayscale PSD"
+        "Print submission, monochrome pages (600 dpi grayscale PSD)"
     ))]
     PrintMono,
-    #[schemars(description = tr!("印刷所に出す、カラーの本文。350dpiのPSD", "Printer, color pages. 350 dpi PSD"))]
+    #[schemars(description = tr!("印刷所に出す、カラーの本文。350dpiのPSD", "Print submission, color pages (350 dpi PSD)"))]
     PrintColor,
-    #[schemars(description = tr!("Amazonのペーパーバック。1冊のPDF", "Amazon paperback. One PDF"))]
+    #[schemars(description = tr!("Amazonのペーパーバック。1冊のPDF", "Amazon KDP paperback (single PDF)"))]
     Kdp,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-#[schemars(description = tr!("画像の色", "Colors of the images"))]
+#[schemars(description = tr!("画像の色", "Image color mode"))]
 enum Ink {
     #[schemars(description = tr!("グレースケール", "Grayscale"))]
     Gray,
     #[schemars(description = tr!(
         "黒と白だけ（2値）。灰色は網点にする。dpi は600以上にする",
-        "Black and white only (1-bit). Gray becomes halftone. Set dpi to 600 or more"
+        "1-bit black and white (gray is converted to halftone; set dpi to 600 or higher)"
     ))]
     Bw,
 }
@@ -441,52 +441,52 @@ enum Ink {
 struct ExportArgs {
     #[schemars(description = tr!(
         "提出先プリセット。指定すると形式・解像度・塗り足し・隠しノンブルが一括設定されるため、pages 以外は指定不可。\n印刷所入稿ではまずこれを指定し、入稿規定が異なる場合のみ個別オプションで調整する",
-        "Recipient preset. It sets the format, resolution, bleed area, and hidden page numbers at once, so only pages can be used with it.\nFor a printer, try this first, and use the separate options only if the rules of the printer differ"
+        "Recipient preset. Configures format, resolution, bleed area, and hidden page numbers automatically; cannot be combined with options other than pages.\nUse this first for print submissions, and fall back to individual options only if the printer requires different specs"
     ))]
     #[serde(default, rename = "for")]
     recipient: Option<To>,
     #[schemars(description = tr!(
         "出力形式（pdf / epub / png / jpeg / webp / psd / psd-flat、省略時は pdf）。epub は固定レイアウト電子書籍（作者・表紙は komagumi.toml、目次は各ページの layout.chapter から生成）。\npsd は画像・枠線・フキダシ・文字がレイヤー分けされ、ペイントソフトでの仕上げ加筆に使える（文字もラスタライズされる）",
-        "Output format (pdf, epub, png, jpeg, webp, psd, or psd-flat; pdf if omitted). epub is a fixed-layout e-book (the author and cover come from komagumi.toml, and the contents from layout.chapter of each page).\npsd has separate layers for images, frames, balloons, and text, for finishing in paint software (text is also rasterized)"
+        "Output format (pdf, epub, png, jpeg, webp, psd, or psd-flat; default: pdf). epub produces a fixed-layout e-book (author and cover from komagumi.toml; table of contents from each page's layout.chapter).\npsd separates images, panel frames, balloons, and text into layers for touch-ups in paint software (text is rasterized)"
     ))]
     #[serde(default)]
     format: Output,
     #[schemars(description = tr!(
         "画像解像度（10〜1200dpi、省略時は 150、psd は 350）。Web公開は 150、印刷用は 350 以上が目安。PDF・EPUBでは指定不可",
-        "Image resolution (10 to 1200 dpi; 150 if omitted, 350 for psd). About 150 for the web and 350 or more for printing. Cannot be used with PDF or EPUB"
+        "Image resolution (10-1200 dpi; default: 150, or 350 for psd). Use ~150 for web and 350+ for print. Not supported for PDF or EPUB"
     ))]
     #[serde(default)]
     dpi: Option<f32>,
-    #[schemars(description = tr!("対象ページ番号（省略時は全ページ）", "Page numbers (all pages if omitted)"))]
+    #[schemars(description = tr!("対象ページ番号（省略時は全ページ）", "Page numbers to export (defaults to all pages)"))]
     #[serde(default)]
     pages: Vec<u32>,
-    #[schemars(description = tr!("塗り足しを含める（印刷用）", "Include the bleed area (for printing)"))]
+    #[schemars(description = tr!("塗り足しを含める（印刷用）", "Include bleed area (for printing)"))]
     #[serde(default)]
     bleed: bool,
     #[schemars(description = tr!(
         "トンボを付ける（印刷用・塗り足しも自動的に含まれる）",
-        "Add crop marks (for printing; the bleed area is also included)"
+        "Add crop marks (for printing; automatically includes bleed area)"
     ))]
     #[serde(default)]
     marks: bool,
     #[schemars(description = tr!(
         "ページ番号が非表示のページに隠しノンブルを入れる（印刷用。ファイル名もノンブル基準になり out/print に出力）",
-        "Add hidden page numbers to pages that show no number (for printing; files are also named after the page numbers and saved in out/print)"
+        "Add hidden page numbers on unnumbered pages (for printing; names files by page number in out/print)"
     ))]
     #[serde(default)]
     hidden_numbers: bool,
-    #[schemars(description = tr!("カラーモード（省略時は元のまま）", "Color mode (unchanged if omitted)"))]
+    #[schemars(description = tr!("カラーモード（省略時は元のまま）", "Color mode (preserves original colors if omitted)"))]
     #[serde(default)]
     color: Option<Ink>,
     #[schemars(description = tr!(
         "PDF・EPUB専用。true で画像を無劣化のまま埋め込む（ファイルサイズ増）。省略時は高画質JPEGを使用。\nKindle向けEPUBではJPEGのみ対応のため true にしないこと",
-        "Only for PDF and EPUB. If true, images are embedded without loss (larger file). High-quality JPEG is used if omitted.\nDo not set it to true for a Kindle EPUB, which supports only JPEG"
+        "PDF and EPUB only. If true, embed lossless images (larger files); defaults to high-quality JPEG.\nKeep false for Kindle EPUB, which only supports JPEG"
     ))]
     #[serde(default)]
     lossless: bool,
     #[schemars(description = tr!(
         "EPUB専用のページ画像の高さ（px、省略時は 2560）",
-        "Only for EPUB. Height of the page images (px; 2560 if omitted)"
+        "EPUB only. Page image height in px (default: 2560)"
     ))]
     #[serde(default)]
     height: Option<u32>,
@@ -518,7 +518,7 @@ fn some_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Target>,
 struct HistoryArgs {
     #[schemars(description = tr!(
         "ページ番号（\"6\" など）、\"book\"（komagumi.toml）、\"pages\"（ページの並び）のどれか。省略すると作品全体",
-        "A page number (such as \"6\"), \"book\" (komagumi.toml), or \"pages\" (the page order). The whole project if omitted"
+        "Target: a page number (e.g. \"6\"), \"book\" (komagumi.toml), or \"pages\" (page order). Defaults to the whole project"
     ))]
     #[serde(default, deserialize_with = "some_target")]
     #[schemars(with = "Option<String>")]
@@ -530,19 +530,19 @@ struct HistoryArgs {
 struct UndoArgs {
     #[schemars(description = tr!(
         "ページ番号（\"6\" など）、\"book\"（komagumi.toml）、\"pages\"（ページを足す、動かす、消す操作）のどれか",
-        "A page number (such as \"6\"), \"book\" (komagumi.toml), or \"pages\" (adding, moving, and removing pages)"
+        "Target: a page number (e.g. \"6\"), \"book\" (komagumi.toml), or \"pages\" (page add/move/remove operations)"
     ))]
     #[serde(deserialize_with = "target")]
     #[schemars(with = "String")]
     target: Target,
     #[schemars(description = tr!(
         "読んだ時点の版。get_page、get_book、apply_edits、undo などが返す。\"pages\" の版は move_page、remove_page、\nget_history が返す",
-        "The version you read. get_page, get_book, apply_edits, undo, and others return it. For \"pages\", move_page, remove_page,\nand get_history return it"
+        "Version string from the last read (returned by get_page, get_book, apply_edits, undo, etc.; for \"pages\", returned by move_page, remove_page, and get_history)"
     ))]
     version: String,
     #[schemars(description = tr!(
         "この版にする。get_history で分かる。省略すると、1つ前の状態に戻す",
-        "Go to this version, as shown by get_history. Goes back one step if omitted"
+        "Target version to restore (from get_history). Undoes one step if omitted"
     ))]
     #[serde(default)]
     to: Option<String>,
@@ -566,7 +566,7 @@ fn guide(section: Section) -> String {
     trf!(
         "{intro}## {body}\n---\nその他のセクションは section を指定して取得できます: page（ページ原稿）、book（komagumi.toml：スタイル・色など）、\
          check（自動検査のルール）、edit（編集コマンド）\n",
-        "{intro}## {body}\n---\nSet section to get the other parts: page (page manuscripts), book (komagumi.toml: styles, colors, etc.), check (rules of the automatic check), edit (edit commands)\n"
+        "{intro}## {body}\n---\nPass section to read other parts: page (page manuscripts), book (komagumi.toml: styles, colors, etc.), check (check rules), edit (edit commands)\n"
     )
 }
 
@@ -611,7 +611,7 @@ impl Server {
         match tokio::task::spawn_blocking(work).await {
             Ok(Ok(result)) => result,
             Ok(Err(e)) => failure(format!("{e:#}")),
-            Err(e) => failure(trf!("処理が途中で止まりました: {e}", "The work stopped partway: {e}")),
+            Err(e) => failure(trf!("処理が途中で止まりました: {e}", "Operation stopped unexpectedly: {e}")),
         }
     }
 
@@ -619,9 +619,9 @@ impl Server {
         description = tr!(
             "原稿（TOML）のフォーマット解説を返す。編集前に1度参照する。section 省略時はページ原稿、book で \
              komagumi.toml（スタイルと色）、check で検査ルール、edit で編集コマンドの解説を取得できる",
-            "Returns the guide to the manuscript format (TOML). Read it once before editing. Without \
-             section, it covers page manuscripts; book covers komagumi.toml (styles and colors), check \
-             covers the check rules, and edit covers the edit commands"
+            "Returns the TOML manuscript format guide. Read once before editing. Defaults to page \
+             manuscripts; set section to book (komagumi.toml styles and colors), check (check rules), or \
+             edit (edit commands)"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -633,8 +633,8 @@ impl Server {
         description = tr!(
             "開いている作品フォルダに、1ページのひな形を作る。英語の作品は language を en にする。すでに作品\
              があるときは何も変えずに失敗する",
-            "Creates a starter project with one page in the open project folder. For a comic in English, set \
-             language to en. If there is already a project, it fails and changes nothing"
+            "Creates a starter project with one page in the project folder. Set language to en for an \
+             English comic. Fails without making changes if a project already exists"
         ),
         annotations(
             read_only_hint = false,
@@ -655,8 +655,9 @@ impl Server {
         description = tr!(
             "ページを1つ足し、計算後の位置と検査結果を返す。source に原稿の全文を書けば、1回で組める。今ある\
              ページは書き換えない",
-            "Adds one page and returns the calculated positions and check results. Put a full manuscript in \
-             source to lay out the page in one call. Existing pages are not overwritten"
+            "Adds a new page and returns its computed layout and check results. Pass a full TOML \
+             manuscript in source to create and lay out the page in one call. Never overwrites existing \
+             pages"
         ),
         annotations(
             read_only_hint = false,
@@ -677,9 +678,9 @@ impl Server {
         description = tr!(
             "ページを to の位置へ動かし、間のページの番号をずらす。番号が変わったページ（renumbered）と、並び\
              の版（version）を返す。戻すときは undo の target に \"pages\"、version にこの版を渡す",
-            "Moves a page to position to and renumbers the pages in between. Returns the renumbered pages \
-             (renumbered) and the version of the page order (version). To undo, call undo with target \
-             \"pages\" and this version"
+            "Moves a page to position to and renumbers intermediate pages. Returns renumbered pages \
+             (renumbered) and the page-order version (version). Undo with undo (target: \"pages\", \
+             version)"
         ),
         annotations(
             read_only_hint = false,
@@ -704,9 +705,8 @@ impl Server {
         description = tr!(
             "ページを1つ消し、続きの番号を詰める。番号が変わったページ（renumbered）と、並びの版（version）を\
              返す。戻すときは undo の target に \"pages\"、version にこの版を渡す",
-            "Removes one page and closes the gap in the page numbers. Returns the renumbered pages \
-             (renumbered) and the version of the page order (version). To undo, call undo with target \
-             \"pages\" and this version"
+            "Removes a page and renumbers following pages. Returns renumbered pages (renumbered) and the \
+             page-order version (version). Undo with undo (target: \"pages\", version)"
         ),
         annotations(
             read_only_hint = false,
@@ -730,8 +730,7 @@ impl Server {
     #[tool(
         description = tr!(
             "作品全体の設定（komagumi.toml）のソース（source）、版、利用可能なスタイル一覧、ページ一覧を返す",
-            "Returns the source of the project settings (komagumi.toml), its version, the available styles, \
-             and the list of pages"
+            "Returns komagumi.toml source, its version, available styles, and the list of pages"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -743,9 +742,9 @@ impl Server {
         description = tr!(
             "作品全体の設定（作品名・判型・余白・スタイル）を編集する。全ページに影響するため、全ページの検査\
              結果（check）も返す。いずれかのページが読み込めなくなる変更は拒否する",
-            "Edits the settings of the whole project (title, page size, margins, styles). Because this \
-             affects every page, the check results of all pages (check) are also returned. A change that \
-             would make any page unreadable is refused"
+            "Edits project-wide settings (title, page size, margins, styles). Also returns check results \
+             for all pages (check), since changes affect the entire project. Refuses edits that would \
+             break any page"
         ),
         annotations(
             read_only_hint = false,
@@ -776,8 +775,8 @@ impl Server {
     #[tool(
         description = tr!(
             "ページの原稿（source）と版（version）、コマとフキダシの計算後の位置（mm）、検査結果を返す",
-            "Returns the manuscript of a page (source), its version, the calculated positions of panels and \
-             balloons (mm), and the check results"
+            "Returns a page's TOML manuscript (source), version, computed panel and balloon positions \
+             (mm), and check results"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -801,9 +800,9 @@ impl Server {
         description = tr!(
             "ページに編集命令をまとめて適用し、新しい版と計算後の位置、検査結果を返す。1つでも失敗すると何も\
              変わらない。版が違うときは拒否し、今の内容を返す",
-            "Applies a batch of edit commands to a page and returns the new version, the calculated \
-             positions, and the check results. If any command fails, nothing changes. If the version does \
-             not match, the edit is refused and the current content is returned"
+            "Applies a batch of edit commands to a page and returns the new version, computed positions, \
+             and check results. Rolls back all changes if any command fails. Refuses stale versions and \
+             returns the current content"
         ),
         annotations(
             read_only_hint = false,
@@ -829,10 +828,9 @@ impl Server {
             "ページの原稿の全文を source に置き換え、新しい版と計算後の位置、検査結果を返す。ひな形から組み始\
              めるときや、大きく作り直すときに使う。undo で戻せる。読めない原稿や、版が違うときは拒否し、何も\
              変えない",
-            "Replaces the whole manuscript of a page with source and returns the new version, the calculated \
-             positions, and the check results. Use it to start from the template or to rebuild a page. It \
-             can be undone with undo. An unreadable manuscript or a version that does not match is refused, \
-             and nothing changes"
+            "Replaces a page's entire TOML manuscript with source and returns the new version, computed \
+             positions, and check results. Use when starting from a template or rebuilding a page. \
+             Reversible with undo. Refuses invalid TOML or stale versions without changing anything"
         ),
         annotations(
             read_only_hint = false,
@@ -857,9 +855,9 @@ impl Server {
         description = tr!(
             "全ページ（pages で絞れる）のセリフを、読む順に返す。話の流れや、言葉づかい、表記のゆれを確かめる\
              ときに使う。find に文を渡すと、それを含むものだけを返す",
-            "Returns the dialogue of all pages (or only pages) in reading order. Use it to check the flow of \
-             the story, the voices, and the consistency of wording. Pass text in find to get only the lines \
-             that contain it"
+            "Returns dialogue across all pages (or specified pages) in reading order. Useful for \
+             reviewing story flow, character voice, and consistent wording. Pass find to filter for \
+             matching lines"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -876,10 +874,10 @@ impl Server {
             "全ページ（pages で絞れる）のセリフの言葉を、まとめて置き換える。人の名前や表記をそろえるときに使\
              う。先に dry_run で確かめるとよい。ページごとに、変えたセリフと新しい版を返す。編集ロック中なの\
              で変えなかったページは locked に入る。undo で、ページごとに戻せる",
-            "Replaces words in the dialogue of all pages (or only pages) at once. Use it to unify names and \
-             spelling. Trying dry_run first is recommended. Returns the changed lines and the new version of \
-             each page. Pages left unchanged because they are locked are listed in locked. Each page can be \
-             undone with undo"
+            "Batch-replaces dialogue text across all pages (or specified pages) to unify names and \
+             spelling. Running with dry_run first is recommended. Returns changed lines and the new \
+             version for each modified page; skipped locked pages appear in locked. Undo per page with \
+             undo"
         ),
         annotations(
             read_only_hint = false,
@@ -901,9 +899,9 @@ impl Server {
         description = tr!(
             "編集の履歴を新しい順に返す（最大50件）。人が直接書き換えた分も入る。current が今の状態、undone \
              は取り消し済み。version を undo の to に渡すと、その状態にできる",
-            "Returns the edit history, newest first (up to 50 entries), including changes a person made \
-             directly. current marks the current state, and undone marks edits that were undone. Pass \
-             version to to of undo to go to that state"
+            "Returns up to 50 edit history entries, newest first, including manual edits. current marks \
+             the active version and undone marks reverted entries. Pass a version to undo's to parameter \
+             to restore it"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -921,10 +919,10 @@ impl Server {
             "編集を元に戻す。to を省くと1つ前の状態に、to に版を渡すとその状態にする。まとめて適用した編集は、\
              まとめて戻る。取り消した編集（undone）と戻す前の版（previous_version）を返し、to に \
              previous_version を渡せばやり直せる。版が違うときは拒否し、今の内容を返す",
-            "Undoes an edit. Without to, it goes back one step; with a version in to, it goes to that state. \
-             Edits applied as a batch are undone together. Returns the undone edits (undone) and the version \
-             before undoing (previous_version); pass previous_version in to to redo. If the version does not \
-             match, it is refused and the current content is returned"
+            "Reverts edits. Omit to to undo one step, or pass a version in to to jump to that state. \
+             Batch edits are undone together. Returns reverted entries (undone) and the prior version \
+             (previous_version; pass it to to to redo). Refuses stale versions and returns the current \
+             content"
         ),
         annotations(
             read_only_hint = false,
@@ -963,8 +961,8 @@ impl Server {
     #[tool(
         description = tr!(
             "原稿を自動検査し、エラーと警告を対象IDおよび修正候補（fixes）付きで返す",
-            "Checks the manuscript and returns errors and warnings with the ID of the target and suggested \
-             fixes (fixes)"
+            "Checks the manuscript and returns errors and warnings with target IDs and suggested fixes \
+             (fixes)"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -976,8 +974,8 @@ impl Server {
         description = tr!(
             "ページを描画して画像で返す（ファイルには保存しない）。panel で特定コマを拡大でき、ids でID、\
              grid で at のグリッドを重ねて表示できる",
-            "Draws a page and returns it as an image (nothing is saved to a file). panel enlarges one panel, \
-             ids overlays the IDs, and grid overlays the grid for at"
+            "Renders a page and returns it as an image without writing to disk. Use panel to zoom into \
+             one panel, ids to overlay IDs, and grid to overlay the coordinate grid for at"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -1011,9 +1009,9 @@ impl Server {
         description = tr!(
             "全ページ（pages で絞れる）を見開きの形に並べた1枚の画像を返す。ファイルには保存しない。ページを\
              またいだ流れ、コマ割りの変化、めくりを確かめるときに使う。文字や細かい所は render_page で見る",
-            "Returns one image with all pages (or only pages) laid out as spreads. Nothing is saved to a \
-             file. Use it to check the flow across pages, the variety of layouts, and the page turns. For \
-             text and fine details, use render_page"
+            "Renders all pages (or specified pages) as spreads in a single image without writing to disk. \
+             Use to review cross-page flow, layout variety, and page turns. Use render_page for text and \
+             fine detail"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -1029,7 +1027,7 @@ impl Server {
             if done.page_width < SMALL_PAGE {
                 about["note"] = tr!(
                     "1ページが小さいので、pages で範囲を絞ると見やすくなります",
-                    "Each page is small. Limit the range with pages to see it better"
+                    "Pages appear small at this scale. Narrow the range with pages for a closer view"
                 )
                 .into();
             }
@@ -1045,11 +1043,11 @@ impl Server {
              レイヤー分けされペイントソフトで加筆可能。印刷所入稿やAmazon KDPペーパーバックの場合は for に提\
              出先プリセットを指定する。英語版（edition: \"en\"）は out/en に出力され、既存の出力ファイルは上\
              書きされる",
-            "Exports the project to out/. By default it makes one PDF (out/book.pdf); set format to epub for \
-             an e-book (out/book.epub), or to png, jpeg, webp, or psd for one image per page (out/001.png \
-             and so on). psd has layers, so it can be finished in paint software. For a printer or an Amazon \
-             KDP paperback, set the recipient preset in for. The English edition (edition: \"en\") goes to \
-             out/en. Existing output files are overwritten"
+            "Exports the project to out/. Defaults to a single PDF (out/book.pdf); set format to epub for \
+             an e-book (out/book.epub), or png, jpeg, webp, or psd for per-page images (out/001.png, \
+             etc.). psd is layered for touch-ups in paint software. Use for with a recipient preset for \
+             print shops or Amazon KDP paperbacks. The English edition (edition: \"en\") writes to out/en. \
+             Overwrites existing output files"
         ),
         annotations(
             read_only_hint = false,
@@ -1093,7 +1091,7 @@ impl Server {
                 if more || image.is_some() || format == Output::Epub || bleed || marks || hidden_numbers || lossless {
                     bail!(tr!(
                         "for を指定すると他の出力設定はすべてプリセットで決まります。pages 以外の項目を外すか、for を外してください。何も書き出していません",
-                        "With for, the preset decides all other export settings. Remove everything except pages, or remove for. Nothing was exported"
+                        "The for preset sets all other export options. Remove all options except pages, or omit for. Nothing was exported"
                     ));
                 }
                 let to = match to {
@@ -1106,7 +1104,7 @@ impl Server {
                 if dpi.is_some_and(|dpi| !(10.0..=1200.0).contains(&dpi)) {
                     bail!(tr!(
                         "dpi は 10〜1200 の範囲で指定してください。何も書き出していません",
-                        "dpi must be from 10 to 1200. Nothing was exported"
+                        "dpi must be between 10 and 1200. Nothing was exported"
                     ));
                 }
                 let kind = work::image_kind(format, dpi, lossless, height)?;
@@ -1115,7 +1113,7 @@ impl Server {
                 if dpi.is_some() {
                     bail!(tr!(
                         "dpi は画像形式でのみ指定できます。電子書籍の解像度は height で指定するか、画像にする場合は format に png / jpeg / webp / psd を指定してください",
-                        "dpi can only be used with image formats. For an e-book, set the resolution with height; to make images, set format to png, jpeg, webp, or psd"
+                        "dpi is only supported for image formats. Use height for e-books, or set format to png, jpeg, webp, or psd for images"
                     ));
                 }
                 let kind = work::book_kind(format == Output::Epub, lossless, height)?;
@@ -1137,7 +1135,7 @@ impl Server {
             if !complete {
                 result["note"] = tr!(
                     "読めない画像があり、欠けたまま書き出しました。diagnostics を見てください",
-                    "Some images could not be read and are missing from the export. See diagnostics"
+                    "Some images could not be read and were omitted from the export. See diagnostics"
                 ).into();
             }
             Ok(text(&result))
@@ -1149,23 +1147,23 @@ impl Server {
 /// ツールの名前。編集画面にも、AIが何をしているかとして出る
 fn title(tool: &str) -> Option<&'static str> {
     Some(match tool {
-        "get_format" => tr!("フォーマットを確認", "Read the format guide"),
-        "create_project" => tr!("作品を作る", "Create a project"),
-        "create_page" => tr!("ページを足す", "Add a page"),
-        "move_page" => tr!("ページを動かす", "Move a page"),
-        "remove_page" => tr!("ページを消す", "Remove a page"),
-        "get_book" => tr!("作品設定を取得", "Read the project settings"),
-        "apply_book_edits" => tr!("作品設定を編集", "Edit the project settings"),
-        "get_page" => tr!("ページを読む", "Read a page"),
-        "apply_edits" => tr!("ページを編集する", "Edit a page"),
-        "replace_page" => tr!("ページを書き直す", "Rewrite a page"),
-        "get_lines" => tr!("セリフを読む", "Read the dialogue"),
-        "replace_text" => tr!("セリフを置き換える", "Replace text in the dialogue"),
-        "get_history" => tr!("履歴を見る", "Read the history"),
+        "get_format" => tr!("フォーマットを確認", "Read format guide"),
+        "create_project" => tr!("作品を作る", "Create project"),
+        "create_page" => tr!("ページを足す", "Add page"),
+        "move_page" => tr!("ページを動かす", "Move page"),
+        "remove_page" => tr!("ページを消す", "Remove page"),
+        "get_book" => tr!("作品設定を取得", "Read project settings"),
+        "apply_book_edits" => tr!("作品設定を編集", "Edit project settings"),
+        "get_page" => tr!("ページを読む", "Read page"),
+        "apply_edits" => tr!("ページを編集する", "Edit page"),
+        "replace_page" => tr!("ページを書き直す", "Rewrite page"),
+        "get_lines" => tr!("セリフを読む", "Read dialogue"),
+        "replace_text" => tr!("セリフを置き換える", "Replace dialogue text"),
+        "get_history" => tr!("履歴を見る", "Read history"),
         "undo" => tr!("元に戻す", "Undo"),
-        "check" => tr!("自動検査を実行", "Run the check"),
-        "render_page" => tr!("ページを描画", "Draw a page"),
-        "render_overview" => tr!("全ページを並べて見る", "View all pages side by side"),
+        "check" => tr!("自動検査を実行", "Run check"),
+        "render_page" => tr!("ページを描画", "Render page"),
+        "render_overview" => tr!("全ページを並べて見る", "View spread overview"),
         "export" => tr!("書き出しを実行", "Export"),
         _ => return None,
     })
@@ -1223,7 +1221,7 @@ impl ServerHandler for Server {
         match wrong {
             Some(reason) => Ok(failure(trf!(
                 "引数が正しくありません: {}。何も変えていません",
-                "The arguments are not valid: {}. Nothing was changed",
+                "Invalid arguments: {}. Nothing was changed",
                 reason.trim()
             ))
             .into()),
@@ -1246,22 +1244,22 @@ impl ServerHandler for Server {
                 tr!("原稿フォーマット解説", "Manuscript format guide"),
                 tr!(
                     "原稿（TOML）の記述方法、自動検査のルール、編集コマンド",
-                    "How to write the manuscript (TOML), the check rules, and the edit commands"
+                    "TOML manuscript syntax, check rules, and edit commands"
                 ),
                 "text/markdown",
             ),
             resource(
                 PAGE_SCHEMA_URI,
                 "page-schema",
-                tr!("ページのJSON Schema", "JSON Schema of a page"),
-                tr!("pages/NNN.toml の項目と型", "The keys and types of pages/NNN.toml"),
+                tr!("ページのJSON Schema", "Page JSON Schema"),
+                tr!("pages/NNN.toml の項目と型", "Keys and types for pages/NNN.toml"),
                 SCHEMA_MIME,
             ),
             resource(
                 BOOK_SCHEMA_URI,
                 "book-schema",
-                tr!("設定のJSON Schema", "JSON Schema of the settings"),
-                tr!("komagumi.toml の項目と型", "The keys and types of komagumi.toml"),
+                tr!("設定のJSON Schema", "Settings JSON Schema"),
+                tr!("komagumi.toml の項目と型", "Keys and types for komagumi.toml"),
                 SCHEMA_MIME,
             ),
         ]))
@@ -1276,7 +1274,7 @@ impl ServerHandler for Server {
             FORMAT_URI => (format_guide().to_string(), "text/markdown"),
             PAGE_SCHEMA_URI => (schema::page().to_value().to_string(), SCHEMA_MIME),
             BOOK_SCHEMA_URI => (schema::book().to_value().to_string(), SCHEMA_MIME),
-            uri => return Err(ErrorData::resource_not_found(trf!("{uri} はありません", "{uri} does not exist"), None)),
+            uri => return Err(ErrorData::resource_not_found(trf!("{uri} はありません", "{uri} not found"), None)),
         };
         Ok(ReadResourceResult::new(vec![ResourceContents::text(body, request.uri).with_mime_type(mime)]).into())
     }

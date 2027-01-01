@@ -678,5 +678,5 @@ fn tools_are_described_in_english() {
     let book = client.ok("get_book", json!({}));
     assert!(book["source"].as_str().unwrap().contains("language = \"en\""), "{book}");
     let refused = client.fails("apply_edits", json!({ "page": 1, "edits": [] }));
-    assert!(refused.starts_with("The arguments are not valid") && !japanese(&refused), "{refused}");
+    assert!(refused.starts_with("Invalid arguments") && !japanese(&refused), "{refused}");
 }

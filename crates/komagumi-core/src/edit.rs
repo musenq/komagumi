@@ -18,10 +18,10 @@ use crate::{Error, Project, Result};
 #[serde(tag = "op", rename_all = "lowercase")]
 #[schemars(description = tr!(
     "編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`",
-    "An edit command. `target` is the ID of an item (the form `p1/b1` also works) or `layout`"
+    "Edit command. `target` is an item ID (`p1/b1` also works) or `layout`"
 ))]
 pub enum Edit {
-    #[schemars(description = tr!("項目を書き換える。`null` にすると消す", "Changes keys. `null` removes a key"))]
+    #[schemars(description = tr!("項目を書き換える。`null` にすると消す", "Updates keys. Setting a key to `null` removes it"))]
     Set {
         target: String,
         #[serde(flatten)]
@@ -29,7 +29,7 @@ pub enum Edit {
     },
     #[schemars(description = tr!(
         "コマ（`panel`）かフキダシ（`balloon`）を1つ足す。場所を省くと最後に入る",
-        "Adds one panel (`panel`) or balloon (`balloon`). It goes at the end if no place is given"
+        "Adds a panel (`panel`) or balloon (`balloon`). Appends to the end if no position is specified"
     ))]
     Add {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,7 +43,7 @@ pub enum Edit {
     },
     #[schemars(description = tr!(
         "書く順を変える。フキダシは後のものほど上に描かれる",
-        "Changes the order in the manuscript. Later balloons are drawn in front"
+        "Reorders an item in the manuscript. Later balloons are drawn on top"
     ))]
     Move {
         target: String,
@@ -52,7 +52,7 @@ pub enum Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
     },
-    #[schemars(description = tr!("コマかフキダシを消す", "Removes a panel or a balloon"))]
+    #[schemars(description = tr!("コマかフキダシを消す", "Removes a panel or balloon"))]
     Remove { target: String },
 }
 
@@ -112,10 +112,7 @@ pub fn apply_as(source: &str, edits: &[Edit], edition: Option<Language>) -> Resu
 pub fn apply_to_page(project: &Project, number: u32, source: &str, edits: &[Edit]) -> Result<String> {
     let edited = apply_as(source, edits, project.book.edited())?;
     project.parse_page(number, &edited).map_err(|e| {
-        error(trf!(
-            "編集すると原稿が読めなくなります: {e}",
-            "After this edit, the manuscript can no longer be read: {e}"
-        ))
+        error(trf!("編集すると原稿が読めなくなります: {e}", "This edit produces an invalid manuscript: {e}"))
     })?;
     check_other(project, number, source, &edited)?;
     Ok(edited)
@@ -126,7 +123,7 @@ pub enum ApplyError {
     /// 読んだあとに原稿が変わっていた
     #[error("{}", trf!(
         "原稿が読み込み時から変更されています（指定された版は {}、現在の版は {}）。最新の内容を読み直してから編集してください",
-        "The manuscript has changed since you read it (the version you gave is {}, the current version is {}). Read the latest content again before editing",
+        "The manuscript has changed since you last read it (given version: {}, current version: {}). Reload the latest version before editing",
         .given, version(.current)
     ))]
     Stale { given: String, current: String },
@@ -165,7 +162,7 @@ pub fn replace_page(
     unlocked(number, &current)?;
     project
         .parse_page(number, source)
-        .map_err(|e| error(trf!("原稿にエラーがあります: {e}", "The manuscript has an error: {e}")))?;
+        .map_err(|e| error(trf!("原稿にエラーがあります: {e}", "Invalid manuscript: {e}")))?;
     check_other(project, number, &current, source)?;
     if !dry_run && source != current {
         history::save(
@@ -173,7 +170,7 @@ pub fn replace_page(
             Target::Page(number),
             &current,
             source,
-            tr!("全文を書き換え", "Rewrite the whole page"),
+            tr!("全文を書き換え", "Rewrite entire page"),
         )?;
     }
     Ok(())
@@ -198,7 +195,7 @@ pub(crate) fn summary(edits: impl Iterator<Item = String>) -> String {
 
 pub(crate) fn describe_set(target: &str, values: &Map<String, Json>) -> String {
     let keys: Vec<_> = values.keys().map(String::as_str).collect();
-    trf!("{target} の {} を変更", "Change {} of {target}", keys.join(tr!(" と ", ", ")))
+    trf!("{target} の {} を変更", "Update {} on {target}", keys.join(tr!(" と ", ", ")))
 }
 
 fn describe(edit: &Edit) -> String {
@@ -208,7 +205,7 @@ fn describe(edit: &Edit) -> String {
             let id = panel.iter().chain(balloon).find_map(|m| m.get("id")?.as_str());
             trf!("{} を追加", "Add {}", id.unwrap_or_default())
         }
-        Edit::Move { target, .. } => trf!("{target} の順番を変更", "Change the order of {target}"),
+        Edit::Move { target, .. } => trf!("{target} の順番を変更", "Reorder {target}"),
         Edit::Remove { target } => trf!("{target} を削除", "Delete {target}"),
     }
 }
@@ -266,7 +263,7 @@ fn apply_one(doc: &mut DocumentMut, edit: &Edit) -> Result<()> {
                 _ => {
                     return Err(error(tr!(
                         "add には panel か balloon のどちらか1つを書いてください",
-                        "add needs exactly one of panel or balloon"
+                        "add requires either panel or balloon (not both)"
                     )));
                 }
             };
@@ -277,7 +274,10 @@ fn apply_one(doc: &mut DocumentMut, edit: &Edit) -> Result<()> {
         }
         Edit::Move { target, before, after } => {
             if before.is_none() && after.is_none() {
-                return Err(error(tr!("move には before か after を書いてください", "move needs before or after")));
+                return Err(error(tr!(
+                    "move には before か after を書いてください",
+                    "move requires either before or after"
+                )));
             }
             let (kind, i) = find(doc, target)?;
             let mut table = tables(doc, kind).map(|t| t.remove(i)).ok_or_else(|| unknown(target))?;
@@ -299,7 +299,7 @@ fn apply_one(doc: &mut DocumentMut, edit: &Edit) -> Result<()> {
 fn unknown(target: &str) -> Error {
     error(trf!(
         "「{target}」がありません。コマかフキダシのID、または layout を指定してください",
-        "\"{target}\" does not exist. Specify a panel ID, a balloon ID, or layout"
+        "\"{target}\" not found. Specify a panel ID, balloon ID, or layout"
     ))
 }
 
@@ -315,7 +315,7 @@ pub(crate) fn find(doc: &DocumentMut, target: &str) -> Result<(&'static str, usi
         let list = item.as_array_of_tables().ok_or_else(|| {
             error(trf!(
                 "{kind} が [[{kind}]] の形で書かれていないので編集できません。先に書き直してください",
-                "Cannot edit {kind} because it is not written as [[{kind}]]. Rewrite it in that form first"
+                "Cannot edit {kind} because it is not formatted as [[{kind}]]. Rewrite it using [[{kind}]] first"
             ))
         })?;
         if let Some(i) = list.iter().position(|t| t.get("id").and_then(Item::as_str) == Some(id)) {
@@ -336,7 +336,7 @@ fn insert(
         (Some(_), Some(_)) => {
             return Err(error(tr!(
                 "before と after はどちらか一方のみ指定してください",
-                "Specify only one of before and after"
+                "Specify either before or after, not both"
             )));
         }
         (Some(id), None) | (None, Some(id)) => {
@@ -344,7 +344,7 @@ fn insert(
             if found != kind {
                 return Err(error(trf!(
                     "「{id}」は要素の種類が異なるため、移動先の基準にできません",
-                    "\"{id}\" is a different kind of item, so it cannot be used as the position to move to"
+                    "\"{id}\" is a different element type and cannot be used as a target position"
                 )));
             }
             Some(i + usize::from(after.is_some()))
@@ -356,7 +356,7 @@ fn insert(
             || {
                 error(trf!(
                     "{kind} が [[{kind}]] の形で書かれていないので編集できません",
-                    "Cannot edit {kind} because it is not written as [[{kind}]]"
+                    "Cannot edit {kind} because it is not formatted as [[{kind}]]"
                 ))
             },
         )?;
@@ -475,17 +475,15 @@ fn listed(v: &Json) -> bool {
 fn to_toml(v: &Json, depth: usize) -> std::result::Result<Value, String> {
     Ok(match v {
         Json::Null => {
-            return Err(tr!(
-                "null は項目自体を削除するときのみ指定できます",
-                "null can only be used to remove a whole key"
-            )
-            .into());
+            return Err(
+                tr!("null は項目自体を削除するときのみ指定できます", "null can only be used to remove a key").into()
+            );
         }
         Json::Bool(b) => (*b).into(),
         Json::Number(n) => match (n.as_i64(), n.as_f64()) {
             (Some(i), _) => i.into(),
             (None, Some(f)) => f.into(),
-            _ => return Err(trf!("数 {n} を書けません", "Cannot write the number {n}")),
+            _ => return Err(trf!("数 {n} を書けません", "Cannot format number {n}")),
         },
         Json::String(s) => string(s),
         Json::Array(a) => {

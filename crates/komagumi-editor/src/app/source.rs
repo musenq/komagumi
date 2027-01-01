@@ -63,7 +63,9 @@ impl Work {
                 let (checked, problem, newer) = (None, None, None);
                 self.source = Some(Source { page, base, text, checked, guide: false, problem, newer, leaving: false });
             }
-            Err(e) => self.notice = Some(trf!("{page}ページの原稿を読めません: {e}", "Cannot read page {page}: {e}")),
+            Err(e) => {
+                self.notice = Some(trf!("{page}ページの原稿を読めません: {e}", "Could not read page {page}: {e}"))
+            }
         }
     }
 
@@ -80,12 +82,12 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("source")).show(ctx, |ui| {
             ui.set_width((screen.x - 80.0).min(if source.guide { 1300.0 } else { 820.0 }));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(trf!("{}ページの原稿（TOML）", "Source of page {} (TOML)", source.page)).strong().size(18.0));
+                ui.label(RichText::new(trf!("{}ページの原稿（TOML）", "Page {} source (TOML)", source.page)).strong().size(18.0));
                 let guide = egui::Button::selectable(source.guide, (icon(icons::BOOK_OPEN), tr!("フォーマット解説", "Format guide")));
-                if ui.add(guide).on_hover_text(tr!("原稿フォーマットの解説を横に表示します", "Show the guide to the manuscript format on the side")).clicked() {
+                if ui.add(guide).on_hover_text(tr!("原稿フォーマットの解説を横に表示します", "Show the manuscript format guide alongside the editor")).clicked() {
                     source.guide = !source.guide;
                 }
-                let about = tr!("TOMLファイルを読み込んでエディタに展開します（保存するまでページは変更されません）", "Load a TOML file into this editor (the page does not change until you save)");
+                let about = tr!("TOMLファイルを読み込んでエディタに展開します（保存するまでページは変更されません）", "Load a TOML file into the editor (the page stays unchanged until you save)");
                 if button(ui, icons::FOLDER_OPEN, tr!("ファイルから読み込み…", "Load file...")).on_hover_text(about).clicked() {
                     chosen = Some(Do::Load);
                 }
@@ -120,12 +122,12 @@ impl Work {
                 });
             };
             if let Some(now) = source.newer.clone() {
-                about(ui, tr!("編集中にAIまたは他のアプリがこのページを更新しました", "An AI or another app changed this page while you were editing"));
+                about(ui, tr!("編集中にAIまたは他のアプリがこのページを更新しました", "An AI or another app modified this page while you were editing"));
                 ui.horizontal(|ui| {
-                    if ui.button(tr!("最新の原稿を再読み込み（編集内容は破棄）", "Load the latest (discard my edits)")).clicked() {
+                    if ui.button(tr!("最新の原稿を再読み込み（編集内容は破棄）", "Reload latest (discard my edits)")).clicked() {
                         (source.text, source.base, source.newer) = (now.clone(), now.clone(), None);
                     }
-                    if ui.button(tr!("自分の編集で上書き保存", "Save mine over it")).clicked() {
+                    if ui.button(tr!("自分の編集で上書き保存", "Overwrite with my edits")).clicked() {
                         (source.base, source.newer) = (now, None);
                         chosen = Some(Do::Save);
                     }
@@ -135,7 +137,7 @@ impl Work {
             } else if source.leaving {
                 about(ui, tr!("未保存の変更があります。もう一度閉じると変更を破棄します", "You have unsaved changes. Close again to discard them"));
             } else {
-                ui.weak(tr!("構文エラーはありません。保存するとプレビューと検査結果が即座に更新されます", "No errors. Save to update the preview and the check results"));
+                ui.weak(tr!("構文エラーはありません。保存するとプレビューと検査結果が即座に更新されます", "No syntax errors. Save to update the preview and check results"));
             }
             ui.horizontal(|ui| {
                 let able = wrong.is_none() && source.dirty() && source.newer.is_none();
@@ -143,7 +145,7 @@ impl Work {
                     chosen = Some(Do::Save);
                 }
                 let add = egui::Button::new((icon(icons::FILE_PLUS), tr!("次ページとして追加", "Add as next page")));
-                let about = tr!("このページは変更せず、上の原稿を新しい次ページとして追加します（そのまま押すとページ複製になります）", "Leave this page as it is and add the source above as a new next page (without edits, this duplicates the page)");
+                let about = tr!("このページは変更せず、上の原稿を新しい次ページとして追加します（そのまま押すとページ複製になります）", "Keep this page unchanged and insert the source above as the next page (duplicates the page if unedited)");
                 if ui.add_enabled(wrong.is_none(), add).on_hover_text(about).clicked() {
                     chosen = Some(Do::Add);
                 }
@@ -167,7 +169,7 @@ impl Work {
             }
             Some(Do::Load) => {
                 let mut dialog = rfd::FileDialog::new()
-                    .set_title(tr!("原稿を選ぶ", "Choose a page source"))
+                    .set_title(tr!("原稿を選ぶ", "Choose manuscript file"))
                     .add_filter(tr!("原稿", "Manuscript"), &["toml"]);
                 if let Some(window) = window {
                     dialog = dialog.set_parent(window);
@@ -177,7 +179,8 @@ impl Work {
                     match std::fs::read_to_string(&file) {
                         Ok(text) => source.text = text,
                         Err(e) => {
-                            source.problem = Some(trf!("{} を読めません: {e}", "Cannot read {}: {e}", file.display()))
+                            source.problem =
+                                Some(trf!("{} を読めません: {e}", "Could not read {}: {e}", file.display()))
                         }
                     }
                 }

@@ -51,7 +51,7 @@ impl Work {
             ui.set_max_width((space.width() - 24.0).clamp(160.0, 520.0));
             let about = tr!(
                 "コマの端から端へドラッグして線を引くと分割されます（Escで終了）",
-                "Drag a line from one edge of a panel to another to split it (Esc to finish)"
+                "Drag across a panel from edge to edge to split it (Esc to finish)"
             );
             if message(ui, icons::KNIFE, PICKED, about, Some(tr!("終了", "Done"))) {
                 self.cutting = None;
@@ -108,7 +108,7 @@ impl Work {
                 close = button(ui, icons::X, tr!("閉じる", "Close")).clicked();
             });
             ui.weak(
-                tr!("クリックすると現在のコマを読む順に当てはめます。不足するコマは追加され、余った空のコマは削除されます", "Click a template to fit the current panels into it in reading order. Missing panels are added, and leftover empty panels are removed"),
+                tr!("クリックすると現在のコマを読む順に当てはめます。不足するコマは追加され、余った空のコマは削除されます", "Click a template to place existing panels in reading order. Missing panels are added and extra empty panels are removed"),
             );
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
@@ -145,7 +145,7 @@ impl Work {
                                 let response = response.on_hover_text(if able {
                                     template.name.to_owned()
                                 } else {
-                                    trf!("画像やフキダシの入ったコマが{filled}個あるため、{count}コマには変更できません", "Too few panels: {filled} panels already hold images or balloons, and this template has {count}"
+                                    trf!("画像やフキダシの入ったコマが{filled}個あるため、{count}コマには変更できません", "Too few panels: {filled} already contain images or balloons, but this template only has {count}"
                                     )
                                 });
                                 if able && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {

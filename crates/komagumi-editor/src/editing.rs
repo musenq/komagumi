@@ -143,7 +143,7 @@ fn save(
     Err(Problem::Failed(
         tr!(
             "他のアプリが同じページを連続して書き換えています。少し待ってから再度保存してください",
-            "Another app keeps rewriting this page. Wait a moment and save again"
+            "Another app is repeatedly modifying this page. Wait a moment and try saving again"
         )
         .into(),
     ))

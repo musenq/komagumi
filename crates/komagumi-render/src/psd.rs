@@ -38,7 +38,7 @@ pub fn encode(scene: &Scene, options: Options) -> Result<([u32; 2], Vec<u8>), Er
     if size.iter().any(|v| *v > LONGEST) {
         return Err(Error::Psd(trf!(
             "1辺が{LONGEST}pxを超えます。dpiを下げてください",
-            "One side is longer than {LONGEST} px. Lower dpi"
+            "Image dimension exceeds {LONGEST} px. Lower dpi"
         )));
     }
     let layers = layers(scene, options)?;
@@ -80,7 +80,7 @@ pub fn flat(image: &Rendered, scene: &Scene, options: Options, tone: Tone) -> Re
     if size.iter().any(|v| *v > LONGEST) {
         return Err(Error::Psd(trf!(
             "1辺が{LONGEST}pxを超えます。dpiを下げてください",
-            "One side is longer than {LONGEST} px. Lower dpi"
+            "Image dimension exceeds {LONGEST} px. Lower dpi"
         )));
     }
     /// 色の種類を表す番号
@@ -147,8 +147,8 @@ fn resources(out: &mut Vec<u8>, scene: &Scene, options: Options) -> Result<(), E
 }
 
 fn layer_info(out: &mut Vec<u8>, layers: &[Layer]) -> Result<(), Error> {
-    let count = i16::try_from(layers.len())
-        .map_err(|_| Error::Psd(tr!("レイヤーが多すぎます", "There are too many layers").into()))?;
+    let count =
+        i16::try_from(layers.len()).map_err(|_| Error::Psd(tr!("レイヤーが多すぎます", "Too many layers").into()))?;
     out.extend(count.to_be_bytes());
     /// 中身のないチャンネル。圧縮なしの印だけを書く
     const EMPTY: [u8; 2] = [0, 0];
@@ -341,7 +341,7 @@ fn pack(plane: &[u8], width: u32, lengths: &mut Vec<u8>, data: &mut Vec<u8>) {
 
 fn long(out: &mut Vec<u8>, value: usize) -> Result<(), Error> {
     let value = u32::try_from(value)
-        .map_err(|_| Error::Psd(tr!("大きすぎます。dpiを下げてください", "It is too large. Lower dpi").into()))?;
+        .map_err(|_| Error::Psd(tr!("大きすぎます。dpiを下げてください", "File is too large. Lower dpi").into()))?;
     out.extend(value.to_be_bytes());
     Ok(())
 }

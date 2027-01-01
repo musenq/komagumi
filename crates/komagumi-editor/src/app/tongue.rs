@@ -33,7 +33,7 @@ impl Tongue {
                 return self.choose(choice).map(|()| true);
             }
         }
-        ui.weak(tr!("作品の言語は変わりません", "The language of your project does not change"));
+        ui.weak(tr!("作品の言語は変わりません", "Does not change your project's language"));
         Ok(false)
     }
 
@@ -45,7 +45,7 @@ impl Tongue {
             let file = file.display();
             trf!(
                 "表示言語を保存できませんでした。次に開くと元に戻ります（{file}: {e}）",
-                "The display language could not be saved, so it will go back the next time you open the editor ({file}: {e})"
+                "Could not save display language; it will revert the next time you open the editor ({file}: {e})"
             )
         })
     }

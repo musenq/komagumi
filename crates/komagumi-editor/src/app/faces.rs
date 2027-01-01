@@ -44,7 +44,8 @@ impl Work {
                 self.put(page, &base, edits);
             }
             None if text.is_empty() => {
-                self.notice = Some(tr!("保護領域の名前を空にはできません", "A protected area needs a name").into())
+                self.notice =
+                    Some(tr!("保護領域の名前を空にはできません", "Protected area name cannot be empty").into())
             }
             None => {
                 self.notice = Some(trf!(
@@ -62,10 +63,10 @@ impl Work {
             return None;
         }
         let faces = sheet.faces(panel);
-        section(ui, icons::SCAN_SMILEY, tr!("保護領域（顔など）", "Protected areas (faces etc.)"));
+        section(ui, icons::SCAN_SMILEY, tr!("保護領域（顔など）", "Protected areas (faces, etc.)"));
         ui.weak(tr!(
             "顔や手などを囲んでおくと、フキダシが隠したりコマ端で切れたりしたときに警告します",
-            "Mark faces or hands, and you are warned when a balloon covers them or the panel edge cuts them off"
+            "Mark faces or hands to get warned if a balloon covers them or a panel edge crops them"
         ));
         let framing = self.framing().is_some();
         ui.horizontal(|ui| {
@@ -84,7 +85,7 @@ impl Work {
                 FACE,
                 tr!(
                     "ページ上で保護したい範囲をドラッグして囲んでください",
-                    "Drag on the page around the area to protect"
+                    "Drag a box on the page around the area to protect"
                 ),
             );
         }
@@ -98,7 +99,7 @@ impl Work {
                 let field = egui::TextEdit::singleline(&mut text).id(id).desired_width(150.0).event_filter(FILTER);
                 let field = ui.add(field).on_hover_text(tr!(
                     "フキダシの「しっぽの対象」で選択できる名前です",
-                    "Balloons can use this name as the target of their tail"
+                    "Available as a target under \"Tail points to\" on balloons"
                 ));
                 if field.changed() {
                     let old = face.label.clone();
@@ -111,7 +112,7 @@ impl Work {
                     icons::TRASH,
                     tr!(
                         "この保護領域を削除（画像自体は変わりません）",
-                        "Delete this protected area (the image does not change)"
+                        "Delete this protected area (does not affect the image)"
                     ),
                     true,
                 )
@@ -124,7 +125,7 @@ impl Work {
         if !faces.is_empty() {
             ui.weak(tr!(
                 "ページ上で緑枠の辺をドラッグすると移動、角をドラッグするとサイズを変更できます",
-                "On the page, drag an edge of the green frame to move it, or a corner to resize it"
+                "Drag an edge of the green box on the page to move it, or a corner to resize it"
             ));
         }
         if done && self.label.is_some() {
@@ -142,7 +143,7 @@ impl Work {
         }
         let shown = match &now {
             Some(name) => name.as_str(),
-            None if sheet.tip(id).is_some() => tr!("手動指定", "set by hand"),
+            None if sheet.tip(id).is_some() => tr!("手動指定", "manual"),
             None => tr!("なし", "none"),
         };
         let mut chosen = None;
@@ -157,7 +158,7 @@ impl Work {
         });
         let about = tr!(
             "コマの「保護領域」に付けた名前です。選択するとフキダシや画像を動かしてもしっぽが追従します",
-            "Names of the protected areas in the panel. Choose one, and the tail follows it when the balloon or the image moves"
+            "Choose a protected area in this panel; the tail automatically tracks it when the balloon or image moves"
         );
         menu.response.on_hover_text(about);
         chosen

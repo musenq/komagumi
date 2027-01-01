@@ -166,7 +166,7 @@ impl Diagnostic {
             Rule::InvalidManuscript,
             "page",
             e.to_string(),
-            tr!("komagumi format で書き方を確かめてください", "Check how to write it with komagumi format"),
+            tr!("komagumi format で書き方を確かめてください", "Run komagumi format to check the manuscript syntax"),
         )
     }
 

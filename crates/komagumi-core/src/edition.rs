@@ -38,7 +38,7 @@ impl Book {
         if language != Language::En {
             return Err(error(tr!(
                 "作成できるのは日本語作品の英語版のみです。英語作品の日本語版には対応していません",
-                "Only an English edition of a Japanese project can be made. A Japanese edition of an English project is not supported"
+                "Only English editions of Japanese projects are supported. Japanese editions of English projects are not supported"
             )));
         }
         let BookEdition { title, authors, cover, styles } = self.en.clone().unwrap_or_default();
@@ -170,7 +170,7 @@ pub(crate) fn localized(doc: &DocumentMut, edit: &Edit, language: Language) -> R
     let shared = |what: &str| {
         Err(error(trf!(
             "{what}は日本語版と共通のため、英語版からは変更できません。edition を外して（エディタでは「日本語」に切り替えて）編集してください。変更は日本語版にも反映されます",
-            "Cannot change {what} from the English edition, because it is shared with the Japanese edition. Edit without edition (in the editor, switch to Japanese). The change also applies to the Japanese edition"
+            "Cannot edit {what} in the English edition because it is shared with the Japanese edition. Omit edition (or switch to Japanese in the editor); the change applies to the Japanese edition as well"
         )))
     };
     let code = language.code();
@@ -305,7 +305,7 @@ pub(crate) fn check_other(project: &Project, number: u32, source: &str, edited: 
             let message = if let Error::Invalid { message, .. } = &e { message.clone() } else { e.to_string() };
             Err(error(trf!(
                 "編集すると{name}が読めなくなります: {message}",
-                "After this edit, the {name} can no longer be read: {message}"
+                "This edit makes the {name} unreadable: {message}"
             )))
         }
         _ => Ok(()),

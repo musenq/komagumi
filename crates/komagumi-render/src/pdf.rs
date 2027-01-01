@@ -92,7 +92,7 @@ impl Pdf {
             if !self.fonts.contains_key(&font.name) {
                 let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(font.data.clone());
                 let loaded = Font::new(data.into(), 0).ok_or_else(|| {
-                    Error::Pdf(trf!("フォント「{}」を埋め込めません", "The font \"{}\" cannot be embedded", font.name))
+                    Error::Pdf(trf!("フォント「{}」を埋め込めません", "Cannot embed font \"{}\"", font.name))
                 })?;
                 self.fonts.insert(font.name.clone(), loaded);
             }
@@ -106,7 +106,7 @@ impl Pdf {
         let size = [scene.size[0] + l + r, scene.size[1] + t + b].map(|v| v * PT);
         let bled = Rect::from_xywh((left - l) * PT, (top - t) * PT, size[0], size[1]);
         let settings = PageSettings::from_wh(width, height)
-            .ok_or_else(|| Error::Pdf(tr!("ページの寸法が正しくありません", "The page size is not valid").into()))?
+            .ok_or_else(|| Error::Pdf(tr!("ページの寸法が正しくありません", "Invalid page dimensions").into()))?
             .with_trim_box(trim)
             .with_bleed_box(bled);
         let mut page = self.document.start_page_with(settings);

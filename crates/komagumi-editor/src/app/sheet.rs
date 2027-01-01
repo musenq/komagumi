@@ -66,7 +66,7 @@ impl Work {
         let mut named = None;
         let held = |key: &str| self.previewing(LAYOUT, key);
         egui::Grid::new("sheet").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-            ui.label(tr!("上部空き（ヘッダー）", "Space above (header)")).on_hover_text(tr!("1段目の上に余白とは別に追加する高さです。タイトル配置などに使用します", "Extra height above the first row, in addition to the margin. Use it for a title, for example"));
+            ui.label(tr!("上部空き（ヘッダー）", "Header space")).on_hover_text(tr!("1段目の上に余白とは別に追加する高さです。タイトル配置などに使用します", "Extra space above the first row in addition to the top margin (for example, for a page title)"));
             let mut top = held("top").and_then(Value::as_f64).map_or(layout.top, |v| v as f32);
             let most = (setup.size[1] - setup.margin.top - setup.margin.bottom - 30.0).max(1.0);
             if amount(ui, &mut top, 0.0..=most, 0.3, "mm") {
@@ -77,8 +77,8 @@ impl Work {
 
             let usual = setup.gutter;
             let gaps = [
-                ("rows", tr!("段の間隔", "Gutter between rows"), layout.gutter.rows, usual.rows),
-                ("panels", tr!("コマの間隔", "Gutter between panels"), layout.gutter.panels, usual.panels),
+                ("rows", tr!("段の間隔", "Gutter (rows)"), layout.gutter.rows, usual.rows),
+                ("panels", tr!("コマの間隔", "Gutter (panels)"), layout.gutter.panels, usual.panels),
             ];
             for (key, name, own, usual) in gaps {
                 ui.label(name);
@@ -101,7 +101,7 @@ impl Work {
                         edit = Some(with(Some(value)));
                     }
                     if now.is_some() {
-                        if ui.button(tr!("既定に戻す", "Reset")).on_hover_text(trf!("作品設定（{usual}mm）に戻します", "Use the project setting ({usual} mm)")).clicked()
+                        if ui.button(tr!("既定に戻す", "Reset")).on_hover_text(trf!("作品設定（{usual}mm）に戻します", "Reset to project default ({usual} mm)")).clicked()
                         {
                             act = Some(Act::Set(LAYOUT.into(), with(None)));
                         }
@@ -120,7 +120,7 @@ impl Work {
                 if ui.add_enabled_ui(own, |ui| swatch(ui, &mut value).changed()).inner {
                     edit = Some(vec![("background_color", hex(Color(value)))]);
                 }
-                let about = tr!("オフの場合は作品設定の背景色を使用します", "When off, the background color of the project is used");
+                let about = tr!("オフの場合は作品設定の背景色を使用します", "Uses the project's background color when off");
                 if ui.checkbox(&mut own, tr!("個別設定", "Custom")).on_hover_text(about).changed() {
                     let value = if own { hex(setup.background_color) } else { Value::Null };
                     act = Some(Act::Set(LAYOUT.into(), vec![("background_color", value)]));
@@ -129,7 +129,7 @@ impl Work {
             ui.end_row();
 
             ui.label(tr!("話タイトル", "Chapter title"))
-                .on_hover_text(tr!("このページから始まる話・章のタイトルです。電子書籍の目次に反映されます（続きのページは空欄のままにします）", "Title of the chapter that starts on this page. It appears in the table of contents of the e-book (leave it empty on the pages that follow)"));
+                .on_hover_text(tr!("このページから始まる話・章のタイトルです。電子書籍の目次に反映されます（続きのページは空欄のままにします）", "Title of the chapter starting on this page for the e-book table of contents (leave blank on subsequent pages)"));
             let now = typed.as_deref().or(layout.chapter.as_deref()).unwrap_or_default();
             named = Some(chapter_field(ui, self.selected, now, ime));
             ui.end_row();
@@ -142,12 +142,12 @@ impl Work {
         let about = if numbered {
             tr!(
                 "オフにすると、このページのみノンブルを非表示にします（ページ数自体はカウントされます）",
-                "Turn off to hide the page number on this page only (the page still counts)"
+                "Uncheck to hide the page number on this page only (the page still counts toward numbering)"
             )
         } else {
             tr!(
                 "「作品設定」でページ番号を有効にすると、ページごとの表示・非表示を切り替えられます",
-                "Turn on page numbers in Settings to show or hide them page by page"
+                "Enable page numbers in Settings to toggle visibility per page"
             )
         };
         let number = ui.add_enabled(
@@ -160,7 +160,7 @@ impl Work {
         }
         let about = tr!(
             "テンプレートからコマ割りを適用します（配置済みの画像やフキダシは保持されます）",
-            "Apply a layout from a template (images and balloons already placed are kept)"
+            "Apply a layout template (existing images and balloons are kept)"
         );
         if button(ui, icons::SQUARES_FOUR, tr!("コマ割りテンプレート…", "Layout templates..."))
             .on_hover_text(about)
@@ -170,7 +170,7 @@ impl Work {
         }
         let about = tr!(
             "ページ原稿（TOML）のソースを直接編集します。複製して次ページに追加することもできます",
-            "Edit the source of this page (TOML) directly. You can also add a copy of it as the next page"
+            "Edit this page's TOML manuscript directly, or duplicate it as the next page"
         );
         let write = button(ui, icons::FILE_CODE, tr!("原稿（TOML）を編集…", "Edit source (TOML)..."))
             .on_hover_text(about)

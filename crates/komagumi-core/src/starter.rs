@@ -60,12 +60,12 @@ fn book(language: Language) -> String {
         Language::En => BOOK_EN,
     };
     let notes = [
-        ("{authors}", tr!("PDFと電子書籍のメタデータに反映されます", "Added to the metadata of PDFs and e-books")),
+        ("{authors}", tr!("PDFと電子書籍のメタデータに反映されます", "Included in PDF and e-book metadata")),
         (
             "{burst}",
             tr!(
                 "トゲのフキダシで style を省略すると、このスタイルが適用されます",
-                "Burst balloons without style use this style"
+                "Default style for burst balloons when style is omitted"
             ),
         ),
         ("{size}", tr!("アメコミ判（6.625 × 10.25インチ）", "US comic book (6.625 x 10.25 in)")),
@@ -74,14 +74,14 @@ fn book(language: Language) -> String {
             "{uppercase}",
             tr!(
                 "すべて大文字で組みます（原稿は通常どおり大文字・小文字で記述できます）",
-                "Set in all capitals (write the manuscript in normal upper and lower case)"
+                "Rendered in all caps (write the manuscript in normal mixed case)"
             ),
         ),
         (
             "{shout}",
             tr!(
                 "叫びと描き文字で style を省略すると、このスタイルが適用されます",
-                "Shouts and sound effects without style use this style"
+                "Default style for burst balloons and sound effects when style is omitted"
             ),
         ),
     ];
@@ -187,16 +187,16 @@ fn guide(language: Language) -> String {
          komagumi のMCPサーバーを利用できる環境では、対応するツール（get_format、apply_edits、replace_page、check、render_page、export）を使い、\
          原稿ファイルを直接書き換えないでください。人との同時編集による上書きを防ぎ、履歴から元に戻せるようになります。\n",
         "# Manga manuscript\n\n\
-         This is a komagumi project folder. Check the manuscript format with `komagumi format` before editing `pages/`.\n\
-         After editing, run `komagumi check`, then draw the page with `komagumi render <page number>` and look at the image in `out/`.\n\n\
+         This is a komagumi project folder. Run `komagumi format` to review the manuscript format before editing `pages/`.\n\
+         After editing, run `komagumi check`, then render the page with `komagumi render <page number>` and inspect the image in `out/`.\n\n\
          If the komagumi MCP server is available, use its tools (get_format, apply_edits, replace_page, check, render_page, export) \
-         and do not rewrite the manuscript files directly. This keeps you from overwriting edits made by a person at the same time, and every change can be undone from the history.\n"
+         instead of editing manuscript files directly. This prevents overwriting concurrent manual edits and keeps every change undoable in history.\n"
     );
     let english = tr!(
         "\nこの作品は英語版（`language = \"en\"`）です。セリフは英語で通常どおり大文字・小文字を使い分けて記述し、強調する語句は `**` で囲んでください。\n\
          手動の改行は不要です。フキダシの形に合わせて自動で折り返されます。\n",
-        "\nThis project is in English (`language = \"en\"`). Write the dialogue in English with normal upper and lower case, and put `**` around words to stress.\n\
-         Do not add line breaks by hand. The text wraps to fit the shape of the balloon.\n"
+        "\nThis project is in English (`language = \"en\"`). Write dialogue in normal mixed case and wrap emphasized words in `**`.\n\
+         Do not insert manual line breaks; text wraps automatically to fit each balloon.\n"
     );
     match language {
         Language::Ja => common.to_owned(),
@@ -207,7 +207,7 @@ fn guide(language: Language) -> String {
 /// ひな形を作る。題名を省くと「新しい作品」か「My Comic」になる。今あるファイルは書き換えない
 pub fn create(dir: &Path, title: Option<&str>, language: Language) -> Result<()> {
     if dir.join(BOOK_FILE).exists() {
-        return Err(error(trf!("{} にはすでに作品が存在します", "There is already a project in {}", dir.display())));
+        return Err(error(trf!("{} にはすでに作品が存在します", "A project already exists in {}", dir.display())));
     }
     let mut book = parse_document(&book(language))?;
     if let Some(title) = title {

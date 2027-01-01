@@ -54,7 +54,7 @@ impl Play {
             let line = line.trim();
             if !line.is_empty() && !line.starts_with('#') {
                 let read = one(line).ok_or_else(|| {
-                    trf!("台本の{}行目を読めません：{line}", "Cannot read line {} of the script: {line}", i + 1)
+                    trf!("台本の{}行目を読めません：{line}", "Could not parse line {} of the script: {line}", i + 1)
                 })?;
                 steps.extend(read);
             }

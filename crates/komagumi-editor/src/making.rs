@@ -26,7 +26,7 @@ pub fn create(place: &Path, title: &str, language: Language) -> Result<PathBuf, 
     if title.ends_with('.') || title.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c)) {
         return Err(tr!(
             "作品名に < > : \" / \\ | ? * や末尾の . は使用できません",
-            "A title cannot contain < > : \" / \\ | ? * or end with a dot"
+            "Title cannot contain < > : \" / \\ | ? * or end with a dot (.)"
         )
         .into());
     }
@@ -48,7 +48,7 @@ pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
     if !is_image(file) {
         return Err(trf!(
             "{} は対応していない形式です。PNG・JPEG・WebP画像を選択してください",
-            "{} is not a supported format. Choose a PNG, JPEG, or WebP image",
+            "Unsupported format: {}. Choose a PNG, JPEG, or WebP image",
             file.display()
         ));
     }
@@ -71,14 +71,14 @@ pub fn add_font(root: &Path, file: &Path) -> Result<String, String> {
 /// 作品フォルダの外にあるファイルを `place` にコピーし、作品フォルダからのパスを返す
 fn bring(root: &Path, file: &Path, place: &str) -> Result<String, String> {
     let real = |path: &Path| {
-        std::fs::canonicalize(path).map_err(|e| trf!("{} を開けません: {e}", "Cannot open {}: {e}", path.display()))
+        std::fs::canonicalize(path).map_err(|e| trf!("{} を開けません: {e}", "Could not open {}: {e}", path.display()))
     };
     let (home, from) = (real(root)?, real(file)?);
     if let Ok(path) = from.strip_prefix(&home) {
         return written(path);
     }
     let folder = root.join(place);
-    let failed = |e: std::io::Error| trf!("{} にコピーできません: {e}", "Cannot copy to {}: {e}", folder.display());
+    let failed = |e: std::io::Error| trf!("{} にコピーできません: {e}", "Could not copy to {}: {e}", folder.display());
     std::fs::create_dir_all(&folder).map_err(failed)?;
     let data = std::fs::read(&from).map_err(failed)?;
     let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
@@ -113,7 +113,7 @@ fn written(path: &Path) -> Result<String, String> {
     parts.filter(|_| inside(path)).map(|p| p.join("/")).ok_or_else(|| {
         trf!(
             "{} は使用できないファイル名です。名前を変更してください",
-            "{} is not a usable file name. Rename the file",
+            "Invalid file name: {}. Rename the file and try again",
             path.display()
         )
     })

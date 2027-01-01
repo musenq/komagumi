@@ -12,7 +12,7 @@ pub(super) fn locked_note() -> &'static str {
 fn about_lock() -> &'static str {
     tr!(
         "完成済みページの誤編集や削除を防ぎます（AIによる変更もブロックされます）",
-        "Protects a finished page from accidental edits and deletion (AI edits are blocked too)"
+        "Protect a finished page from accidental edits and deletion (also blocks AI edits)"
     )
 }
 
@@ -50,7 +50,7 @@ impl Work {
             self.notice = Some(if page == self.selected {
                 locked_note().into()
             } else {
-                trf!("{page}ページは編集ロック中のため変更できません", "Page {page} is locked and cannot be changed")
+                trf!("{page}ページは編集ロック中のため変更できません", "Page {page} is locked and cannot be edited")
             });
         }
         locked
@@ -94,9 +94,9 @@ impl Work {
         ui.add_space(4.0);
         ui.label(tr!(
             "完成済みページとして保護されており、編集・削除できません（AIによる変更もブロックされます）。",
-            "This page is protected as finished. It cannot be edited or deleted, by you or by an AI."
+            "This finished page is protected from editing and deletion, including by AI."
         ));
-        ui.weak(tr!("書き出しやページの並べ替えは可能です", "You can still export it and reorder pages"));
+        ui.weak(tr!("書き出しやページの並べ替えは可能です", "Exporting and reordering pages are still allowed"));
         ui.add_space(6.0);
         if ui.add(primary(icons::LOCK_OPEN, tr!("ロックを解除", "Unlock"))).clicked() {
             self.lock(ui.ctx(), self.selected, false);

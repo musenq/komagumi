@@ -143,18 +143,18 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
     let id = p.continues.as_deref().unwrap_or_default();
     let stop = tr!(
         "見開き連結を解除する場合は continues を削除し、別の画像を image に指定してください",
-        "To stop continuing across the spread, remove continues and set another image in image"
+        "To stop continuing across the spread, remove continues and specify an image with image"
     );
     let (Some(number), Some(edge)) = (facing(setup, page.number), binding(setup, page.number)) else {
         return Err((
             trf!(
                 "{}ページには見開きで向かい合うページがないため、画像を連結できません",
-                "Page {} has no facing page in a spread, so the image cannot continue",
+                "Page {} has no facing page, so the image cannot continue across the spread",
                 page.number
             ),
             trf!(
                 "見開きの組み合わせは作品設定の first_side で決まります。{stop}",
-                "Which pages form a spread is decided by first_side in the project settings. {stop}"
+                "Spread pairing is controlled by first_side in the project settings. {stop}"
             ),
         ));
     };
@@ -162,7 +162,7 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
         return Err((
             trf!(
                 "向かいの{number}ページが存在しないか読み込めないため、画像を連結できません",
-                "The facing page {number} does not exist or cannot be read, so the image cannot continue"
+                "Facing page {number} does not exist or cannot be read, so the image cannot continue across the spread"
             ),
             stop.into(),
         ));
@@ -179,7 +179,7 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
         return Err((
             trf!(
                 "continues で指定された向かいの{number}ページのコマ「{id}」{what}（画像のあるコマ: {known}）",
-                "Panel \"{id}\" on the facing page {number}, set in continues, {what} (panels with an image: {known})"
+                "Panel \"{id}\" on facing page {number} (set in continues) {what} (panels with images: {known})"
             ),
             trf!(
                 "continues に{number}ページの画像があるコマのIDを指定してください。{stop}",
@@ -192,7 +192,7 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
         return Err((
             trf!(
                 "{number}ページの「{id}」は既にコマ「{}」と連結されています",
-                "\"{id}\" on page {number} already continues to panel \"{}\"",
+                "Panel \"{id}\" on page {number} is already continued by panel \"{}\"",
                 first.id
             ),
             stop.into(),
@@ -206,7 +206,7 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
             return Err((
                 trf!(
                     "{}ページの「{}」はのど側（{}端）に接していないため、見開きで連結できません",
-                    "\"{1}\" on page {0} does not touch the spine side ({2} edge), so it cannot continue across the spread",
+                    "Panel \"{1}\" on page {0} does not touch the spine side ({2} edge) and cannot continue across the spread",
                     owner.number,
                     panel.id,
                     side(edge)

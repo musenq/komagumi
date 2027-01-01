@@ -42,34 +42,34 @@ MITとApache-2.0のデュアルライセンスです。内蔵フォントはSIL 
 
 ## English
 
-A comic and manga typesetting tool where AI and people work on the same manuscript files. Bring your artwork and dialogue, and you can lay out the panels, place the balloons, set the text, and export PDF, EPUB, and PSD files with commands or through an AI. It supports both English comics and Japanese manga with vertical text. Messages are in English unless your OS is set to Japanese (set `KOMAGUMI_LANG` to `en` or `ja` to choose).
+A comic and manga typesetting tool built for both humans and AI to work on the same manuscript files. Bring your artwork and dialogue to lay out panels, place balloons, typeset text, and export PDF, EPUB, and PSD files via CLI or AI. Supports both English comics and Japanese vertical-text manga. Output defaults to English unless your OS is set to Japanese (override with `KOMAGUMI_LANG=en` or `ja`).
 
-This package contains the `komagumi` command and the MCP server (Windows x64, macOS, and Linux x64). An editor for working with the mouse is available from [GitHub Releases](https://github.com/musenq/komagumi/releases).
+This package includes the `komagumi` CLI and MCP server for Windows (x64), macOS, and Linux (x64). For the GUI editor, download prebuilt binaries from [GitHub Releases](https://github.com/musenq/komagumi/releases).
 
-### Use it from an AI client
+### Use with an AI client
 
 ```sh
-# Claude Code (run in the project folder)
+# Claude Code (run inside your project folder)
 claude mcp add komagumi -- npx -y komagumi@latest mcp
 
 # Codex
 codex mcp add komagumi -- npx -y komagumi@latest mcp
 
-# Antigravity (set the path of the project folder)
+# Antigravity (specify the project folder path)
 agy mcp add komagumi -- npx -y komagumi@latest -p /path/to/my-comic mcp
 ```
 
-Claude Code and Codex work on the folder that is open. To use another folder, add `-p <project folder>` before `mcp` (always needed for Antigravity). You can also start in an empty folder and ask the AI to create a new project.
+Claude Code and Codex target the currently open folder. To target a different folder, pass `-p <project folder>` before `mcp` (always required for Antigravity). You can also start in an empty folder and ask the AI to create a new project.
 
-### Use it as a command
+### Use as a CLI
 
 ```sh
 npm install -g komagumi
-komagumi new my-comic --language en  # create a project folder for a comic in English
-komagumi -p my-comic render          # export all pages as images in out/
+komagumi new my-comic --language en  # create a new English comic project
+komagumi -p my-comic render          # render all pages as images in out/
 komagumi --help
 ```
 
-See the [manual](https://github.com/musenq/komagumi/blob/main/docs/manual.en.md) for details, and report problems in [Issues](https://github.com/musenq/komagumi/issues).
+See the [manual](https://github.com/musenq/komagumi/blob/main/docs/manual.en.md) for full documentation, and report issues on [GitHub Issues](https://github.com/musenq/komagumi/issues).
 
-Licensed under either MIT or Apache-2.0, at your option. The built-in fonts are under the SIL Open Font License 1.1. License notices of the libraries are in `licenses/` of the package for each OS (such as `@musenq/komagumi-win32-x64`).
+Dual-licensed under MIT or Apache-2.0, at your option. Built-in fonts are licensed under the SIL Open Font License 1.1. Third-party license notices are included in the `licenses/` directory of each platform package (e.g., `@musenq/komagumi-win32-x64`).

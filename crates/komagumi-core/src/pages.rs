@@ -119,7 +119,7 @@ pub fn insert_page(project: &Project, after: u32, source: &str) -> std::result::
     let io = |cause| Error::Io { path: path.display().to_string(), cause };
     std::fs::create_dir_all(path.with_file_name("")).map_err(io)?;
     std::fs::write(&path, source).map_err(io)?;
-    commit(project, shift, &trf!("{after}ページの次にページを追加", "Add a page after page {after}"))
+    commit(project, shift, &trf!("{after}ページの次にページを追加", "Insert page after page {after}"))
 }
 
 /// ページを足したことを履歴に入れ、元に戻せるようにする
@@ -256,13 +256,13 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
 /// 並びの変更を元に戻すか、やり直す
 pub(crate) fn travel(root: &Path, given: Option<&str>, step: Step) -> std::result::Result<Moved, ApplyError> {
     let mut history = History::open(root, Target::Pages);
-    let from = history.version().ok_or_else(|| {
-        error(tr!("ページ構成の変更履歴がありません", "There is no history of changes to the page order"))
-    })?;
+    let from = history
+        .version()
+        .ok_or_else(|| error(tr!("ページ構成の変更履歴がありません", "No page order history found")))?;
     if given.is_some_and(|given| given != from) {
         return Err(error(trf!(
             "ページの並びが読み込み時から変更されています（現在の版は {from}）。get_history で確認してください",
-            "The page order has changed since you read it (the current version is {from}). Check it with get_history"
+            "The page order has changed since you last read it (current version: {from}). Check it with get_history"
         ))
         .into());
     }

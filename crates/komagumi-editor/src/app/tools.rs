@@ -21,7 +21,7 @@ impl Work {
         let gear = ui.add_enabled(readable || open, gear);
         let about = tr!(
             "判型・余白・コマ間隔・ページ番号・スタイルなど、作品全体の設定を変更します",
-            "Change settings for the whole project: page size, margins, gutters, page numbers, styles"
+            "Configure project-wide settings: page size, margins, gutters, page numbers, and styles"
         );
         if gear.on_hover_text(about).clicked() {
             if open { self.close_settings() } else { self.open_settings(ui.ctx(), None) }
@@ -29,7 +29,7 @@ impl Work {
         let lines = ui.add_enabled(!empty, egui::Button::new((icon(icons::CHATS), tr!("セリフ一覧", "Dialogue"))));
         let about = tr!(
             "全ページのセリフを一括で閲覧・編集・検索・置換します。台本流し込みもここから行えます（Ctrl+F）",
-            "Read, edit, search, and replace the dialogue on every page. You can also import a script here (Ctrl+F)"
+            "View, edit, search, and replace dialogue across all pages, or import a script (Ctrl+F)"
         );
         if lines.on_hover_text(about).clicked() {
             self.open_lines(ui.ctx());
@@ -47,7 +47,7 @@ impl Work {
             if tool(ui, icons::MAGNIFYING_GLASS_PLUS, tr!("拡大（Ctrl+ホイール）", "Zoom in (Ctrl+wheel)"), !empty).clicked() {
                 self.zoom_view(ZOOM_STEP);
             }
-            if tool(ui, icons::FRAME_CORNERS, tr!("全体を表示（ページをダブルクリック）", "Fit page (double-click the page)"), !self.fit).clicked()
+            if tool(ui, icons::FRAME_CORNERS, tr!("全体を表示（ページをダブルクリック）", "Fit page (or double-click page)"), !self.fit).clicked()
             {
                 self.fit = true;
             }
@@ -63,17 +63,17 @@ impl Work {
             for (code, name, note, step) in steps {
                 // 書きかけは、保存してから戻す
                 let writing = matches!(step, Step::Undo) && self.editing.as_ref().is_some_and(Editing::dirty);
-                let note = if writing { Some(tr!("入力中のセリフ", "text being typed").into()) } else { note };
+                let note = if writing { Some(tr!("入力中のセリフ", "unsaved text").into()) } else { note };
                 let about = match &note {
-                    Some(note) if open => trf!("{name}（作品設定：{note}）", "{name} (settings: {note})"),
+                    Some(note) if open => trf!("{name}（作品設定：{note}）", "{name} (Settings: {note})"),
                     Some(note) => trf!("{name}（{}ページ：{note}）", "{name} (page {}: {note})", self.selected),
-                    None => trf!("{name}履歴はありません", "{name}: nothing in the history"),
+                    None => trf!("{name}履歴はありません", "{name}: nothing available"),
                 };
                 if tool(ui, code, &about, note.is_some()).clicked() {
                     self.travel(ui.ctx(), step);
                 }
             }
-            let about = tr!("編集履歴を表示し、過去の版へ戻します", "Show the edit history and go back to an earlier version");
+            let about = tr!("編集履歴を表示し、過去の版へ戻します", "View edit history and restore earlier versions");
             if tool(ui, icons::CLOCK_COUNTER_CLOCKWISE, about, true).clicked() {
                 self.open_past();
             }
@@ -88,7 +88,7 @@ impl Work {
                     let page = activity.page.map(|n| trf!("（{n}ページ）", " (page {n})")).unwrap_or_default();
                     let text = RichText::new(trf!("AI操作中：{}{page}", "AI at work: {}{page}", activity.what)).color(PICKED).strong();
                     ui.add(egui::Label::new(text).truncate())
-                        .on_hover_text(tr!("AIが作品を参照・編集しています。同時編集しても互いの変更は保持されます", "An AI is reading or editing this project. You can keep editing; neither side's changes are lost"));
+                        .on_hover_text(tr!("AIが作品を参照・編集しています。同時編集しても互いの変更は保持されます", "An AI is reading or editing this project. You can keep working safely; changes from both sides are preserved"));
                 }
             });
         });
@@ -99,7 +99,7 @@ impl Work {
         let follow = ui.add(egui::Button::selectable(on, (icon(icons::ROBOT), tr!("AIに追従", "Follow AI"))));
         let follow = follow.on_hover_text(tr!(
             "AIが別ページの編集を始めると自動でそのページへ移動します（入力中・ドラッグ中は待機します）",
-            "Jump to the page the AI starts editing (waits while you are typing or dragging)"
+            "Automatically follow pages the AI starts editing (waits while typing or dragging)"
         ));
         if follow.clicked() {
             self.chase = chase::Chase::new(!on);
@@ -144,7 +144,7 @@ impl Work {
                     let first = || self.written().and_then(|p| Some(p.panels.first()?.id.clone()));
                     act = panel.clone().or_else(first).map(Act::AddBalloon);
                 }
-                let about = tr!("コマの上部余白に配置する横書きのタイトルを追加します", "Add a horizontal title in the space above the panels");
+                let about = tr!("コマの上部余白に配置する横書きのタイトルを追加します", "Add a horizontal title in the header space above the panels");
                 if button(ui, icons::TEXT_T, tr!("タイトル", "Title")).on_hover_text(about).clicked() {
                     act = Some(Act::AddTitle);
                 }
@@ -159,15 +159,15 @@ impl Work {
                             ui.close();
                         }
                     } else {
-                        ui.weak(tr!("隣に追加するには、先に基準となるコマを選択してください", "To add a panel next to another, select that panel first"));
+                        ui.weak(tr!("隣に追加するには、先に基準となるコマを選択してください", "Select a panel first to add an adjacent panel"));
                     }
                     ui.separator();
-                    let about = tr!("テンプレートからコマ割りを適用します（配置済みの画像やフキダシは保持されます）", "Apply a layout from a template (images and balloons already placed are kept)");
+                    let about = tr!("テンプレートからコマ割りを適用します（配置済みの画像やフキダシは保持されます）", "Apply a layout template (existing images and balloons are kept)");
                     if button(ui, icons::SQUARES_FOUR, tr!("コマ割りテンプレート…", "Layout templates...")).on_hover_text(about).clicked() {
                         self.choosing = true;
                         ui.close();
                     }
-                    let about = tr!("既存のコマの上に自由配置のコマを重ねて追加します（頂点ドラッグで変形可能）", "Add a free-form panel on top of the others (drag its corners to reshape it)");
+                    let about = tr!("既存のコマの上に自由配置のコマを重ねて追加します（頂点ドラッグで変形可能）", "Add a free-form panel on top of existing ones (drag corners to reshape)");
                     if button(ui, icons::POLYGON, tr!("重ねコマを追加", "Add inset panel")).on_hover_text(about).clicked() {
                         act = Some(Act::AddFreePanel(middle));
                         ui.close();
@@ -176,7 +176,7 @@ impl Work {
                 let about = tr!("コマの追加やコマ割りテンプレートの適用を行います", "Add panels or apply a layout template");
                 menu.response.on_hover_text(about).on_disabled_hover_text(shared_note());
             });
-            let about = tr!("画像ファイルを assets フォルダに追加します（コマ選択中ならそのコマに配置します）", "Add image files to the assets folder (and place one in the selected panel, if any)");
+            let about = tr!("画像ファイルを assets フォルダに追加します（コマ選択中ならそのコマに配置します）", "Import image files into assets/ (and place into the selected panel, if one is selected)");
             let picture = ui.add_enabled(!english, egui::Button::new((icon(icons::IMAGE), tr!("画像…", "Image..."))));
             images = picture.on_hover_text(about).on_disabled_hover_text(shared_note()).clicked();
             ui.separator();
@@ -191,11 +191,11 @@ impl Work {
             let look = egui::Button::new((icon(icons::EYE), tr!("ガイド", "Guides"))).selected(any);
             let stay = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
             let (menu, _) = MenuButton::from_button(look).config(stay).ui(ui, |ui| {
-                ui.weak(tr!("確認用のオーバーレイ表示です（書き出し画像には含まれません）", "Overlays for checking only (never exported)"));
-                ui.checkbox(&mut self.guides.ids, tr!("ID・保護領域", "IDs and protected areas")).on_hover_text(tr!("コマとフキダシのIDおよび保護領域（keepout）を表示します", "Show the IDs of panels and balloons, and the protected areas (keepout)"));
-                ui.checkbox(&mut self.guides.grid, tr!("グリッド", "Grid")).on_hover_text(tr!("コマ内の相対座標（at）を0.1刻みのグリッドで表示します", "Show the position inside each panel (at) as a grid in steps of 0.1"));
+                ui.weak(tr!("確認用のオーバーレイ表示です（書き出し画像には含まれません）", "Visual guides for editing only (never included in exports)"));
+                ui.checkbox(&mut self.guides.ids, tr!("ID・保護領域", "IDs and protected areas")).on_hover_text(tr!("コマとフキダシのIDおよび保護領域（keepout）を表示します", "Show panel and balloon IDs along with protected areas (keepout)"));
+                ui.checkbox(&mut self.guides.grid, tr!("グリッド", "Grid")).on_hover_text(tr!("コマ内の相対座標（at）を0.1刻みのグリッドで表示します", "Show relative panel coordinates (at) as a 0.1-step grid"));
                 ui.checkbox(&mut self.guides.safe, tr!("安全領域", "Safe area"))
-                    .on_hover_text(tr!("印刷・製本時の安全領域（仕上がりから5mm、のど側10mm内側）を表示します。セリフや重要な絵はこの内側に配置します", "Show the safe area for printing and binding (5 mm inside the trim, 10 mm on the spine side). Keep text and important art inside it"));
+                    .on_hover_text(tr!("印刷・製本時の安全領域（仕上がりから5mm、のど側10mm内側）を表示します。セリフや重要な絵はこの内側に配置します", "Show the print safe area (5 mm inside trim, 10 mm on the spine side). Keep text and key art inside"));
                 ui.checkbox(&mut self.numbered, tr!("読む順", "Reading order"));
             });
             menu.on_hover_text(tr!("ID・グリッド・安全領域・読む順を重ねて表示します", "Overlay IDs, grid, safe area, and reading order"));
@@ -273,9 +273,9 @@ impl Work {
             }
             if let Some(clipped) = self.clipped(&id) {
                 let (code, name) = if clipped {
-                    (icons::ARROWS_OUT_SIMPLE, tr!("コマ枠からはみ出す", "Let it cross the panel border"))
+                    (icons::ARROWS_OUT_SIMPLE, tr!("コマ枠からはみ出す", "Cross panel border"))
                 } else {
-                    (icons::CROP, tr!("コマ枠内に収める", "Clip to the panel"))
+                    (icons::CROP, tr!("コマ枠内に収める", "Clip to panel"))
                 };
                 if button(ui, code, name).clicked() {
                     act = Some(Act::Clip(id.clone(), !clipped));
@@ -283,52 +283,47 @@ impl Work {
             }
             act = balloons::order_menu(ui, page, &id).or(act);
             let name = if shared {
-                tr!("英語版から削除", "Remove from the English edition")
+                tr!("英語版から削除", "Remove from English edition")
             } else {
-                tr!("このフキダシを削除", "Delete this balloon")
+                tr!("このフキダシを削除", "Delete balloon")
             };
             if button(ui, icons::TRASH, name).clicked() {
                 act = Some(Act::Remove(id));
             }
         } else if let Some(panel) = panel {
             let id = panel.id.clone();
-            if button(ui, icons::CHAT_CIRCLE, tr!("ここにフキダシを追加", "Add a balloon here")).clicked() {
+            if button(ui, icons::CHAT_CIRCLE, tr!("ここにフキダシを追加", "Add balloon here")).clicked() {
                 act = Some(Act::AddBalloonAt(id.clone(), at));
             }
-            if button(ui, icons::MAGNIFYING_GLASS_PLUS, tr!("このコマを拡大表示", "Zoom to this panel")).clicked()
-            {
+            if button(ui, icons::MAGNIFYING_GLASS_PLUS, tr!("このコマを拡大表示", "Zoom to panel")).clicked() {
                 closer = Some(id.clone());
             }
             if !shared {
                 for (code, name, upright) in [
-                    (icons::SQUARE_SPLIT_HORIZONTAL, tr!("ここで左右に分割", "Split here into left and right"), true),
-                    (icons::SQUARE_SPLIT_VERTICAL, tr!("ここで上下に分割", "Split here into top and bottom"), false),
+                    (icons::SQUARE_SPLIT_HORIZONTAL, tr!("ここで左右に分割", "Split left/right here"), true),
+                    (icons::SQUARE_SPLIT_VERTICAL, tr!("ここで上下に分割", "Split top/bottom here"), false),
                 ] {
                     if button(ui, code, name).clicked() {
                         act = Some(Act::Cut(id.clone(), cutting::straight(at, upright)));
                     }
                 }
-                if button(ui, icons::POLYGON, tr!("ここに重ねコマを追加", "Add an inset panel here")).clicked()
-                {
+                if button(ui, icons::POLYGON, tr!("ここに重ねコマを追加", "Add inset panel here")).clicked() {
                     act = Some(Act::AddFreePanel(at));
                 }
-                if button(ui, icons::IMAGE, tr!("画像を選択…", "Choose an image...")).clicked() {
+                if button(ui, icons::IMAGE, tr!("画像を選択…", "Choose image...")).clicked() {
                     choose = Some(false);
                 }
-                if button(ui, icons::PERSON_ARMS_SPREAD, tr!("飛び出し画像を選択…", "Choose a breakout image..."))
+                if button(ui, icons::PERSON_ARMS_SPREAD, tr!("飛び出し画像を選択…", "Choose breakout image..."))
                     .clicked()
                 {
                     choose = Some(true);
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(
-                        !last,
-                        egui::Button::new((icon(icons::TRASH), tr!("このコマを削除", "Delete this panel"))),
-                    )
+                    .add_enabled(!last, egui::Button::new((icon(icons::TRASH), tr!("このコマを削除", "Delete panel"))))
                     .on_hover_text(tr!(
                         "コマ内のフキダシも同時に削除します（「元に戻す」で復元できます）",
-                        "Also deletes the balloons in it (Undo brings them back)"
+                        "Delete this panel and its balloons (can be undone)"
                     ))
                     .clicked()
                 {
@@ -336,10 +331,10 @@ impl Work {
                 }
             }
         } else {
-            if button(ui, icons::TEXT_T, tr!("タイトルを追加", "Add a title")).clicked() {
+            if button(ui, icons::TEXT_T, tr!("タイトルを追加", "Add title")).clicked() {
                 act = Some(Act::AddTitle);
             }
-            if !shared && button(ui, icons::POLYGON, tr!("ここに重ねコマを追加", "Add an inset panel here")).clicked()
+            if !shared && button(ui, icons::POLYGON, tr!("ここに重ねコマを追加", "Add inset panel here")).clicked()
             {
                 act = Some(Act::AddFreePanel(at));
             }
@@ -401,7 +396,7 @@ impl Work {
                     ERROR,
                     tr!(
                         "原稿を読み込めないため、前回のプレビューを表示しています",
-                        "The manuscript cannot be read, so the last preview is shown"
+                        "Could not load manuscript; showing the last valid preview"
                     ),
                     None,
                 );

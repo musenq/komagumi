@@ -39,7 +39,7 @@ pub fn check(root: &Path, fonts: &Fonts) -> Vec<Diagnostic> {
                 Rule::FontChanged,
                 target("*"),
                 trf!("{LOCK_FILE} を読めません: {e}", "Cannot read {LOCK_FILE}: {e}"),
-                tr!("komagumi lock で作り直してください", "Make it again with komagumi lock"),
+                tr!("komagumi lock で作り直してください", "Regenerate it with komagumi lock"),
             )];
         }
     };
@@ -54,12 +54,12 @@ pub fn check(root: &Path, fonts: &Fonts) -> Vec<Diagnostic> {
                 target(&f.name),
                 trf!(
                     "フォント「{}」の内容が {LOCK_FILE} の記録と異なります。字形や配置が変わるおそれがあります",
-                    "The content of font \"{}\" differs from the record in {LOCK_FILE}. Letter shapes and positions may change",
+                    "Font \"{}\" differs from the version recorded in {LOCK_FILE}. Glyph shapes and text layout may change",
                     f.name
                 ),
                 tr!(
                     "元のフォントに戻すか、現在のフォントで問題なければ komagumi lock で記録を更新してください",
-                    "Restore the original font, or if the current font is fine, update the record with komagumi lock"
+                    "Restore the original font, or run komagumi lock to update the record if the current font is intended"
                 ),
             )
         })
@@ -83,7 +83,7 @@ pub fn update<'a>(root: &Path, used: impl IntoIterator<Item = (&'a str, &'a str)
         toml::to_string(&Lock { fonts }).map_err(|e| Error::Invalid { path: name.clone(), message: e.to_string() })?;
     let header = tr!(
         "使用フォントの記録（komagumi が自動生成するため手動編集しないでください）",
-        "Record of the fonts in use (made by komagumi; do not edit by hand)"
+        "Recorded fonts in use (generated automatically by komagumi; do not edit manually)"
     );
     std::fs::write(&path, format!("# {header}\n{body}")).map_err(|cause| Error::Io { path: name, cause })?;
     Ok(true)

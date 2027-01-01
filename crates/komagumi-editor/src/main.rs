@@ -36,7 +36,8 @@ fn main() -> eframe::Result {
             Some("--pick") => pick = args.next().and_then(|a| a.into_string().ok()),
             // 台本のとおりに操作して閉じる（動作の確認用）。書き方は `play.rs`
             Some("--play") => {
-                let script = args.next().ok_or(tr!("台本のファイルを書いてください", "Name a script file").to_owned());
+                let script =
+                    args.next().ok_or(tr!("台本のファイルを書いてください", "Specify a script file").to_owned());
                 let read = script.and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()));
                 match read.and_then(|script| play::Play::read(&script)) {
                     Ok(read) => play = Some(read),

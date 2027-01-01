@@ -76,7 +76,7 @@ impl Work {
         ui.horizontal_wrapped(|ui| {
             let add = button(ui, icons::FILE_PLUS, tr!("ページ", "Page")).on_hover_text(tr!(
                 "選択中のページの次に新しいページを追加します",
-                "Add a new page after the selected one"
+                "Insert a new page after the selected page"
             ));
             if add.clicked() {
                 chosen = Some(Order::Add);
@@ -88,7 +88,7 @@ impl Work {
             }
             if let Some(note) = &self.order.undo {
                 let undo = button(ui, icons::ARROW_COUNTER_CLOCKWISE, tr!("構成を戻す", "Undo pages"))
-                    .on_hover_text(trf!("ページ操作を元に戻す：{note}", "Undo the last page change: {note}"));
+                    .on_hover_text(trf!("ページ操作を元に戻す：{note}", "Undo page change: {note}"));
                 if undo.clicked() {
                     chosen = Some(Order::Undo);
                 }
@@ -134,11 +134,11 @@ impl Work {
                 menu.on_hover_text(tr!("任意のページ位置へ移動", "Move to another position"));
             }
             let about = if locked {
-                tr!("編集ロック中のため削除できません", "This page is locked and cannot be deleted")
+                tr!("編集ロック中のため削除できません", "Page is locked and cannot be deleted")
             } else {
                 tr!(
                     "このページを削除（「構成を戻す」で復元できます）",
-                    "Delete this page (\"Undo pages\" brings it back)"
+                    "Delete this page (can be restored with \"Undo pages\")"
                 )
             };
             if tool_of(ui, width, icons::TRASH, about, !locked).clicked() {

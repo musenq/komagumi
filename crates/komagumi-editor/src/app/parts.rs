@@ -145,7 +145,7 @@ impl Work {
             self.notice = Some(
                 tr!(
                     "このページに読み込みエラーがあるため編集できません。下の検査結果を確認してください",
-                    "This page has errors and cannot be edited. See the check results below"
+                    "This page has load errors and cannot be edited. See the check results below"
                 )
                 .into(),
             );
@@ -240,7 +240,7 @@ impl Work {
             Act::Join(from, panel) => {
                 let joined = owner.and_then(|s| sheet.join(&s.placed.as_ref()?.0, panel));
                 told = joined.as_ref().map(|(id, _)| {
-                    trf!("{page}ページの {id} と見開きで連結しました。画像の位置調整は {from}ページの {panel} で行います", "The image now continues into {id} on page {page}. Adjust its position in {panel} on page {from}"
+                    trf!("{page}ページの {id} と見開きで連結しました。画像の位置調整は {from}ページの {panel} で行います", "Image now continues into {id} on page {page}. Adjust its framing in {panel} on page {from}"
                     )
                 });
                 joined.map(|(id, edits)| (edits, id)).unzip()
@@ -257,7 +257,7 @@ impl Work {
         if let Some((other, _)) = follow.as_ref().filter(|f| self.locked(f.0)) {
             self.notice = Some(trf!(
                 "{other}ページがこのコマと見開き連結しています。{other}ページが編集ロック中のためIDを変更できません",
-                "Page {other} continues this panel and is locked, so the ID cannot be changed. Unlock page {other} first"
+                "Cannot rename ID because page {other} continues this panel and is locked. Unlock page {other} first"
             ));
             return;
         }
@@ -275,7 +275,7 @@ impl Work {
                 .into(),
                 Act::Template(_) => tr!(
                     "画像やフキダシが入ったコマ数が、このテンプレートのコマ数を超えています",
-                    "More panels hold images or balloons than this template has"
+                    "This page has more panels with images or balloons than the template provides"
                 )
                 .into(),
                 Act::Join(..) => tr!(
@@ -285,7 +285,7 @@ impl Work {
                 .into(),
                 Act::Shape(..) => tr!(
                     "この頂点を削除すると、コマがつぶれるか辺が交差します",
-                    "Without this corner the panel would collapse or its sides would cross"
+                    "Removing this corner would collapse the panel or make its edges cross"
                 )
                 .into(),
                 _ => moving::changed().into(),
@@ -414,10 +414,13 @@ impl Work {
                     ui.add_enabled(!last, egui::Button::new((icon(icons::TRASH), tr!("コマを削除", "Delete"))));
                 let remove = remove.on_hover_text(tr!(
                     "コマ内のフキダシも同時に削除します（「元に戻す」で復元できます）",
-                    "Also deletes the balloons in it (Undo brings them back)"
+                    "Delete this panel and its balloons (can be undone)"
                 ));
                 if remove
-                    .on_disabled_hover_text(tr!("最後の1コマは削除できません", "The last panel cannot be deleted"))
+                    .on_disabled_hover_text(tr!(
+                        "最後の1コマは削除できません",
+                        "Cannot delete the last remaining panel"
+                    ))
                     .clicked()
                 {
                     act = Some(Act::Remove(id.into()));
@@ -443,7 +446,7 @@ impl Work {
             None => {
                 _ = ui.weak(tr!(
                     "未設定（画像ファイルをここにドラッグ＆ドロップしても配置できます）",
-                    "None (you can also drop an image file here)"
+                    "None (or drag and drop an image file onto the window)"
                 ))
             }
         }
@@ -470,7 +473,7 @@ impl Work {
                 .changed()
                 .then_some(value);
             ui.weak(
-                tr!("ページ上で画像をドラッグすると表示位置を調整できます（拡大率 1.0 では、画像がコマからはみ出している方向にのみ動きます）", "Drag the image on the page to choose the part shown (at zoom 1.0 it only moves in the direction where it is larger than the panel)"),
+                tr!("ページ上で画像をドラッグすると表示位置を調整できます（拡大率 1.0 では、画像がコマからはみ出している方向にのみ動きます）", "Drag the image on the page to pan (at zoom 1.0, panning only works along the axis where the image overflows the panel)"),
             );
         }
 
@@ -481,13 +484,13 @@ impl Work {
 
         section(ui, icons::SQUARE, tr!("コマ枠", "Border"));
         let mut border = panel.border;
-        if ui.checkbox(&mut border, tr!("枠線を描画", "Draw the border")).changed() {
+        if ui.checkbox(&mut border, tr!("枠線を描画", "Draw border")).changed() {
             change("border", if border { Value::Null } else { json!(false) });
         }
         if !outer.is_empty() {
             ui.label(tr!("断ち切り", "Bleed")).on_hover_text(tr!(
                 "画像を紙端まで広げる辺を選択します",
-                "Choose the sides where the image runs to the edge of the paper"
+                "Choose which edges extend to the edge of the page"
             ));
             if let Some(edge) = edges(ui, "bleed", &panel.bleed, &outer) {
                 let bleed: Vec<_> = toggled(&panel.bleed, edge).into_iter().map(Edge::name).collect();
@@ -503,9 +506,9 @@ impl Work {
             act = Some(Act::AddBalloon(id.into()));
         }
         if !outer.is_empty() || panel.polygon.is_none() {
-            ui.label(tr!("隣にコマを追加", "Add a panel next to this")).on_hover_text(tr!(
+            ui.label(tr!("隣にコマを追加", "Add adjacent panel")).on_hover_text(tr!(
                 "このコマ（上下の場合はこの段）を2分割して新しいコマを追加します",
-                "Splits this panel in two (for top and bottom, this row) and adds the new panel there"
+                "Split this panel (or row, for top/bottom) in two to add a new panel"
             ));
             if let Some(edge) = edges(ui, "add-panel", &[], &ALL_EDGES) {
                 act = Some(Act::AddPanel(id.into(), edge));
@@ -540,7 +543,7 @@ impl Work {
         let Some(now) = now else {
             ui.weak(tr!(
                 "背景透過画像（人物など）をコマ枠より手前に重ねて配置できます",
-                "Place an image with a transparent background, such as a character, in front of the panel border"
+                "Overlay a transparent image (such as a character) in front of the panel border"
             ));
             return (
                 None,
@@ -561,9 +564,9 @@ impl Work {
         if let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref())
             && let Some(height) = sheet.cutout_height(id)
         {
-            ui.label(tr!("飛び出しを許可する辺", "Sides it may cross")).on_hover_text(tr!(
+            ui.label(tr!("飛び出しを許可する辺", "Breakout edges")).on_hover_text(tr!(
                 "選択していない辺では枠線の内側でクリップされます",
-                "On the other sides the image is clipped at the border"
+                "Unselected edges are clipped to the panel border"
             ));
             if let Some(edge) = edges(ui, "cutout", &now.edges, &ALL_EDGES) {
                 change(Cutout { edges: toggled(&now.edges, edge), ..now.clone() });
@@ -573,7 +576,7 @@ impl Work {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr!("対象パーツ", "Use")).on_hover_text(tr!(
                         "画像内に複数の要素が離れて写っている場合、1つだけ抽出できます",
-                        "If the image holds several separate figures, you can use just one of them"
+                        "Isolate a single figure when the image contains multiple separate parts"
                     ));
                     let all = egui::Button::selectable(now.pick.is_none(), (icon(icons::USERS), tr!("すべて", "All")));
                     if ui.add(all).clicked() && now.pick.is_some() {
@@ -585,7 +588,7 @@ impl Work {
                         let pick = ui.add(egui::Button::selectable(chosen == Some(i), name));
                         let pick = pick.on_hover_text(trf!(
                             "左から{}番目のみを使用します",
-                            "Use only number {} from the left",
+                            "Use only figure {} from the left",
                             i + 1
                         ));
                         if pick.clicked() && chosen != Some(i) {
@@ -605,7 +608,7 @@ impl Work {
                 .add(slider(&mut percent, range, 1.0, tr!("高さ", "Height")).suffix("%"))
                 .on_hover_text(tr!(
                     "コマの高さに対する割合です（足元の位置を基準に拡縮します）",
-                    "Relative to the height of the panel (scales from the feet)"
+                    "Percentage of panel height (scales from the feet)"
                 ))
                 .changed()
             {
@@ -614,7 +617,7 @@ impl Work {
             let placed = now.at.is_some() || now.height.is_some();
             if placed
                 && sheet.can_follow(id)
-                && button(ui, icons::STACK, tr!("背景画像と位置を合わせる", "Match the background image")).clicked()
+                && button(ui, icons::STACK, tr!("背景画像と位置を合わせる", "Match background image")).clicked()
             {
                 change(Cutout { at: None, height: None, ..now.clone() });
             }
@@ -663,7 +666,7 @@ impl Work {
                         tr!("枠外にはみ出す", "Cross border"),
                         tr!(
                             "コマ枠線の上や余白にも重ねて描画します",
-                            "Draw the balloon over the panel border and the margin"
+                            "Allow the balloon to extend over the panel border and margin"
                         ),
                     ),
                     (
@@ -672,7 +675,7 @@ impl Work {
                         tr!("枠内に収める", "Clip to panel"),
                         tr!(
                             "はみ出した部分をコマ枠線の内側でクリップします",
-                            "Cut off what extends past the panel border"
+                            "Clip the balloon inside the panel border"
                         ),
                     ),
                 ] {
@@ -695,7 +698,7 @@ impl Work {
                 let name = trf!("形に応じて自動（{}）", "By shape ({})", usual.unwrap_or("normal"));
                 let about = tr!(
                     "形状ごとの自動適用スタイルは「作品設定」→「スタイル」で設定します",
-                    "Set which style goes with each shape under Settings > Styles"
+                    "Configure default styles per shape under Settings > Styles"
                 );
                 let by_shape = ui.selectable_label(balloon.style_by_shape, name).on_hover_text(about);
                 if by_shape.clicked() && !balloon.style_by_shape {
@@ -710,7 +713,7 @@ impl Work {
             });
             let about = tr!(
                 "このスタイルの文字サイズ・色・フキダシ装飾を編集します（同じスタイルを使う全フキダシに反映されます）",
-                "Edit the text size, color, and balloon look of this style (applies to every balloon that uses it)"
+                "Edit this style's font size, color, and appearance (applies to all balloons using it)"
             );
             edit_style = tool(ui, icons::PENCIL_SIMPLE, about, true).clicked();
         });
@@ -733,7 +736,7 @@ impl Work {
             let most = balloon.angle.abs().max(90.0);
             if ui
                 .add(slider(&mut angle, -most..=most, 1.0, tr!("傾き", "Rotation")).suffix("°"))
-                .on_hover_text(tr!("右に動かすと時計回りに回転します", "Move right to rotate clockwise"))
+                .on_hover_text(tr!("右に動かすと時計回りに回転します", "Drag right to rotate clockwise"))
                 .changed()
             {
                 slid = Some(("angle", komagumi_core::edit::round(angle, 0)));
@@ -794,7 +797,7 @@ impl Work {
         });
         menu.response.on_hover_text(tr!(
             "同じ話者が続けて話すときに、2つのフキダシを1つに連結します",
-            "Join two balloons into one when the same character keeps talking"
+            "Connect two balloons into one when the same speaker continues talking"
         ));
         chosen
     }
@@ -823,7 +826,7 @@ impl Work {
         ui.weak(if tailed {
             tr!(
                 "ページ上でフキダシや、しっぽ先端のハンドルをドラッグして移動できます",
-                "Drag the balloon, or the handle at the tip of its tail, to move it on the page"
+                "Drag the balloon or the tail tip handle on the page to move them"
             )
         } else {
             tr!("ページ上でドラッグしてフキダシを移動できます", "Drag the balloon to move it on the page")
@@ -844,7 +847,7 @@ impl Work {
                 icons::IMAGE,
                 tr!(
                     "コマをクリックすると、画像の配置や飛び出し画像を設定できます",
-                    "Click a panel to place its image or add a breakout image"
+                    "Click a panel to place an image or add a breakout image"
                 ),
             ),
             (
@@ -855,25 +858,28 @@ impl Work {
                 icons::ANGLE,
                 tr!(
                     "コマの境界線をクリックすると、傾きと間隔を調整できます",
-                    "Click the border between panels to change its slant and gutter"
+                    "Click a panel border to adjust its slant and gutter"
                 ),
             ),
             (
                 icons::CURSOR_CLICK,
-                tr!("右クリックでその位置への追加や削除ができます", "Right-click to add or delete things at that spot"),
+                tr!(
+                    "右クリックでその位置への追加や削除ができます",
+                    "Right-click anywhere to add or delete items there"
+                ),
             ),
             (
                 icons::SELECTION_PLUS,
                 tr!(
                     "Shift+クリックまたはShift+ドラッグで複数のフキダシを選択できます",
-                    "Shift+click or Shift+drag to select several balloons"
+                    "Shift+click or Shift+drag to select multiple balloons"
                 ),
             ),
             (
                 icons::ARROWS_OUT_CARDINAL,
                 tr!(
                     "選択中のフキダシをもう一度クリックすると、矢印キーで0.5mm（Shift併用で5mm）ずつ微調整できます",
-                    "Click a selected balloon again to nudge it with the arrow keys: 0.5 mm a step, 5 mm with Shift"
+                    "Click a selected balloon again to nudge it with arrow keys (0.5 mm, or 5 mm with Shift)"
                 ),
             ),
         ] {
@@ -888,8 +894,8 @@ impl Work {
         let assets = self.root.join("assets");
         let near = if assets.is_dir() { &assets } else { &self.root };
         let dialog = rfd::FileDialog::new()
-            .set_title(tr!("画像を選択", "Choose an image"))
-            .add_filter(tr!("画像", "Image"), &making::IMAGES)
+            .set_title(tr!("画像を選択", "Choose image"))
+            .add_filter(tr!("画像", "Images"), &making::IMAGES)
             .set_directory(near);
         match window {
             Some(window) => dialog.set_parent(window),
@@ -961,11 +967,11 @@ impl Work {
             }
             _ => {
                 let kept = kept.unwrap_or_else(|| {
-                    tr!("既に作品フォルダ内にある画像です", "The image is already in the project folder").into()
+                    tr!("既に作品フォルダ内にある画像です", "Image is already in the project folder").into()
                 });
                 self.told = Some(trf!(
                     "{kept}。コマを選択して「画像を選択…」から配置できます",
-                    "{kept}. To place it, select a panel and use \"Choose image...\""
+                    "{kept}. Select a panel and click \"Choose image...\" to place it"
                 ));
             }
         }
@@ -996,11 +1002,11 @@ fn act_target(act: &Act) -> Option<&str> {
 pub(super) fn kept(copied: &[String]) -> String {
     match copied {
         [path] => {
-            trf!("画像を作品フォルダの {path} にコピーしました", "The image was copied to {path} in the project folder")
+            trf!("画像を作品フォルダの {path} にコピーしました", "Copied image to {path} in the project folder")
         }
         _ => trf!(
             "画像{}枚を作品フォルダの assets にコピーしました",
-            "Images copied to assets in the project folder: {}",
+            "Images copied to assets/ in the project folder: {}",
             copied.len()
         ),
     }

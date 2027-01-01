@@ -24,7 +24,7 @@ enum Form {
 
 fn kinds() -> [(Form, &'static str, &'static str); 7] {
     [
-        (Form::Pdf, "PDF", tr!("全ページを1冊のPDFにまとめます", "All pages in one PDF")),
+        (Form::Pdf, "PDF", tr!("全ページを1冊のPDFにまとめます", "Combine all pages into a single PDF")),
         (
             Form::Epub,
             tr!("電子書籍（EPUB）", "E-book (EPUB)"),
@@ -62,10 +62,7 @@ fn kinds() -> [(Form, &'static str, &'static str); 7] {
         (
             Form::Image(Format::PsdFlat),
             tr!("PSD（レイヤー統合）", "PSD (flattened)"),
-            tr!(
-                "全レイヤーを1枚に統合したPSDです（印刷所入稿向け）",
-                "A single flattened layer, for sending to a printer"
-            ),
+            tr!("全レイヤーを1枚に統合したPSDです（印刷所入稿向け）", "Single flattened layer for print submission"),
         ),
     ]
 }
@@ -82,7 +79,7 @@ fn sizes() -> [(f32, &'static str); 4] {
 /// 電子書籍の、ページの絵の高さ（px）
 fn heights() -> [(u32, &'static str); 3] {
     [
-        (1600, tr!("1600（軽量・BOOK☆WALKER推奨）", "1600 (light, recommended by BOOK WALKER)")),
+        (1600, tr!("1600（軽量・BOOK☆WALKER推奨）", "1600 (lightweight, recommended for BOOK WALKER)")),
         (EPUB_HEIGHT, tr!("2560（標準）", "2560 (standard)")),
         (3200, tr!("3200（高精細）", "3200 (high resolution)")),
     ]
@@ -126,20 +123,20 @@ pub(super) fn pages_in(text: &str, all: &[u32]) -> Result<Vec<u32>, String> {
         let (Ok(from), Ok(to)) = (from.parse::<u32>(), to.parse::<u32>()) else {
             return Err(trf!(
                 "「{part}」を解釈できません。1-3, 5 の形式で入力してください",
-                "Cannot read \"{part}\". Write page numbers like 1-3, 5"
+                "Invalid page range \"{part}\". Enter page numbers like 1-3, 5"
             ));
         };
         let (from, to) = (from.min(to), from.max(to));
         let before = pages.len();
         pages.extend(all.iter().filter(|n| (from..=to).contains(*n)));
         if pages.len() == before {
-            return Err(trf!("{part}ページは存在しません", "No such page: {part}"));
+            return Err(trf!("{part}ページは存在しません", "Page not found: {part}"));
         }
     }
     pages.sort_unstable();
     pages.dedup();
     if pages.is_empty() {
-        Err(tr!("ページ番号を 1-3, 5 の形式で入力してください", "Write page numbers like 1-3, 5").into())
+        Err(tr!("ページ番号を 1-3, 5 の形式で入力してください", "Enter page numbers like 1-3, 5").into())
     } else {
         Ok(pages)
     }
@@ -242,21 +239,21 @@ impl Choice {
             let about = if self.form == Form::Epub {
                 tr!(
                     "ページ画像をPNGで埋め込みます（ファイルサイズが増えます）。Kindle向けはJPEG専用のためオフにしてください",
-                    "Embed the pages as PNG (larger file). Turn this off for Kindle, which only takes JPEG"
+                    "Embed pages as lossless PNG (larger file). Leave off for Kindle, which requires JPEG"
                 )
             } else {
                 tr!(
                     "すべての画像を無劣化で埋め込みます（オフの場合はカラー画像を高画質JPEGで圧縮します）",
-                    "Embed every image without loss (when off, color images are saved as high-quality JPEG)"
+                    "Embed all images losslessly (when off, color images use high-quality JPEG)"
                 )
             };
-            ui.checkbox(&mut self.lossless, tr!("画像を無劣化で埋め込む", "Embed images without loss"))
+            ui.checkbox(&mut self.lossless, tr!("画像を無劣化で埋め込む", "Embed images losslessly"))
                 .on_hover_text(about);
         }
         let tones = self.tones();
         if tones.len() > 1 {
             ui.horizontal(|ui| {
-                ui.label(tr!("カラーモード", "Color"));
+                ui.label(tr!("カラーモード", "Color mode"));
                 let name = tones.iter().find(|t| t.0 == self.tone).unwrap_or(&tones[0]).1;
                 egui::ComboBox::from_id_salt("tone").selected_text(name).show_ui(ui, |ui| {
                     for (tone, name) in &tones {
@@ -269,7 +266,7 @@ impl Choice {
                     WARNING,
                     tr!(
                         "モノクロ2値では解像度 600dpi 以上を推奨します（低いと線や網点が荒れます）",
-                        "Use 600 dpi or more for black and white (below that, lines and dots look rough)"
+                        "600 dpi or higher is recommended for black and white (lower resolutions make lines and halftones rough)"
                     ),
                 );
             }
@@ -277,14 +274,17 @@ impl Choice {
         if self.form == Form::Epub {
             ui.weak(tr!(
                 "作者・表紙は「作品設定」、目次の話タイトルは各ページの個別設定から指定します",
-                "Set the authors and cover in Settings, and the chapter titles for the table of contents on each page"
+                "Set authors and cover in Settings, and chapter titles for the table of contents in each page's settings"
             ));
             return;
         }
         ui.horizontal(|ui| {
             // トンボは塗り足しの外に付くので、塗り足しも必ず入る
             let mut bleed = self.bleed || self.marks;
-            let about = tr!("印刷入稿向けに、仕上がりサイズより外側の塗り足し領域まで書き出します", "For print: include the bleed area outside the trim");
+            let about = tr!(
+                "印刷入稿向けに、仕上がりサイズより外側の塗り足し領域まで書き出します",
+                "Include the bleed area outside the trim for printing"
+            );
             if ui
                 .add_enabled(!self.marks, egui::Checkbox::new(&mut bleed, tr!("塗り足しを含める", "Include bleed")))
                 .on_hover_text(about)
@@ -292,11 +292,14 @@ impl Choice {
             {
                 self.bleed = bleed;
             }
-            ui.checkbox(&mut self.marks, tr!("トンボ", "Crop marks"))
-                .on_hover_text(tr!("断裁位置の目印を付けます（不要な印刷所も多く、Amazon KDPでは付与不可です）", "Mark where to trim (many printers don't need this, and Amazon KDP does not accept it)"));
-            ui.checkbox(&mut self.numbers, tr!("隠しノンブル", "Hidden page numbers")).on_hover_text(
-                tr!("ページ番号が非表示のページののど側に小さな番号を入れます。出力ファイル名もノンブル基準になります", "Put a small number on the spine side of pages that show none. Files are also named after the page numbers"),
-            );
+            ui.checkbox(&mut self.marks, tr!("トンボ", "Crop marks")).on_hover_text(tr!(
+                "断裁位置の目印を付けます（不要な印刷所も多く、Amazon KDPでは付与不可です）",
+                "Add trim marks (many printers don't need them, and Amazon KDP rejects them)"
+            ));
+            ui.checkbox(&mut self.numbers, tr!("隠しノンブル", "Hidden page numbers")).on_hover_text(tr!(
+                "ページ番号が非表示のページののど側に小さな番号を入れます。出力ファイル名もノンブル基準になります",
+                "Print tiny page numbers on the spine side of unnumbered pages and name exported files by page number"
+            ));
         });
     }
 }
@@ -408,7 +411,7 @@ impl Work {
                 Err(TryRecvError::Empty) => return,
                 Ok(News::End(end)) => end,
                 Err(TryRecvError::Disconnected) => {
-                    Err(tr!("書き出しが途中で止まりました", "The export stopped before it finished").into())
+                    Err(tr!("書き出しが途中で止まりました", "Export stopped unexpectedly").into())
                 }
             };
             self.exporting = Some(match end {
@@ -429,9 +432,9 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
             ui.set_width(460.0);
             let name = if self.edition.is_some() {
-                tr!("英語版を書き出す", "Export the English edition")
+                tr!("英語版を書き出す", "Export English edition")
             } else {
-                tr!("作品を書き出す", "Export the project")
+                tr!("作品を書き出す", "Export project")
             };
             ui.label(RichText::new(name).strong().size(18.0));
             ui.add_space(8.0);
@@ -444,7 +447,7 @@ impl Work {
                     ui.add_space(8.0);
                     let stopping = stop.load(Ordering::Relaxed);
                     let name = if stopping {
-                        tr!("現在のページの完了を待っています…", "Finishing the current page...")
+                        tr!("現在のページの完了を待っています…", "Finishing current page...")
                     } else {
                         tr!("中止", "Stop")
                     };
@@ -482,7 +485,7 @@ impl Work {
                 ui.weak(to.about());
                 ui.weak(tr!(
                     "入稿規定は印刷所ごとに異なります。要件が違う場合は「カスタム」から個別に設定してください",
-                    "Every printer has its own rules. If yours differ, choose Custom and set each item"
+                    "Print requirements vary by printer. If yours differ, choose Custom and configure options manually"
                 ));
             }
             None => c.details(ui),
@@ -512,7 +515,7 @@ impl Work {
             if ui.button(tr!("変更…", "Change...")).clicked() {
                 let near = if how.folder.is_dir() { &how.folder } else { &self.root };
                 let mut dialog = rfd::FileDialog::new()
-                    .set_title(tr!("出力先フォルダを選択", "Choose where to save"))
+                    .set_title(tr!("出力先フォルダを選択", "Choose output folder"))
                     .set_directory(near);
                 if let Some(window) = window {
                     dialog = dialog.set_parent(window);
@@ -531,11 +534,14 @@ impl Work {
         let setup = setting.map_or_else(PageSetup::default, |s| s.book.page.clone());
         let old: Vec<_> = export::files(&setup, &how, &pages).into_iter().filter(|f| f.exists()).collect();
         if let Some(first) = old.first().and_then(|f| f.file_name()) {
-            let rest =
-                if old.len() > 1 { trf!(" など{}件", " and others (files: {})", old.len()) } else { String::new() };
+            let rest = if old.len() > 1 {
+                trf!(" など{}件", " and more ({} files total)", old.len())
+            } else {
+                String::new()
+            };
             ui.colored_label(
                 WARNING,
-                trf!("既存の {}{rest} を上書きします", "Overwrites the existing {}{rest}", first.to_string_lossy()),
+                trf!("既存の {}{rest} を上書きします", "Will overwrite existing {}{rest}", first.to_string_lossy()),
             );
         }
         ui.add_space(8.0);
@@ -569,7 +575,7 @@ impl Work {
                         ERROR,
                         tr!(
                             "読み込めない画像があり、欠けた状態で書き出しました。下の検査結果を確認してください",
-                            "Some images could not be read and are missing from the export. See the check results below"
+                            "Some images could not be loaded and were omitted from the export. See the check results below"
                         ),
                     );
                 }

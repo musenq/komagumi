@@ -86,21 +86,21 @@ impl Work {
             });
             ui.weak(tr!(
                 "新しい順に表示しています。過去の版へ戻しても他の履歴は消えないため、いつでも切り替えられます",
-                "Newest first. Going back to an earlier version deletes nothing, so you can switch at any time"
+                "Newest first. Restoring an earlier version never deletes history, so you can switch anytime"
             ));
             ui.separator();
             let list = past.list.as_ref().map(|l| l.2.as_slice()).unwrap_or_default();
             if list.is_empty() {
                 ui.label(tr!(
                     "履歴はまだありません。編集または書き出しを行うと記録されます",
-                    "No history yet. It is recorded when you edit or export"
+                    "No history yet. Versions are recorded when you edit or export"
                 ));
             }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for entry in list.iter().take(MOST) {
                     ui.horizontal(|ui| {
-                        let about = tr!("この版の状態へ戻します", "Go back to this version");
-                        let back = egui::Button::new(tr!("この版へ戻す", "Go back"));
+                        let about = tr!("この版の状態へ戻します", "Restore this version");
+                        let back = egui::Button::new(tr!("この版へ戻す", "Restore"));
                         if ui.add_enabled(!entry.current, back).on_hover_text(about).clicked() {
                             chosen = Some(entry.clone());
                         }

@@ -29,7 +29,7 @@ fn line(text: &str) -> &str {
 /// 入れる所の名前
 fn home(id: &str, panels: &[String]) -> String {
     match id {
-        HEADER if !panels.iter().any(|p| p == id) => tr!("コマ上部（ヘッダー）", "Above the panels (header)").into(),
+        HEADER if !panels.iter().any(|p| p == id) => tr!("コマ上部（ヘッダー）", "Above panels (header)").into(),
         WHOLE_PAGE if !panels.iter().any(|p| p == id) => tr!("ページ全体", "Whole page").into(),
         id => trf!("コマ {id}", "Panel {id}"),
     }
@@ -46,13 +46,13 @@ impl Work {
         ui.horizontal(|ui| {
             ui.label(tr!("サイズ", "Size")).on_hover_text(tr!(
                 "ページ上でフキダシの角ハンドルをドラッグしても変更できます",
-                "You can also drag the corner handles of the balloon on the page"
+                "Drag the balloon's corner handles on the page to resize it directly"
             ));
             changed |= amount(ui, &mut size[0], 4.0..=300.0, 0.2, "mm");
             ui.label("×");
             changed |= amount(ui, &mut size[1], 4.0..=300.0, 0.2, "mm");
             if b.size.is_some() {
-                let about = tr!("文字量に応じた自動サイズに戻します", "Go back to a size that fits the text");
+                let about = tr!("文字量に応じた自動サイズに戻します", "Reset to auto-size based on the text");
                 if ui.button(tr!("自動", "Auto")).on_hover_text(about).clicked() {
                     *act = Some(Act::Set(b.id.clone(), vec![("size", Value::Null)]));
                 }
@@ -69,7 +69,7 @@ impl Work {
         ui.horizontal(|ui| {
             let about = tr!(
                 "長いセリフの自動折り返し設定です（セリフ内の手動改行は常に反映されます）",
-                "How long text wraps (line breaks you type are always kept)"
+                "Control automatic line wrapping for long text (manual line breaks are always kept)"
             );
             let (auto, never, own) =
                 (tr!("自動", "Auto"), tr!("折り返さない", "Don't wrap"), tr!("文字数を指定", "Set length"));
@@ -107,7 +107,7 @@ impl Work {
         let mut edit = None;
         ui.horizontal(|ui| {
             let mut own = b.tail_gap.is_some();
-            let about = tr!("しっぽの先端と保護領域の間隔を指定します（オフの場合は対象サイズから自動算出されます）", "Set the space between the tip of the tail and the protected area (when off, it follows the size of the target)");
+            let about = tr!("しっぽの先端と保護領域の間隔を指定します（オフの場合は対象サイズから自動算出されます）", "Set the gap between the tail tip and the protected area (calculated automatically from target size when off)");
             if ui.checkbox(&mut own, tr!("対象との間隔を指定", "Set gap to target")).on_hover_text(about).changed() {
                 let value = if own { json!(GAP) } else { Value::Null };
                 *act = Some(Act::Set(b.id.clone(), vec![("tail_gap", value)]));
@@ -141,7 +141,7 @@ impl Work {
             }
         });
         menu.response.on_hover_text(
-            tr!("位置の基準となるコマを選択します。別のコマを選ぶとそのコマの空き領域へ移動し、読む順も合わせて調整されます", "Choose the panel this balloon belongs to. Choosing another panel moves the balloon to a free spot there and adjusts the reading order"),
+            tr!("位置の基準となるコマを選択します。別のコマを選ぶとそのコマの空き領域へ移動し、読む順も合わせて調整されます", "Choose which panel this balloon belongs to. Switching panels moves it to an open spot there and updates the reading order"),
         );
         chosen
     }
@@ -156,12 +156,12 @@ impl Work {
         section(ui, icons::LIST_NUMBERS, tr!("読む順・重なり順", "Reading order and stacking"));
         ui.weak(tr!(
             "上から順に読みます。下にある要素ほど前面に表示されます（ドラッグで並べ替え可能）",
-            "Read from top to bottom. Items lower in the list are drawn in front (drag to reorder)"
+            "Read top to bottom; lower items are drawn in front (drag to reorder)"
         ));
         if self.edition.is_some() {
             ui.weak(tr!(
                 "順番は共通のため、変更すると日本語版にも反映されます",
-                "The order is shared, so changing it also changes the Japanese edition"
+                "Order is shared with the Japanese edition"
             ));
         }
         let (mut act, mut clicked) = (None, None);
@@ -224,10 +224,7 @@ impl Work {
         if tool(
             ui,
             icons::TAG,
-            tr!(
-                "IDを変更（AIへの指示や原稿で使われる識別名）",
-                "Change the ID (the name used in the manuscript and when talking to an AI)"
-            ),
+            tr!("IDを変更（AIへの指示や原稿で使われる識別名）", "Rename ID (used in the manuscript and AI prompts)"),
             true,
         )
         .clicked()
@@ -249,7 +246,7 @@ impl Work {
             }
             ime.keep_undo(ui.ctx(), field);
             done = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            done |= ui.button(tr!("変更", "Change")).clicked();
+            done |= ui.button(tr!("変更", "Rename")).clicked();
             cancel = ui.button(tr!("キャンセル", "Cancel")).clicked();
         });
         let text = text.trim().to_owned();
@@ -294,7 +291,7 @@ impl Work {
         }
         ui.label(tr!("隣のコマと入れ替え", "Swap with a neighbor")).on_hover_text(tr!(
             "コマ枠のサイズはそのままに、中の画像とフキダシを入れ替えます",
-            "Swap the images and balloons; the panel sizes stay the same"
+            "Swap images and balloons while keeping panel sizes unchanged"
         ));
         look::edges(ui, "swap", &[], &usable).map(|edge| Act::Swap(id.to_owned(), edge))
     }

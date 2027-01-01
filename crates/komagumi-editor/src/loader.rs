@@ -494,7 +494,7 @@ fn load(
         Err(e) => {
             let hint = tr!(
                 "画像ファイルが開けるか確認し、再度書き出してください",
-                "Check that the image file opens, then export again"
+                "Check that the image file can be opened, then export again"
             );
             diagnostics.insert(0, Diagnostic::new(Rule::ImageUnreadable, "page", e.to_string(), hint));
             read(None, diagnostics)

@@ -48,7 +48,7 @@ pub fn compose_for(project: &Project, page: &Page, press: Press) -> Result<Scene
                 return Err(Error::Edit(
                     tr!(
                         "のど（綴じ側）が特定できないため、塗り足しを設定できません",
-                        "Cannot set the bleed area, because the spine side is unknown"
+                        "Cannot configure bleed area because the spine side cannot be determined"
                     )
                     .into(),
                 ));

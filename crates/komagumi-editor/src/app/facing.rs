@@ -117,7 +117,7 @@ impl Work {
                 ));
                 let about = tr!(
                     "向かいのページのコマを空に戻します（このコマの画像は保持されます）",
-                    "Empties the panel on the facing page (the image in this panel is kept)"
+                    "Clear the facing panel (keeps the image in this panel)"
                 );
                 if button(ui, icons::X, tr!("見開き連結を解除", "Stop continuing")).on_hover_text(about).clicked()
                 {
@@ -130,7 +130,7 @@ impl Work {
                         ERROR,
                         trf!(
                             "連結元のコマ {owner} が向かいのページに見つかりません",
-                            "Panel {owner}, which this one continues, is not on the facing page"
+                            "Source panel {owner} was not found on the facing page"
                         ),
                     );
                     if button(ui, icons::X, tr!("見開き連結を解除", "Stop continuing")).clicked() {
@@ -141,10 +141,10 @@ impl Work {
                 ui.label(trf!("{}ページの {owner} から見開き連結中", "Continued from {owner} on page {}", joint.page));
                 ui.weak(tr!(
                     "表示位置・拡大率・保護領域は連結元のコマで調整します",
-                    "Adjust the position, zoom, and protected areas in the panel it continues from"
+                    "Adjust image position, zoom, and protected areas in the source panel"
                 ));
                 ui.horizontal_wrapped(|ui| {
-                    if button(ui, icons::IMAGE, tr!("連結元のコマを選択", "Select that panel")).clicked() {
+                    if button(ui, icons::IMAGE, tr!("連結元のコマを選択", "Select source panel")).clicked() {
                         chosen.go = Some((joint.page, owner.to_owned()));
                     }
                     if button(ui, icons::X, tr!("見開き連結を解除", "Stop continuing")).clicked() {
@@ -157,14 +157,14 @@ impl Work {
                 let about = tr!(
                     "1枚の画像を見開き2ページにまたがらせて表示します。\
                              向かいのページの隣接するコマが連結先になり、段の高さもそろいます",
-                    "Show one image across both pages of a spread. The adjoining panel on the facing page takes the other half, and the row heights are matched"
+                    "Span one image across both pages of the spread. The adjacent panel on the facing page takes the other half and row heights are matched"
                 );
                 let join =
                     egui::Button::new((icon(icons::BOOK_OPEN), tr!("見開きで連結", "Continue across the spread")));
                 let join = ui.add_enabled(other.is_some(), join).on_hover_text(about);
                 let join = join.on_disabled_hover_text(tr!(
                     "向かい合うページがありません。左上の「ページ」ボタンから追加できます",
-                    "There is no facing page. Add one with the \"Page\" button at the top left"
+                    "No facing page. Click \"Page\" at the top left to add one"
                 ));
                 if join.clicked() {
                     chosen.act = other.map(|n| (n, Act::Join(self.selected, id.to_owned())));

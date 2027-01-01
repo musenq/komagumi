@@ -42,12 +42,12 @@ fn errors_speak_english() {
     let settings = |rest: &str| parse_book(&format!("schema = 1\n{rest}"), "komagumi.toml").unwrap_err().to_string();
     // 後の3つは、ライブラリに渡す文が型に書いてあり、表示するときに英語へ入れ替えるもの
     for (message, part) in [
-        (page(""), "layout.rows, row 1: there is no [[panel]] for panel \"p1\""),
-        (balloon("style = \"loud\""), "Balloon \"b1\": style \"loud\" does not exist (available styles: normal)"),
-        (balloon("tail_to = \"face\""), "the keepout \"face\" set in tail_to was not found (no keepout is defined)"),
-        (balloon("tail_to = 3"), "tail_to must be [x, y]"),
+        (page(""), "layout.rows, row 1: panel \"p1\" has no matching [[panel]] entry"),
+        (balloon("style = \"loud\""), "Balloon \"b1\": style \"loud\" not found (available styles: normal)"),
+        (balloon("tail_to = \"face\""), "tail_to keepout \"face\" in \"p1\" not found (no keepout defined)"),
+        (balloon("tail_to = 3"), "tail_to must be [x, y] coordinates"),
         (settings("[page]\npage_number = 3"), "page_number must be true or"),
-        (settings("[styles.a]\nfont = \"antique\"\nsize = 20\ncolor = 3"), "color must be # and 6 hex digits"),
+        (settings("[styles.a]\nfont = \"antique\"\nsize = 20\ncolor = 3"), "color must be # followed by 6 hex digits"),
     ] {
         assert!(message.contains(part) && is_english(&message), "{message}");
     }
@@ -62,7 +62,9 @@ fn a_new_project_and_its_history_speak_english() {
         let text = std::fs::read_to_string(work.0.join(name)).unwrap();
         assert!(is_english(&text) && !text.contains("{authors}"), "{text}");
     }
-    assert!(starter::create(&work.0, None, Language::En).unwrap_err().to_string().starts_with("There is already"));
+    assert!(
+        starter::create(&work.0, None, Language::En).unwrap_err().to_string().starts_with("A project already exists")
+    );
 
     let project = Project::open(&work.0).unwrap();
     let edit = |rest: &str| serde_json::from_str::<Edit>(rest).unwrap();
@@ -71,7 +73,7 @@ fn a_new_project_and_its_history_speak_english() {
     apply_request(&project, 1, &Request { version, edits }, false).unwrap();
     let list = history::list(&work.0, Some(Target::Page(1)));
     assert!(
-        list.iter().any(|e| e.note == "Change text, size of b1" || e.note == "Change size, text of b1"),
+        list.iter().any(|e| e.note == "Update text, size on b1" || e.note == "Update size, text on b1"),
         "{list:?}"
     );
     assert!(list.iter().all(|e| is_english(&e.note) && e.ago == "just now"), "{list:?}");
@@ -84,7 +86,7 @@ fn a_new_project_and_its_history_speak_english() {
         assert!(is_english(&d.to_string()) && d.to_string().contains(&format!("{}. {}", d.message, d.hint)), "{d}");
     }
     let e = history::travel(&work.0, Target::Page(1), None, Step::Redo).unwrap_err().to_string();
-    assert_eq!(e, "There is nothing to redo for page 1");
+    assert_eq!(e, "Nothing to redo for page 1");
 }
 
 #[test]
