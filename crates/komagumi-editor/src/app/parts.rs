@@ -424,7 +424,7 @@ impl Work {
             let mut value = self.previewed(id, "zoom").unwrap_or(zoom);
             zoomed = ui.add(slider(&mut value, 1.0..=MAX_ZOOM.max(zoom), 0.01, "拡大率")).changed().then_some(value);
             ui.weak(
-                "ページ上で画像をドラッグすると表示位置を調整できます（拡大率 1.0 では余白のある方向のみ移動可能）",
+                "ページ上で画像をドラッグすると表示位置を調整できます（拡大率 1.0 では、画像がコマからはみ出している方向にのみ動きます）",
             );
         }
 

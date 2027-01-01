@@ -141,7 +141,7 @@ impl Work {
                 let join = egui::Button::new((icon(icons::BOOK_OPEN), "見開きで連結"));
                 let join = ui.add_enabled(other.is_some(), join).on_hover_text(about);
                 let join =
-                    join.on_disabled_hover_text("向かい合うページがありません。左上の「ページ追加」で追加できます");
+                    join.on_disabled_hover_text("向かい合うページがありません。左上の「ページ」ボタンから追加できます");
                 if join.clicked() {
                     chosen.act = other.map(|n| (n, Act::Join(self.selected, id.to_owned())));
                 }
