@@ -2896,13 +2896,17 @@ mod tests {
 
         // 角をつかんで大きくする。自動の大きさに戻せる
         s.edit(1, "p1/b1");
+        s.send(vec![]);
+        let left = s.find("大きさ").unwrap().left();
         let corner = s.work().size_knobs().unwrap()[2];
         s.drag(corner, [8.0, 6.0]);
         s.reread(1);
         let wide = s.work().size_knobs().unwrap()[2];
         assert!((wide[0] - corner[0] - 8.0).abs() < 0.6 && (wide[1] - corner[1] - 6.0).abs() < 0.6, "{wide:?}");
         assert!(file(&work, 1).contains("size = ["));
-        s.push("自動に戻す");
+        // ボタンが増えても、右の欄は広がらず、ページがずれない
+        assert_eq!(s.find("大きさ").unwrap().left(), left);
+        s.push("自動");
         s.added();
         assert!(!file(&work, 1).contains("size = ["));
         s.push("折り返し：自動");

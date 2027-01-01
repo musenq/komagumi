@@ -50,7 +50,7 @@ impl Work {
             changed |= amount(ui, &mut size[1], 4.0..=300.0, 0.2, "mm");
             if b.size.is_some() {
                 let about = "セリフの量に合わせて、自動で決まる大きさに戻します";
-                if ui.button("自動に戻す").on_hover_text(about).clicked() {
+                if ui.button("自動").on_hover_text(about).clicked() {
                     *act = Some(Act::Set(b.id.clone(), vec![("size", Value::Null)]));
                 }
             } else {

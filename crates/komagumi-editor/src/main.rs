@@ -9,6 +9,7 @@ mod loader;
 mod look;
 mod making;
 mod moving;
+mod play;
 mod setting;
 #[cfg(test)]
 mod testing;
@@ -23,7 +24,7 @@ use komagumi_render::Rendered;
 /// `komagumi-editor [作品フォルダ]`。省略すると、今いるフォルダの作品を開く。`--version` で版を出す
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
-    let (mut root, mut shot, mut pick) = (None, None, None);
+    let (mut root, mut shot, mut pick, mut play) = (None, None, None, None);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             // 開いた画面を画像に保存して閉じる（動作の確認用）
@@ -31,6 +32,18 @@ fn main() -> eframe::Result {
             // 写真に撮る前に選ぶもの。`1:p1` か `1:p1/b1` の形。`book` か `styles.名前` なら、作品の設定を開く。
             // ほかに `history`、`spread`、`source`、`guides`
             Some("--pick") => pick = args.next().and_then(|a| a.into_string().ok()),
+            // 台本のとおりに操作して閉じる（動作の確認用）。書き方は `play.rs`
+            Some("--play") => {
+                let script = args.next().ok_or("台本のファイルを書いてください".to_owned());
+                let read = script.and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()));
+                match read.and_then(|script| play::Play::read(&script)) {
+                    Ok(read) => play = Some(read),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             Some("--version") => {
                 println!("komagumi-editor {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -46,7 +59,7 @@ fn main() -> eframe::Result {
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    let quiet = shot.is_some();
+    let quiet = shot.is_some() || play.is_some();
     let done = eframe::run_native(
         "komagumi",
         options,
@@ -56,7 +69,7 @@ fn main() -> eframe::Result {
             if let Some(root) = &root {
                 app.open(root, &cc.egui_ctx);
             }
-            Ok(Box::new(Window { app, shot, pick, settled: 0 }))
+            Ok(Box::new(Window { app, shot, pick, play, settled: 0 }))
         }),
     );
     if let (Err(e), false) = (&done, quiet) {
@@ -76,12 +89,25 @@ struct Window {
     app: app::App,
     shot: Option<PathBuf>,
     pick: Option<String>,
+    play: Option<play::Play>,
     /// 絵がそろってから描いた回数
     settled: u32,
 }
 
 impl eframe::App for Window {
-    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(play) = &mut self.play {
+            // 前の操作の結果が画面に出るまで、次へ進まない
+            self.settled = if self.app.ready() { self.settled + 1 } else { 0 };
+            if self.settled > 2 {
+                if let Some(path) = play.feed(raw, ctx.pixels_per_point()) {
+                    shoot(ctx, path, false);
+                } else if play.done() && self.settled > 30 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            ctx.request_repaint();
+        }
         self.app.receive_input(&mut raw.events);
     }
 
@@ -99,14 +125,14 @@ impl eframe::App for Window {
             }
             // 選んだものの絵が届くまで待つ
             if self.settled == 30 {
-                shoot(ui.ctx(), path.clone());
+                shoot(ui.ctx(), path.clone(), true);
             }
             ui.ctx().request_repaint();
         }
     }
 }
 
-fn shoot(ctx: &egui::Context, path: PathBuf) {
+fn shoot(ctx: &egui::Context, path: PathBuf, close: bool) {
     let to_close = ctx.clone();
     ctx.request_screenshot(move |image| {
         let [width, height] = image.resolution().map(|v| v as u32);
@@ -114,6 +140,8 @@ fn shoot(ctx: &egui::Context, path: PathBuf) {
         if let Err(e) = (Rendered { width, height, dpi: 96.0, rgb }).save_png(&path) {
             eprintln!("{e}");
         }
-        to_close.send_viewport_cmd(egui::ViewportCommand::Close);
+        if close {
+            to_close.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     });
 }
