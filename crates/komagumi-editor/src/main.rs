@@ -19,12 +19,12 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use komagumi_core::manuscript::BOOK_FILE;
-use komagumi_core::{tr, trf};
+use komagumi_core::{locale, tr, trf};
 use komagumi_render::Rendered;
 
 /// `komagumi-editor [作品フォルダ]`。省略すると、今いるフォルダの作品を開く。`--version` で版を出す
 fn main() -> eframe::Result {
-    komagumi_core::locale::start();
+    locale::start();
     let mut args = std::env::args_os().skip(1);
     let (mut root, mut shot, mut pick, mut play) = (None, None, None, None);
     while let Some(arg) = args.next() {
@@ -68,6 +68,8 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             look::install(&cc.egui_ctx);
             let mut app = app::App::default();
+            // 台本での操作が、使っている人の設定を変えないようにする
+            app.tongue = app::Tongue::kept_in(locale::file().filter(|_| !quiet));
             if let Some(root) = &root {
                 app.open(root, &cc.egui_ctx);
             }

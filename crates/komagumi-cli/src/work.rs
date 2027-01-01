@@ -11,7 +11,7 @@ use komagumi_core::manuscript::{BOOK_FILE, Language, Side, parse_book};
 use komagumi_core::press::Press;
 use komagumi_core::protect::is_locked;
 use komagumi_core::show::show;
-use komagumi_core::{Diagnostic, Error, Page, Project, Scene, arrange, starter};
+use komagumi_core::{Diagnostic, Error, Page, Project, Scene, arrange, locale, starter};
 use komagumi_render::export::{self, Export, Exported, ExportedPage};
 pub use komagumi_render::export::{EPUB_HEIGHT, EPUB_HEIGHTS, Kind, UsedFonts, complete, remember};
 use komagumi_render::tone::Tone;
@@ -259,8 +259,7 @@ pub fn location(root: &Path, path: &Path) -> Value {
     if let Ok(file) = path.strip_prefix(root) {
         out["file"] = file.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/").into();
     }
-    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().to_lowercase();
-    if kernel.contains("microsoft")
+    if locale::in_wsl()
         && let Some(windows) =
             windows_path(&full.display().to_string(), std::env::var("WSL_DISTRO_NAME").ok().as_deref())
     {

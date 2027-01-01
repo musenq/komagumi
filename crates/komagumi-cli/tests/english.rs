@@ -212,3 +212,28 @@ fn help_and_answers_are_in_english() {
     }
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn the_language_chosen_in_the_editor_is_used() {
+    let root = std::env::temp_dir().join(format!("komagumi-cli-language-{}", std::process::id()));
+    // 設定のファイルを置く場所は、OSで違う
+    let mac = cfg!(target_os = "macos");
+    let folder = if mac { root.join("Library/Application Support/komagumi") } else { root.join("komagumi") };
+    std::fs::create_dir_all(&folder).unwrap();
+    let speaks_japanese = |given: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_komagumi"));
+        command.arg("--help").env_remove("KOMAGUMI_LANG");
+        for name in ["APPDATA", "XDG_CONFIG_HOME", "HOME"] {
+            command.env(name, &root);
+        }
+        command.envs(given.map(|language| ("KOMAGUMI_LANG", language)));
+        japanese(&String::from_utf8(command.output().unwrap().stdout).unwrap())
+    };
+    for (code, expected) in [("ja", true), ("en", false)] {
+        std::fs::write(folder.join("settings.toml"), format!("language = \"{code}\"\n")).unwrap();
+        assert_eq!(speaks_japanese(None), expected, "{code}");
+        // 環境変数を優先する
+        assert!(speaks_japanese(Some("ja")) && !speaks_japanese(Some("en")));
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -21,6 +21,7 @@ mod shapes;
 mod sheet;
 mod source;
 mod spread;
+mod tongue;
 mod tools;
 
 use std::collections::BTreeMap;
@@ -53,6 +54,7 @@ use crate::making;
 use crate::moving::{self, Moving};
 use crate::worker::{Request, Worker};
 use parts::Act;
+pub use tongue::Tongue;
 
 const ERROR: Color32 = Color32::from_rgb(200, 40, 40);
 const WARNING: Color32 = Color32::from_rgb(170, 110, 0);
@@ -95,6 +97,8 @@ pub struct App {
     /// 新しく作っている作品
     making: Option<Making>,
     ime: Ime,
+    /// 画面の言葉の選び方
+    pub tongue: Tongue,
 }
 
 /// 新しい作品の名前と場所
@@ -366,7 +370,7 @@ impl App {
         match &mut self.work {
             Some(work) => {
                 let covered = self.making.is_some() || work.covered();
-                work.show(ui, &mut self.ime, window, covered);
+                work.show(ui, &mut self.ime, &mut self.tongue, window, covered);
                 work.show_export(ui.ctx(), window);
                 work.show_past(ui.ctx());
                 work.show_spread(ui.ctx());
@@ -398,6 +402,11 @@ impl App {
                         {
                             self.ask_new();
                         }
+                        ui.add_space(24.0);
+                        ui.menu_button((icon(icons::GLOBE), tongue::heading()), |ui| {
+                            // 保存できなくても、今の画面は変わっている
+                            _ = self.tongue.menu(ui);
+                        });
                     });
                 });
             }
@@ -562,7 +571,14 @@ impl Work {
     }
 
     /// `covered` は、手前に別の窓が出ていて、触れないとき
-    fn show(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>, covered: bool) {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        ime: &mut Ime,
+        tongue: &mut Tongue,
+        window: Option<&eframe::Frame>,
+        covered: bool,
+    ) {
         self.receive(ui.ctx());
         if !covered {
             self.keys(ui, ime);
@@ -596,7 +612,7 @@ impl Work {
             egui::ScrollArea::vertical()
                 .id_salt(setting)
                 .auto_shrink(false)
-                .show(ui, |ui| if setting { self.setup(ui, ime, window) } else { self.words(ui, ime, window) });
+                .show(ui, |ui| if setting { self.setup(ui, ime, tongue, window) } else { self.words(ui, ime, window) });
         });
         if self.folded {
             egui::Panel::bottom("check-folded").resizable(false).show(ui, |ui| self.results_bar(ui));
@@ -4464,5 +4480,31 @@ text = "うう"
         for name in ["Add", "Balloon", "Title", "Panel", "Image...", "Split", "Spread", "Guides", "Page 1"] {
             assert!(s.find(name).is_some(), "{name}: {:?}", s.texts);
         }
+    }
+
+    #[test]
+    fn display_language_is_switched_from_the_settings() {
+        // 切り替えが、同時に動くほかのテストに及ばないようにする
+        let _here = komagumi_core::locale::Here::speak(Language::Ja);
+        let work = testing::Work::new("tongue");
+        let source = work.0.join(BOOK_FILE);
+        let before = std::fs::read_to_string(&source).unwrap();
+        let mut s = Screen::new(&work);
+        s.push("作品設定");
+        s.push(icons::GLOBE);
+        s.push("English");
+        s.send(vec![]);
+        s.send(vec![]);
+        for name in ["Settings", "Dialogue", "Pages and panels"] {
+            assert!(s.find(name).is_some(), "{name}: {:?}", s.texts);
+        }
+        // 全部のページを読み直し、作品には触らない
+        s.until(|a| page(a, 1).fresh());
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), before);
+        s.push(icons::GLOBE);
+        s.push("日本語");
+        s.send(vec![]);
+        s.send(vec![]);
+        assert!(s.find("セリフ一覧").is_some(), "{:?}", s.texts);
     }
 }

@@ -15,7 +15,8 @@ impl Work {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_komagumi")).arg("-p").arg(&self.0).args(args).output().unwrap()
+        let mut command = Command::new(env!("CARGO_BIN_EXE_komagumi"));
+        command.env("KOMAGUMI_LANG", "ja").arg("-p").arg(&self.0).args(args).output().unwrap()
     }
 
     /// 終了コードを確かめ、標準出力のJSONを返す

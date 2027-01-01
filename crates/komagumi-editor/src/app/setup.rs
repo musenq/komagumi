@@ -454,7 +454,13 @@ impl Work {
     }
 
     /// 右の欄に、設定を出す
-    pub(super) fn setup(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>) {
+    pub(super) fn setup(
+        &mut self,
+        ui: &mut egui::Ui,
+        ime: &mut Ime,
+        tongue: &mut Tongue,
+        window: Option<&eframe::Frame>,
+    ) {
         ui.add_space(4.0);
         let mut close = false;
         ui.horizontal(|ui| {
@@ -467,6 +473,17 @@ impl Work {
             ui.label(RichText::new(name).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = tool(ui, icons::X, tr!("設定を閉じる", "Close settings"), true).clicked();
+                let menu = ui.menu_button(icon(icons::GLOBE), |ui| tongue.menu(ui));
+                menu.response.on_hover_text(tongue::heading());
+                match menu.inner {
+                    // 検査の結果のように、できあがった文を読み直す
+                    Some(Ok(true)) => self.reread_book(),
+                    Some(Err(e)) => {
+                        self.reread_book();
+                        self.notice = Some(e);
+                    }
+                    _ => {}
+                }
             });
         });
         if close {

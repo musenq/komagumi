@@ -20,7 +20,9 @@ trf!("{name}（{}ページ）", "{name} (page {})", self.selected) // 値を埋�
 - `thiserror` のエラーは `#[error("{}", trf!("…{}", "…{}", .path))]` のように書きます。`serde` の `expecting` はコンパイル時に決まるため、`manuscript.rs` の `EXPECTED` に英語を並べ、表示するときに入れ替えます
 - 表示する文がなく、日本語の文字そのものを扱うファイル（禁則や台本の読み取り）は、`english.rs` の `SKIPPED` に書いて対象から外します
 - 作品の見本やファイル名など、訳さない文には、直前の行に `// 訳さない：理由` と書きます。その文の終わりまでが対象です
-- 英語化が終わるまで、英語は環境変数 `KOMAGUMI_LANG=en` を指定したときだけ表示します
+- 表示する言語は起動時に決めます（`locale.rs` の `start`）。順番は、環境変数 `KOMAGUMI_LANG`、エディタで選んだ言語、OSの言語です。OSの言語は日本語なら日本語、それ以外は英語にします。コンテナのように言語が決まっていない（`C`）ときは英語ですが、WSLではWindowsの言語を見ます
+- エディタで選んだ言語は、使う人ごとの設定ファイルに保存し、CLIとMCPも同じものを読みます（Windowsは `%APPDATA%`、macOSは `~/Library/Application Support`、Linuxは `~/.config` の中の `komagumi/settings.toml`）。`--play` と `--shot` では保存しません
+- コマンドを動かすテストは、OSの言語に左右されないよう `KOMAGUMI_LANG` を指定します
 
 ### 画面と作品のどちらの言語に合わせるか
 
@@ -92,5 +94,5 @@ trf!("{name}（{}ページ）", "{name} (page {})", self.selected) // 値を埋�
 1. エディタ（完了）
 2. 検査とエラーの文、編集履歴、書き出し（`komagumi-core`、`komagumi-render`。完了）
 3. CLIの表示とヘルプ、MCPの説明（完了）
-4. 言語の自動選択と切り替え。OSが日本語なら日本語、それ以外は英語を初期値にし、エディタの設定でも選べるようにする
+4. 言語の自動選択と、エディタでの切り替え（完了）
 5. 原稿フォーマットの解説（`format.md`）・マニュアル・READMEの英語版。JSON Schemaの項目の説明（約170件）も `format.md` と同じ内容なので、ここで一緒に訳す。それまでは英語で使っても、`komagumi format`・`komagumi schema` とMCPの `get_format` は日本語の解説を返す
