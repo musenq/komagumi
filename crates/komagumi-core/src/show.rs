@@ -33,6 +33,9 @@ pub struct PanelView {
     /// `at` と `tail_to` の基準になる範囲
     pub frame: [f64; 4],
     pub image: Option<ImageView>,
+    /// 枠線より手前に描く絵
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutout: Option<CutoutView>,
     /// `keepout` の位置。原稿と違い、`at` と同じ基準の割合で、コマの切り抜きや `flip` を反映してある
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepout: Vec<KeepoutView>,
@@ -43,6 +46,28 @@ pub struct KeepoutView {
     pub label: String,
     /// [左, 上, 右, 下]
     pub at: [f64; 4],
+}
+
+#[derive(Debug, Serialize)]
+pub struct CutoutView {
+    pub path: String,
+    /// 今の置き方を、原稿に書くときの値
+    pub at: [f64; 2],
+    pub height: f64,
+    /// 人物を囲む範囲
+    pub rect: [f64; 4],
+    pub dpi: f64,
+    /// 絵の中に、離れて写っている人物。左から順。2人以上いるときだけ
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<PersonView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PersonView {
+    /// この人だけを使うときの `pick`
+    pub pick: [f64; 2],
+    /// 画像に対する割合 [左, 上, 右, 下]
+    pub rect: [f64; 4],
 }
 
 #[derive(Debug, Serialize)]
@@ -113,6 +138,23 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
                 size: fit.image.map(|v| v as u32),
                 visible: rect(fit.visible(&p.shape.clip, a.size), 3),
                 dpi: round(fit.dpi(), 0),
+            }),
+            cutout: p.cutout.as_ref().map(|c| {
+                let (at, height) = c.place(&p.shape.frame);
+                let written = page.panels.iter().find(|q| q.id == p.id).and_then(|q| q.cutout.as_ref());
+                let people = c
+                    .figure
+                    .pieces
+                    .iter()
+                    .map(|m| PersonView { pick: m.at.map(|v| round(v, 3)), rect: rect(m.rect, 3) });
+                CutoutView {
+                    path: written.map(|c| c.image.display().to_string()).unwrap_or_default(),
+                    at: at.map(|v| round(v, 3)),
+                    height: round(height, 3),
+                    rect: rect(c.rect, 2),
+                    dpi: round(c.fit.dpi(), 0),
+                    people: if c.figure.pieces.len() > 1 { people.collect() } else { vec![] },
+                }
             }),
             keepout: p
                 .keepout

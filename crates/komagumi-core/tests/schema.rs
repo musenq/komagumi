@@ -47,6 +47,8 @@ fn mistakes_are_refused_by_both() {
         ("at = [0.5, 0.5]", "at = [0.5, 0.5]\ntail_to = 0.5"),
         ("id = \"p1\"\n", "id = \"p1\"\nzoom = 0.5\n"),
         ("id = \"p1\"\n", "id = \"p1\"\nbleed = [\"up\"]\n"),
+        ("id = \"p1\"\n", "id = \"p1\"\ncutout = { edges = [\"top\"] }\n"),
+        ("id = \"p1\"\n", "id = \"p1\"\ncutout = { image = \"a.png\", height = 0 }\n"),
     ] {
         let source = PAGE.replacen(from, to, 1);
         assert_ne!(source, PAGE);

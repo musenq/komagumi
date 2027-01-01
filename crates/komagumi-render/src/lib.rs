@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use image::{DynamicImage, RgbaImage, imageops};
+use image::{RgbaImage, imageops};
 use komagumi_core::Scene;
 use komagumi_core::compose::outline;
+use komagumi_core::figure::{self, load};
 use komagumi_core::fit::Fit;
 use komagumi_core::font::Font;
 use komagumi_core::layout::Polygon;
@@ -130,12 +131,30 @@ pub struct Cache {
 }
 
 /// 画像のファイル。書き換わると変わる
-type Stamp = (PathBuf, u64, Option<SystemTime>);
+type Stamp = (PathBuf, u64, Option<SystemTime>, Option<[u32; 2]>);
+
+/// 描く絵。ファイルと、そのうちの1人だけを使うときの点
+#[derive(Debug, Clone, Copy)]
+struct Source<'a> {
+    path: &'a Path,
+    pick: Option<[f32; 2]>,
+}
+
+impl Source<'_> {
+    fn load(self) -> Result<RgbaImage, String> {
+        let mut image = load(self.path)?;
+        if let Some(pick) = self.pick {
+            figure::isolate(&mut image, pick);
+        }
+        Ok(image)
+    }
+}
 
 impl Cache {
-    fn part(&mut self, path: &Path, part: Part) -> Result<Arc<Pixmap>, String> {
+    fn part(&mut self, source: Source, part: Part) -> Result<Arc<Pixmap>, String> {
+        let Source { path, pick } = source;
         let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-        let stamp = (path.to_owned(), meta.len(), meta.modified().ok());
+        let stamp = (path.to_owned(), meta.len(), meta.modified().ok(), pick.map(|p| p.map(f32::to_bits)));
         // 縮めた画像で足りるときも、次に動かしたときのために、元の画像を残しておく
         if let Some((used, _)) = self.images.get_mut(&stamp) {
             *used = self.count;
@@ -148,7 +167,7 @@ impl Cache {
         let image = match self.images.get(&key.0) {
             Some((_, image)) => image.clone(),
             None => {
-                let image = Arc::new(load(path)?);
+                let image = Arc::new(source.load()?);
                 self.images.insert(key.0.clone(), (self.count, image.clone()));
                 image
             }
@@ -160,13 +179,13 @@ impl Cache {
 }
 
 pub fn render(scene: &Scene, options: Options) -> Result<Rendered, Error> {
-    draw(scene, options, |path, part| part.scale(&load(path)?).map(Arc::new))
+    draw(scene, options, |source, part| part.scale(&source.load()?).map(Arc::new))
 }
 
 /// `render` と同じ絵を、覚えてある画像を使って速く描く
 pub fn render_with(cache: &mut Cache, scene: &Scene, options: Options) -> Result<Rendered, Error> {
     cache.count += 1;
-    let drawn = draw(scene, options, |path, part| cache.part(path, part));
+    let drawn = draw(scene, options, |source, part| cache.part(source, part));
     let oldest = cache.count.saturating_sub(1);
     cache.images.retain(|_, (used, _)| *used >= oldest);
     cache.parts.retain(|_, (used, _)| *used >= oldest);
@@ -205,7 +224,7 @@ fn sheet(scene: &Scene, options: Options) -> Result<(Pixmap, Transform), Error> 
 fn draw(
     scene: &Scene,
     options: Options,
-    mut scaled: impl FnMut(&Path, Part) -> Result<Arc<Pixmap>, String>,
+    mut scaled: impl FnMut(Source, Part) -> Result<Arc<Pixmap>, String>,
 ) -> Result<Rendered, Error> {
     let (mut pixmap, to_px) = sheet(scene, options)?;
     let Tint([r, g, b]) = scene.background;
@@ -217,7 +236,7 @@ fn draw(
 }
 
 /// 画像のファイルから、必要な範囲を仕上がりの大きさで取り出す
-type Scaled<'a> = dyn FnMut(&Path, Part) -> Result<Arc<Pixmap>, String> + 'a;
+type Scaled<'a> = dyn FnMut(Source, Part) -> Result<Arc<Pixmap>, String> + 'a;
 
 /// 下から順に描く
 fn draw_items(
@@ -231,11 +250,11 @@ fn draw_items(
     let too_large = || Error::TooLarge { width: width as f32, height: height as f32 };
     for item in items {
         match item {
-            Item::Image { panel, path, clip, fit } => {
+            Item::Image { panel, path, clip, fit, pick, .. } => {
                 let fail =
                     |message: String| Error::Image { panel: panel.clone(), path: path.display().to_string(), message };
                 let part = Part::new(fit, to_px.sx);
-                let image = scaled(path, part).map_err(fail)?;
+                let image = scaled(Source { path, pick: *pick }, part).map_err(fail)?;
                 place(pixmap, &image, part, clip, fit, to_px);
             }
             // 透ける塗りでは、線と影を塗りで隠せないので、図形の外側だけに描く
@@ -404,18 +423,8 @@ impl Rendered {
 
 /// 色を使っていない画像の明るさ。色があれば `None`
 fn gray(image: &RgbaImage) -> Option<Vec<u8>> {
-    image.pixels().map(|p| (p[0] == p[1] && p[1] == p[2]).then_some(p[0])).collect()
-}
-
-fn load(path: &Path) -> Result<RgbaImage, String> {
-    use image::ImageDecoder;
-    let reader =
-        image::ImageReader::open(path).and_then(image::ImageReader::with_guessed_format).map_err(|e| e.to_string())?;
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    image.apply_orientation(orientation);
-    Ok(image.into_rgba8())
+    // 透明な所に残った色は見えない
+    image.pixels().map(|p| (p[3] == 0 || p[0] == p[1] && p[1] == p[2]).then_some(p[0])).collect()
 }
 
 /// 画像から切り出す範囲（px）と、描く倍率。範囲は、左右反転したあとの画像で測る
@@ -447,14 +456,22 @@ impl Part {
         let filter = if k < 1.0 { imageops::FilterType::Lanczos3 } else { imageops::FilterType::CatmullRom };
         // 範囲は反転したあとの画像で測ってあるので、元の画像では左右が逆になる
         let left = if flip { image.width().saturating_sub(x0 + cw) } else { x0 };
-        let mut part = imageops::resize(&*imageops::crop_imm(image, left, y0, cw, ch), tw, th, filter);
+        let mut whole = imageops::crop_imm(image, left, y0, cw, ch).to_image();
+        // 縮めてから掛けると、透明な所に残った色が、縁ににじむ
+        for p in whole.pixels_mut().filter(|p| p[3] < 255) {
+            let a = u16::from(p[3]);
+            for c in 0..3 {
+                p[c] = ((u16::from(p[c]) * a + 127) / 255) as u8;
+            }
+        }
+        let mut part = imageops::resize(&whole, tw, th, filter);
         if flip {
             imageops::flip_horizontal_in_place(&mut part);
         }
         for p in part.pixels_mut() {
-            let a = u16::from(p[3]);
+            // 縮めるときの計算で、色が濃さをわずかに超えることがある
             for c in 0..3 {
-                p[c] = ((u16::from(p[c]) * a + 127) / 255) as u8;
+                p[c] = p[c].min(p[3]);
             }
         }
         IntSize::from_wh(tw, th).and_then(|size| Pixmap::from_vec(part.into_raw(), size)).ok_or("大きすぎます".into())

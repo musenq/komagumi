@@ -19,7 +19,7 @@ use krilla::paint::{Fill, FillRule, LineJoin, LinearGradient, SpreadMethod, Stop
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 
-use crate::{Error, Rendered, glyph, gray, load};
+use crate::{Error, Rendered, Source, glyph, gray};
 
 /// 1mmの長さ（ポイント）
 const PT: f32 = 72.0 / 25.4;
@@ -41,12 +41,19 @@ const JPEG_QUALITY: u8 = 90;
 /// 白黒の絵をJPEGにするのは、大きさがこの割合より小さくなるときだけ。線のまわりのにじみを防ぐ
 const WORTH: f32 = 0.6;
 
+/// 絵のファイルと、そのうちの1人だけを使うときの点
+type Drawn = (PathBuf, Option<[u32; 2]>);
+
+fn drawn(path: &Path, pick: Option<[f32; 2]>) -> Drawn {
+    (path.to_owned(), pick.map(|p| p.map(f32::to_bits)))
+}
+
 /// PDFを組み立てる。ページを1つずつ渡すので、全ページのシーンを同時に持たなくてよい
 pub struct Pdf {
     document: Document,
     options: Options,
     /// 同じ画像とフォントは1度だけ埋め込む
-    images: HashMap<PathBuf, Image>,
+    images: HashMap<Drawn, Image>,
     fonts: HashMap<String, Font>,
 }
 
@@ -67,15 +74,13 @@ impl Pdf {
     pub fn add_page(&mut self, scene: &Scene) -> Result<(), Error> {
         // 画像とフォントを先に読み、失敗したらページを足さない
         for item in &scene.items {
-            if let Item::Image { panel, path, .. } = item
-                && !self.images.contains_key(path)
+            if let Item::Image { panel, path, pick, .. } = item
+                && !self.images.contains_key(&drawn(path, *pick))
             {
-                let image = image(path, self.options.lossless).map_err(|message| Error::Image {
-                    panel: panel.clone(),
-                    path: path.display().to_string(),
-                    message,
+                let image = image(Source { path, pick: *pick }, self.options.lossless).map_err(|message| {
+                    Error::Image { panel: panel.clone(), path: path.display().to_string(), message }
                 })?;
-                self.images.insert(path.clone(), image);
+                self.images.insert(drawn(path, *pick), image);
             }
         }
         for font in &scene.fonts.list {
@@ -103,8 +108,9 @@ impl Pdf {
         }
         for item in &scene.items {
             match item {
-                Item::Image { path, clip, fit, .. } => {
-                    let (Some(clip), Some(image)) = (path_of(&outline(&clip.0)), self.images.get(path)) else {
+                Item::Image { path, clip, fit, pick, .. } => {
+                    let image = self.images.get(&drawn(path, *pick));
+                    let (Some(clip), Some(image)) = (path_of(&outline(&clip.0)), image) else {
                         continue;
                     };
                     let [x, y] = fit.to_page([0.0, 0.0]);
@@ -288,12 +294,12 @@ fn pen(color: Color, width: f32, line_join: LineJoin) -> Stroke {
 }
 
 /// 撮影の向きの情報がないJPEGは、圧縮し直さずにそのまま埋め込む
-fn image(path: &Path, lossless: bool) -> Result<Image, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+fn image(source: Source, lossless: bool) -> Result<Image, String> {
+    let data = std::fs::read(source.path).map_err(|e| e.to_string())?;
     if image::guess_format(&data).is_ok_and(|f| f == image::ImageFormat::Jpeg) && !turned(&data) {
         return Image::from_jpeg(data.into(), true);
     }
-    let pixels = load(path)?;
+    let pixels = source.load()?;
     let (w, h) = pixels.dimensions();
     if let Some(luma) = gray(&pixels) {
         return mono(luma, &pixels, lossless);

@@ -48,6 +48,24 @@ impl Polygon {
         inside
     }
 
+    /// 辺の直線を `inset` だけ内側へ寄せ、その外側を切り落とす。へこみのない形で使う
+    fn cut(&self, line: Line, inset: f32) -> Self {
+        let far = |p: Point| beyond(line, p) + inset;
+        let mut out = Vec::new();
+        for (i, a) in self.0.iter().enumerate() {
+            let b = self.0[(i + 1) % self.0.len()];
+            let (da, db) = (far(*a), far(b));
+            if da <= 0.0 {
+                out.push(*a);
+            }
+            if (da <= 0.0) != (db <= 0.0) {
+                let t = da / (da - db);
+                out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        Self(out)
+    }
+
     /// 2つの形が重なっているか
     pub fn overlaps(&self, other: &Self) -> bool {
         let edges = |p: &Self| (0..p.0.len()).map(|i| [p.0[i], p.0[(i + 1) % p.0.len()]]).collect::<Vec<_>>();
@@ -75,8 +93,77 @@ pub struct PanelShape {
     pub frame: Polygon,
 }
 
+impl PanelShape {
+    /// 枠線を引く形の辺と、その向き。時計回り。へこんだ形は、へこみを埋めて考える
+    pub fn edges(&self) -> Vec<(Edge, Line)> {
+        const SIDES: [(Edge, Point); 4] = [
+            (Edge::Top, [0.0, -1.0]),
+            (Edge::Right, [1.0, 0.0]),
+            (Edge::Bottom, [0.0, 1.0]),
+            (Edge::Left, [-1.0, 0.0]),
+        ];
+        let corners = hull(&self.clip.0);
+        let lines: Vec<Line> = (0..corners.len()).map(|i| [corners[i], corners[(i + 1) % corners.len()]]).collect();
+        let along = |l: &Line, (_, to): &(Edge, Point)| {
+            let n = outward(*l);
+            n[0] * to[0] + n[1] * to[1]
+        };
+        // 四角は、大きく傾いていても、上下左右の辺が1つずつある
+        if lines.len() == 4 {
+            let score = |k: usize| (0..4).map(|i| along(&lines[i], &SIDES[(i + k) % 4])).sum::<f32>();
+            let turn = (0..4).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or_default();
+            return lines.into_iter().enumerate().map(|(i, l)| (SIDES[(i + turn) % 4].0, l)).collect();
+        }
+        let side = |l: &Line| SIDES.iter().max_by(|a, b| along(l, a).total_cmp(&along(l, b))).map(|s| s.0);
+        lines.into_iter().filter_map(|l| Some((side(&l)?, l))).collect()
+    }
+
+    /// `open` の辺の外へも広げた形。ほかの辺は `inset`（mm）だけ内側で切る。`within` は広げる限り [左, 上, 右, 下]
+    pub fn opened(&self, open: &[Edge], inset: f32, [l, t, r, b]: [f32; 4]) -> Polygon {
+        let whole = Polygon(vec![[l, t], [r, t], [r, b], [l, b]]);
+        let closed = self.edges().into_iter().filter(|(e, _)| !open.contains(e));
+        closed.fold(whole, |shape, (_, line)| shape.cut(line, inset))
+    }
+}
+
 /// 2点を通る直線
 pub type Line = [Point; 2];
+
+/// 時計回りの形の辺から、外へ向かう長さ1の向き
+fn outward([a, b]: Line) -> Point {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dy).max(f32::EPSILON);
+    [dy / len, -dx / len]
+}
+
+/// 時計回りの形の辺から、点がどれだけ外にあるか（mm）。内側なら負
+pub fn beyond(line: Line, p: Point) -> f32 {
+    let n = outward(line);
+    (p[0] - line[0][0]) * n[0] + (p[1] - line[0][1]) * n[1]
+}
+
+/// 点を全部囲む、へこみのない形。時計回り
+fn hull(points: &[Point]) -> Vec<Point> {
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let half = |points: &mut dyn Iterator<Item = Point>| {
+        let mut out: Vec<Point> = Vec::new();
+        for p in points {
+            // 曲がらない点と、内側へ曲がる点は要らない
+            while let [.., a, b] = out[..]
+                && (b[0] - a[0]) * (p[1] - b[1]) - (b[1] - a[1]) * (p[0] - b[0]) <= 1e-4
+            {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+        out
+    };
+    let mut out = half(&mut sorted.iter().copied());
+    out.extend(half(&mut sorted.iter().rev().copied()));
+    out
+}
 
 /// 動かせるコマの境界
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +449,32 @@ mod tests {
         assert_ne!(plain["p1"].clip, bled["p1"].clip);
         assert_eq!(plain["p1"].frame, bled["p1"].frame);
         assert_eq!(plain["p1"].frame, plain["p1"].clip);
+    }
+
+    #[test]
+    fn opened_edges_let_things_out_and_the_others_stop_them() {
+        let row =
+            "{ height = 1, panels = [\"p1\", \"p2\"], slant = 30, lean = [40] }, { height = 1, panels = [\"p3\"] }";
+        let p = build("", row, "").0;
+        let shape = &p["p2"];
+        let names: Vec<_> = shape.edges().iter().map(|e| e.0).collect();
+        assert_eq!(names.iter().collect::<std::collections::HashSet<_>>().len(), 4, "{names:?}");
+        let [l, t, r, b] = shape.frame.bounds();
+        let page = [-5.0, -5.0, 187.0, 262.0];
+        let middle = [(l + r) / 2.0, (t + b) / 2.0];
+        let closed = shape.opened(&[], 0.4, page);
+        assert!(
+            closed.contains(middle) && !closed.contains([middle[0], t + 0.2]) && closed.contains([middle[0], t + 0.6])
+        );
+        let up = shape.opened(&[Edge::Top], 0.4, page);
+        assert!(up.contains([middle[0], 0.0]) && !up.contains([l - 1.0, 0.0]) && !up.contains([middle[0], b + 5.0]));
+        let all = shape.opened(&[Edge::Top, Edge::Bottom, Edge::Left, Edge::Right], 0.4, page);
+        assert_eq!(all.bounds(), page);
+        // 頂点をどこから書いても、へこんでいても、辺の向きは変わらない
+        let turned = Polygon(vec![[100.0, 0.0], [100.0, 50.0], [50.0, 30.0], [0.0, 50.0], [0.0, 0.0]]);
+        let turned = PanelShape { clip: turned.clone(), frame: turned };
+        let up = turned.opened(&[Edge::Top], 0.0, page);
+        assert!(up.contains([50.0, -4.0]) && !up.contains([50.0, 55.0]) && !up.contains([-2.0, 20.0]));
     }
 
     #[test]

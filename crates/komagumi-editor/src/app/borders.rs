@@ -2,6 +2,7 @@
 
 use super::parts::slider;
 use super::*;
+use crate::look::{icon, icons};
 
 /// つまみで選べる角度（度）と空白（mm）の上限
 const MAX_ANGLE: f32 = 45.0;
@@ -52,8 +53,11 @@ impl Work {
             Some([left, right]) => ("コマの境界", format!("{left} と {right} の間")),
             None => ("段の境界", format!("{}段目と{}段目の間", place.0 + 1, place.0 + 2)),
         };
-        ui.label(RichText::new(name).strong());
-        ui.label(format!("{}ページ {between}", self.selected));
+        ui.horizontal(|ui| {
+            ui.label(icon(icons::COLUMNS).color(PICKED));
+            ui.label(RichText::new(name).strong());
+            ui.label(format!("{}ページ {between}", self.selected));
+        });
         ui.add_space(6.0);
 
         let mut angle = (border.tilt / border.span).atan().to_degrees();

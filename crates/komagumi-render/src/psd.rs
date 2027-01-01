@@ -1,15 +1,14 @@
 //! シーンを、レイヤーを分けたPSDにする。ほかのお絵描きソフトで仕上げの加筆をするときに使う。
 //!
-//! 文字も絵として入れる。下から、紙、コマの絵、枠線、フキダシと文字、ページ番号の順に重ねると、PNGと同じ見た目になる。
+//! 文字も絵として入れる。下から、紙、コマの絵、枠線、飛び出す絵、フキダシと文字、ページ番号の順に重ねると、PNGと同じ見た目になる。
 
 use std::ops::Range;
-use std::path::PathBuf;
 
 use komagumi_core::Scene;
 use komagumi_core::scene::{Color, Item, Part};
 use tiny_skia::Pixmap;
 
-use crate::{Area, Error, Options, draw_items, load, render, sheet};
+use crate::{Area, Error, Options, Source, draw_items, render, sheet};
 
 /// PSDに書ける、1辺の長さの上限（px）
 const LONGEST: u32 = 30_000;
@@ -172,6 +171,7 @@ fn layer_info(out: &mut Vec<u8>, layers: &[Layer]) -> Result<(), Error> {
 #[derive(PartialEq)]
 enum Kind<'a> {
     Image(&'a str),
+    Cutout(&'a str),
     Shape(&'a Part),
     Text(&'a Part),
 }
@@ -181,6 +181,7 @@ impl Kind<'_> {
     fn folder(&self) -> Option<&'static str> {
         match self {
             Self::Image(_) => Some("コマの絵"),
+            Self::Cutout(_) => Some("飛び出す絵"),
             Self::Shape(Part::Balloon(_)) | Self::Text(Part::Balloon(_)) => Some("フキダシと文字"),
             _ => None,
         }
@@ -189,6 +190,7 @@ impl Kind<'_> {
     fn name(&self) -> String {
         match self {
             Self::Image(id) => format!("{id} 絵"),
+            Self::Cutout(id) => format!("{id} 飛び出す絵"),
             Self::Shape(Part::Balloon(id)) => format!("{id} フキダシ"),
             Self::Text(Part::Balloon(id)) => format!("{id} 文字"),
             Self::Shape(Part::Border) | Self::Text(Part::Border) => "枠線".into(),
@@ -200,6 +202,7 @@ impl Kind<'_> {
 
 fn kind(item: &Item) -> Kind<'_> {
     match item {
+        Item::Image { panel, cutout: true, .. } => Kind::Cutout(panel),
         Item::Image { panel, .. } => Kind::Image(panel),
         Item::Shapes { part, .. } => Kind::Shape(part),
         Item::Glyphs { part, .. } => Kind::Text(part),
@@ -212,10 +215,7 @@ fn layers(scene: &Scene, options: Options) -> Result<Vec<Layer>, Error> {
     pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
     let mut out = vec![Layer::Picture(cut("紙".into(), &pixmap))];
     let mut open = None;
-    let mut scaled = |path: &std::path::Path, part: crate::Part| {
-        let image = load(&PathBuf::from(path))?;
-        part.scale(&image).map(std::sync::Arc::new)
-    };
+    let mut scaled = |source: Source, part: crate::Part| part.scale(&source.load()?).map(std::sync::Arc::new);
     for items in scene.items.chunk_by(|a, b| kind(a) == kind(b)) {
         let kind = kind(&items[0]);
         if open != kind.folder() {

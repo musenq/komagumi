@@ -37,6 +37,10 @@ pub enum Rule {
     KeepoutCut,
     /// 見せたい範囲をフキダシが隠す
     CoversKeepout,
+    /// 飛び出す絵の背景が透明でない
+    CutoutOpaque,
+    /// 飛び出した所が、飛び出してよい辺に入れていない辺の延長で切れる
+    CutoutCut,
     /// 画像が粗い
     LowResolution,
     /// フキダシの位置と読む順が合わない
@@ -85,6 +89,8 @@ impl Rule {
             Self::FocusStopped => "focus-stopped",
             Self::KeepoutCut => "keepout-cut",
             Self::CoversKeepout => "covers-keepout",
+            Self::CutoutOpaque => "cutout-opaque",
+            Self::CutoutCut => "cutout-cut",
             Self::LowResolution => "low-resolution",
             Self::ReadingOrder => "reading-order",
             Self::TextTooSmall => "text-too-small",
@@ -147,6 +153,8 @@ mod tests {
             Rule::TailCrossesBalloon,
             Rule::BalloonNearEdge,
             Rule::FontChanged,
+            Rule::CutoutOpaque,
+            Rule::CutoutCut,
         ] {
             assert_eq!(serde_json::to_value(rule).unwrap(), rule.name());
         }

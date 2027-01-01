@@ -348,7 +348,8 @@ fn load(
 ) -> PageView {
     let source = project.page_source(number);
     if let Ok(page) = source.as_ref().map_err(drop).and_then(|s| project.parse_page(number, s).map_err(drop)) {
-        known.files = page.panels.iter().filter_map(|p| Some(project.root.join(p.image.as_ref()?))).collect();
+        let images = page.panels.iter().flat_map(|p| p.image.iter().chain(p.cutout.iter().map(|c| &c.image)));
+        known.files = images.map(|i| project.root.join(i)).collect();
     }
     // 描いている間に変わったファイルは、次に調べたときに気づけるよう、描く前の値を覚える
     known.stamp = page_stamp(project, source.as_deref().ok(), &known.files);
@@ -404,11 +405,12 @@ fn draw(
 fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
     let panels = a.panels.iter().map(|p| {
         let image = p.image.as_ref().map(|(path, fit)| (file_stamp(path), *fit));
+        let cutout = p.cutout.as_ref().map(|c| (file_stamp(&c.path), c.fit, &c.clip, c.pick));
         Mark {
             target: p.id.clone(),
             rect: p.shape.clip.bounds(),
             text: None,
-            look: hash(&format!("{:?}", (&p.shape.clip, p.border, image))),
+            look: hash(&format!("{:?}", (&p.shape.clip, p.border, image, cutout))),
         }
     });
     let balloons = a.balloons.iter().map(|b| {

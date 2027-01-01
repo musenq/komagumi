@@ -258,6 +258,28 @@ fn images_land_in_the_same_place() {
     assert!(worst < SAME, "明るさが最大{worst}違います");
 }
 
+/// 枠から飛び出す絵。2人のうち1人だけを、左右反転して使う
+#[test]
+fn figures_out_of_their_frames_look_the_same() {
+    let mut project = sample();
+    project.root = std::env::temp_dir().join(format!("komagumi-pdf-cutout-{}", std::process::id()));
+    std::fs::create_dir_all(&project.root).unwrap();
+    let two = |x: u32, y: u32| {
+        let on = (20..140).contains(&x) && y > 30 || (200..280).contains(&x) && y > 90;
+        image::Rgba([(y / 2) as u8, 120, 60, if on { 255 } else { 0 }])
+    };
+    image::RgbaImage::from_fn(300, 400, two).save(project.root.join("c.png")).unwrap();
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"], slant = 20 }, { height = 2, panels = [\"p2\"] }]\n\
+                  [[panel]]\nid = \"p1\"\n[[panel]]\nid = \"p2\"\n\
+                  cutout = { image = \"c.png\", edges = [\"top\"], at = [0.1, 0.4], pick = [0.8, 0.8], flip = true }\n";
+    let scene = compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+    pdf.add_page(&scene).unwrap();
+    let worst = difference(&pdf.finish().unwrap(), &[scene]);
+    std::fs::remove_dir_all(&project.root).unwrap();
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+}
+
 /// 写真のような絵はJPEGにして小さくし、見た目は変えない。小さくならない線画と、`lossless` のときはそのまま
 #[test]
 fn large_images_are_made_smaller() {

@@ -434,6 +434,10 @@ fn print_view(v: &PageView) {
             Some(i) => println!(" {}（約{}dpi）", i.path, i.dpi),
             None => println!(" 画像なし"),
         }
+        if let Some(c) = &p.cutout {
+            let [x, y] = c.at;
+            println!("  飛び出す人物 {} 中心[{x:.2}, {y:.2}] 高さ{:.2}（約{}dpi）", c.path, c.height, c.dpi);
+        }
         v.balloons.iter().filter(|b| b.panel == p.id).for_each(print_balloon);
     }
     let mut rest = v.balloons.iter().filter(|b| v.panels.iter().all(|p| p.id != b.panel)).peekable();

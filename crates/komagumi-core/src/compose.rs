@@ -1,14 +1,17 @@
 //! 原稿1ページの配置を決め、シーンを作る。検査と `show` も、ここで決めた配置を使う。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::balloon::{Form, Spot, Toward};
 use crate::diagnostic::{Diagnostic, Rule};
+use crate::figure::{self, Figure};
 use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point, Polygon};
 use crate::manuscript::{
-    FacePart, HEADER, NumberPosition, NumberSetup, Shape, Side, Style, TailTo, TextColor, WHOLE_PAGE, inside,
+    Cutout, Edge, FacePart, HEADER, Keepout, NumberPosition, NumberSetup, Shape, Side, Style, TailTo, TextColor,
+    WHOLE_PAGE, inside,
 };
 use crate::scene::{Color, Glyph, Gradient, Item, Part, Scene, Segment, Shadow, flatten};
 use crate::text::{Block, Face, Setting, Wrap, typeset};
@@ -24,14 +27,48 @@ const INNER_LINE: f32 = 0.6;
 /// フラッシュの線の太さ（フキダシの線の太さに対する割合）
 const RAY: f32 = 1.3;
 
+/// 飛び出す絵を広げてよい、紙の外の幅（mm）。塗り足しのほかに足す
+const BEYOND: f32 = 2.0;
+/// 縦横比がこれより違わなければ、飛び出す絵をコマの絵に重ねる
+pub(crate) const SAME_RATIO: f32 = 0.01;
+
+/// 置き終わった、飛び出す絵
+pub struct PlacedCutout {
+    pub path: PathBuf,
+    /// この点につながった所だけを使う（絵に対する割合）
+    pub pick: Option<Point>,
+    pub fit: Fit,
+    /// 描く範囲。見える所がなければ、頂点がない
+    pub clip: Polygon,
+    pub figure: Arc<Figure>,
+    /// 人物を囲む範囲 [左, 上, 右, 下]。切れる所も含む
+    pub rect: [f32; 4],
+}
+
+impl PlacedCutout {
+    /// 原稿に書く `at` と `height`
+    pub fn place(&self, frame: &Polygon) -> (Point, f32) {
+        let ([l, t, r, b], [_, top, _, bottom]) = (self.rect, frame.bounds());
+        (frame.ratio([(l + r) / 2.0, (t + b) / 2.0]), (b - t) / (bottom - top))
+    }
+
+    /// ページ上の位置に、人物が見えているか
+    pub fn covers(&self, p: Point) -> bool {
+        self.clip.contains(p) && self.figure.covers(self.fit.to_image(p))
+    }
+}
+
 /// 置き終わったコマ
 pub struct PlacedPanel {
     pub id: String,
     pub shape: PanelShape,
     pub border: bool,
     pub image: Option<(PathBuf, Fit)>,
+    pub cutout: Option<PlacedCutout>,
     /// 見せたい範囲の名前と、ページ上の位置 [左, 上, 右, 下]
     pub keepout: Vec<(String, [f32; 4])>,
+    /// `keepout` のうち、コマの絵のもの。残りは飛び出す絵のもの
+    pub behind: usize,
 }
 
 /// 文字の色と飾り
@@ -121,6 +158,8 @@ pub struct PlacedBalloon {
     pub tip: Option<Point>,
     /// しっぽの先を名前で書いたときの相手
     pub toward: Option<Toward>,
+    /// しっぽの先を置いてよい範囲
+    pub room: Polygon,
     /// つなぐ相手のID
     pub connect_to: Option<String>,
 }
@@ -238,37 +277,43 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
     let mut fonts = Fonts::default();
     let mut shapes = layout::panels(page, setup, &mut diagnostics);
 
+    let [w, h] = setup.size;
     let mut panels = Vec::new();
     for p in &page.panels {
         let Some(shape) = shapes.remove(&p.id) else { continue };
-        let mut image = None;
-        if let Some(relative) = &p.image {
-            let path = project.root.join(relative);
-            // 原稿を書き換えるだけで、関係のない場所のファイルが読まれないようにする
-            match image_size(&path) {
-                _ if !inside(relative) => diagnostics.push(Diagnostic::new(
-                    Rule::ImageUnreadable,
-                    &p.id,
-                    format!("画像 {} は作品フォルダの外にあります", relative.display()),
-                    "画像を作品フォルダの中にコピーして、そこからの相対パスを書いてください",
-                )),
-                Ok(size) => image = Some((path, Fit::new(size, &shape.clip, p.focus, p.zoom, p.flip))),
-                Err(e) => diagnostics.push(Diagnostic::new(
-                    Rule::ImageUnreadable,
-                    &p.id,
-                    format!("画像 {} を読み込めません（{e}）", relative.display()),
-                    "作品フォルダからの相対パスと、形式（PNG、JPEG、WebP）を確かめてください",
-                )),
+        let mut found = |relative: &PathBuf| match find_image(project, &p.id, relative) {
+            Ok(found) => Some(found),
+            Err(problem) => {
+                diagnostics.push(*problem);
+                None
             }
-        }
-        let keepout = match &image {
-            Some((_, fit)) => p.keepout.iter().map(|k| (k.label.clone(), fit.rect_to_page(k.rect))).collect(),
-            None => vec![],
         };
-        panels.push(PlacedPanel { id: p.id.clone(), shape, border: p.border, image, keepout });
+        let image = p.image.as_ref().and_then(&mut found);
+        let image = image.map(|(path, size)| (path, Fit::new(size, &shape.clip, p.focus, p.zoom, p.flip)));
+        let cutout = p.cutout.as_ref().and_then(|c| Some((c, found(&c.image)?.0)));
+        let cutout = cutout.and_then(|(c, path)| {
+            let border = if p.border { setup.border } else { 0.0 };
+            let clip = reach(&shape, &c.edges, border, setup.size, setup.bleed);
+            let behind = image.as_ref().map(|(_, fit)| *fit);
+            match figure::read(&path, c.pick) {
+                Ok(figure) => Some(cut_out(c, path, figure, &shape.frame, clip, behind)),
+                Err(e) => {
+                    diagnostics.push(unreadable(&p.id, &c.image, &e));
+                    None
+                }
+            }
+        });
+        let places = |all: &[Keepout], fit: &Fit| -> Vec<_> {
+            all.iter().map(|k| (k.label.clone(), fit.rect_to_page(k.rect))).collect()
+        };
+        let mut keepout = image.as_ref().map(|(_, fit)| places(&p.keepout, fit)).unwrap_or_default();
+        let behind = keepout.len();
+        if let (Some(c), Some(placed)) = (&p.cutout, &cutout) {
+            keepout.extend(places(&c.keepout, &placed.fit));
+        }
+        panels.push(PlacedPanel { id: p.id.clone(), shape, border: p.border, image, cutout, keepout, behind });
     }
 
-    let [w, h] = setup.size;
     let area = |[l, t, r, b]: [f32; 4]| {
         let shape = Polygon(vec![[l, t], [r, t], [r, b], [l, b]]);
         PanelShape { clip: shape.clone(), frame: shape }
@@ -324,16 +369,23 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             }
         };
         let center = base.frame.at(b.at);
+        let mut room = base.clip.clone();
         let toward = match &b.tail_to {
             Some(TailTo::Keepout(label)) => {
-                let found = panel.and_then(|p| p.keepout.iter().find(|(l, _)| l == label));
-                found.map(|(_, rect)| Toward { rect: *rect, gap: b.tail_gap })
+                let found = panel.and_then(|p| p.keepout.iter().position(|(l, _)| l == label).map(|i| (p, i)));
+                found.map(|(p, i)| {
+                    // 飛び出した顔には、枠の外まで伸ばす
+                    if let Some(c) = p.cutout.as_ref().filter(|_| i >= p.behind) {
+                        room = c.clip.clone();
+                    }
+                    Toward { rect: p.keepout[i].1, gap: b.tail_gap }
+                })
             }
             _ => None,
         };
         let tip = match b.tail_to {
             Some(TailTo::At(t)) => Some(base.frame.at(t)),
-            _ => toward.map(|to| balloon::tip_before(form, center, radius, to, &base.clip)),
+            _ => toward.map(|to| balloon::tip_before(form, center, radius, to, &room)),
         };
         balloons.push(PlacedBalloon {
             id: b.id.clone(),
@@ -347,6 +399,7 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             skin: Skin::new(style, line),
             tip,
             toward,
+            room,
             connect_to: b.connect_to.clone(),
         });
     }
@@ -377,6 +430,74 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
     // エラーを先に。同じ重さの中では、見つけた順のまま
     arrangement.diagnostics.sort_by_key(|d| d.severity);
     Ok(arrangement)
+}
+
+fn unreadable(panel: &str, relative: &Path, reason: &str) -> Diagnostic {
+    Diagnostic::new(
+        Rule::ImageUnreadable,
+        panel,
+        format!("画像 {} を読み込めません（{reason}）", relative.display()),
+        "作品フォルダからの相対パスと、形式（PNG、JPEG、WebP）を確かめてください",
+    )
+}
+
+/// 絵のファイルの場所と寸法
+fn find_image(
+    project: &Project,
+    panel: &str,
+    relative: &Path,
+) -> std::result::Result<(PathBuf, Point), Box<Diagnostic>> {
+    // 原稿を書き換えるだけで、関係のない場所のファイルが読まれないようにする
+    if !inside(relative) {
+        return Err(Box::new(Diagnostic::new(
+            Rule::ImageUnreadable,
+            panel,
+            format!("画像 {} は作品フォルダの外にあります", relative.display()),
+            "画像を作品フォルダの中にコピーして、そこからの相対パスを書いてください",
+        )));
+    }
+    let path = project.root.join(relative);
+    let size = image_size(&path).map_err(|e| unreadable(panel, relative, &e))?;
+    Ok((path, size))
+}
+
+/// 飛び出す絵を描いてよい範囲
+pub(crate) fn reach(shape: &PanelShape, edges: &[Edge], border: f32, [w, h]: [f32; 2], bleed: f32) -> Polygon {
+    let outer = bleed + BEYOND;
+    // 枠線の内側の半分を、絵で隠さない
+    shape.opened(edges, border / 2.0, [-outer, -outer, w + outer, h + outer])
+}
+
+/// 飛び出す絵を置く。`behind` は、コマの絵の置き方
+fn cut_out(
+    c: &Cutout,
+    path: PathBuf,
+    figure: Arc<Figure>,
+    frame: &Polygon,
+    clip: Polygon,
+    behind: Option<Fit>,
+) -> PlacedCutout {
+    let size = figure.size;
+    let together = behind.filter(|b| {
+        let ratio = (b.image[0] / b.image[1]) / (size[0] / size[1]);
+        c.at.is_none() && c.height.is_none() && (ratio - 1.0).abs() < SAME_RATIO
+    });
+    let fit = match together {
+        Some(b) => Fit::placed(size, b.origin(), b.scale * b.image[0] / size[0], b.flip != c.flip, &clip),
+        None => {
+            let [l, t, r, b] = figure.rect;
+            let [_, top, _, bottom] = frame.bounds();
+            let scale = c.height.unwrap_or(1.0) * (bottom - top) / (b - t);
+            let middle = [(l + r) / 2.0, (t + b) / 2.0];
+            let middle = [if c.flip { size[0] - middle[0] } else { middle[0] }, middle[1]];
+            let center = frame.at(c.at.unwrap_or([0.5, 0.5]));
+            Fit::placed(size, [0, 1].map(|i| center[i] - middle[i] * scale), scale, c.flip, &clip)
+        }
+    };
+    let [l, t, r, b] = figure.rect;
+    let rect = fit.rect_to_page([l / size[0], t / size[1], (r - l) / size[0], (b - t) / size[1]]);
+    let clip = if fit.view.iter().all(|v| *v > 0.0) { clip } else { Polygon(vec![]) };
+    PlacedCutout { path, pick: c.pick, fit, clip, figure, rect }
 }
 
 /// ページ番号を、下の余白の真ん中の高さに置く
@@ -464,7 +585,8 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     let mut items = Vec::new();
     for p in &a.panels {
         if let Some((path, fit)) = &p.image {
-            items.push(Item::Image { panel: p.id.clone(), path: path.clone(), clip: p.shape.clip.clone(), fit: *fit });
+            let (path, clip) = (path.clone(), p.shape.clip.clone());
+            items.push(Item::Image { panel: p.id.clone(), path, clip, fit: *fit, cutout: false, pick: None });
         }
     }
     let borders: Vec<_> = a.panels.iter().filter(|p| p.border).map(|p| outline(&p.shape.clip.0)).collect();
@@ -477,6 +599,12 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
             opacity: 1.0,
             shadow: None,
         });
+    }
+    for p in &a.panels {
+        if let Some(c) = p.cutout.as_ref().filter(|c| !c.clip.0.is_empty()) {
+            let (path, clip) = (c.path.clone(), c.clip.clone());
+            items.push(Item::Image { panel: p.id.clone(), path, clip, fit: c.fit, cutout: true, pick: c.pick });
+        }
     }
     items.extend(marks.under);
     for (i, b) in a.balloons.iter().enumerate() {

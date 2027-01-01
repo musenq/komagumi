@@ -29,6 +29,14 @@ impl Work {
         self
     }
 
+    /// 透明な中に、人物の代わりの四角 [左, 上, 右, 下] を置いた画像を作る
+    fn figure(self, name: &str, [w, h]: [u32; 2], [l, t, r, b]: [u32; 4]) -> Self {
+        let solid = |x, y| (l..r).contains(&x) && (t..b).contains(&y);
+        let draw = |x, y| image::Rgba([200, 90, 60, if solid(x, y) { 255 } else { 0 }]);
+        image::RgbaImage::from_fn(w, h, draw).save(self.root.join(name)).unwrap();
+        self
+    }
+
     fn project(&self) -> Project {
         Project { root: self.root.clone(), book: parse_book(self.book, "komagumi.toml").unwrap() }
     }
@@ -598,4 +606,96 @@ fn changed_fonts_are_reported_until_they_are_recorded_again() {
 
     std::fs::write(work.root.join(LOCK_FILE), "壊れた").unwrap();
     work.only(Rule::FontChanged, &source);
+}
+
+/// 上の段に顔のあるコマ、下の段に人物の飛び出すコマ
+fn popping(cutout: &str) -> String {
+    format!(
+        "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}, {{ height = 1, panels = [\"p2\"] }}]\n\
+         [[panel]]\nid = \"p1\"\nimage = \"a.png\"\nkeepout = [{{ label = \"顔\", rect = [0.4, 0.55, 0.2, 0.3] }}]\n\
+         [[panel]]\nid = \"p2\"\n# 手前の人\ncutout = {{ image = \"c.png\", {cutout} }}\n"
+    )
+}
+
+#[test]
+fn a_figure_can_come_out_of_its_frame() {
+    let work = Work::new("cutout").image(3000, 2200).figure("c.png", [2400, 3000], [600, 300, 1800, 2900]);
+    let project = work.project();
+    let placed = |source: &str| {
+        let a = arrange(&project, &project.parse_page(1, source).unwrap()).unwrap();
+        let p = a.panel("p2").unwrap();
+        let c = p.cutout.as_ref().unwrap();
+        (c.rect, c.clip.bounds(), p.shape.frame.bounds())
+    };
+    // 透明な余白を除いた人物の大きさと中心で置く
+    let out = popping("edges = [\"top\"], at = [0.2, 0.4], height = 1.2");
+    assert_eq!(work.check(&out), []);
+    let (rect, clip, frame) = placed(&out);
+    let (w, h) = (frame[2] - frame[0], frame[3] - frame[1]);
+    assert!((rect[3] - rect[1] - h * 1.2).abs() < 0.1, "{rect:?} {frame:?}");
+    assert!(((rect[0] + rect[2]) / 2.0 - frame[0] - w * 0.2).abs() < 0.1);
+    assert!(clip[1] < 0.0 && rect[1] < frame[1]);
+    // 閉じた辺では、枠線の内側で止まる
+    assert!((frame[3] - 0.4 - clip[3]).abs() < 0.01, "{clip:?} {frame:?}");
+
+    // 枠線、飛び出す絵の順に描く
+    let scene = compose(&project, &project.parse_page(1, &out).unwrap()).unwrap();
+    let order: Vec<_> = scene.items.iter().map(|i| matches!(i, Item::Image { cutout: true, .. })).collect();
+    assert_eq!(order, [false, false, true]);
+
+    // 隣のコマの顔を隠したら、飛び出すのをやめる案を出す
+    let d = work.fixed(Rule::CoversKeepout, &popping("edges = [\"top\"], at = [0.5, 0.2], height = 1.2"));
+    assert!(d.target == "p2" && d.message.contains("「p1」") && d.message.contains("「顔」"), "{d:?}");
+}
+
+#[test]
+fn cutouts_that_look_wrong_are_reported() {
+    let work = Work::new("cutout-wrong").image(3000, 2200).figure("c.png", [2400, 2400], [100, 300, 2300, 2300]);
+    // 上へ出た所が、左の辺の延長で切れる
+    let d = work.fixed(Rule::CutoutCut, &popping("edges = [\"top\"], at = [0.05, 0.4], height = 1.0"));
+    assert!(d.message.contains("left"), "{d:?}");
+    // 枠の中で切れるのは、普通のこと
+    assert_eq!(work.check(&popping("at = [0.05, 0.4], height = 1.0")), []);
+    work.fixed(Rule::LowResolution, &popping("height = 3.0"));
+    let d = work.only(
+        Rule::KeepoutCut,
+        &popping("at = [0.5, 0.2], height = 0.8, keepout = [{ label = \"手\", rect = [0.4, 0.13, 0.2, 0.2] }]"),
+    );
+    assert!(d.message.contains("「手」"));
+
+    // 切り抜いていない絵、読めない絵、作品の外の絵
+    work.only(Rule::CutoutOpaque, &popping("edges = [\"top\"]").replace("c.png", "a.png"));
+    work.only(Rule::ImageUnreadable, &popping("edges = [\"top\"]").replace("c.png", "no.png"));
+    work.only(Rule::ImageUnreadable, &popping("edges = [\"top\"]").replace("c.png", "../c.png"));
+}
+
+#[test]
+fn a_tail_reaches_a_face_outside_the_frame() {
+    let work = Work::new("cutout-tail").image(3000, 2200).figure("c.png", [2400, 3000], [600, 300, 1800, 2900]);
+    let face = "keepout = [{ label = \"少年\", rect = [0.35, 0.1, 0.3, 0.2] }]";
+    let source = popping(&format!("edges = [\"top\"], at = [0.2, 0.3], height = 1.0, {face}"))
+        + "[[balloon]]\nid = \"b1\"\npanel = \"p2\"\nat = [0.8, -0.1]\ntail_to = \"少年\"\ntext = \"やあ\"\n";
+    assert_eq!(work.check(&source), []);
+    let view = show(&work.project(), 1, &source).unwrap();
+    let (tip, frame) = (view.balloons[0].tail_tip.unwrap(), view.panels[1].frame);
+    assert!(tip[1] < frame[1], "枠の上まで伸びる: {tip:?} {frame:?}");
+    let cutout = view.panels[1].cutout.as_ref().unwrap();
+    assert!(cutout.at == [0.2, 0.3] && cutout.height == 1.0 && cutout.people.is_empty(), "{cutout:?}");
+    // 顔をフキダシで隠したら、ほかの顔と同じように知らせる
+    work.fixed(Rule::CoversKeepout, &source.replace("at = [0.8, -0.1]", "at = [0.25, 0.0]"));
+}
+
+#[test]
+fn a_cutout_made_from_the_same_picture_lies_exactly_on_it() {
+    let work = Work::new("cutout-same").image(3000, 2400).figure("c.png", [1500, 1200], [500, 100, 900, 1100]);
+    let source = popping("edges = [\"top\"]")
+        .replace("# 手前の人", "image = \"a.png\"\nfocus = [0.3, 0.6]\nzoom = 1.4\nflip = true");
+    let project = work.project();
+    let a = arrange(&project, &project.parse_page(1, &source).unwrap()).unwrap();
+    let p = a.panel("p2").unwrap();
+    let (image, cutout) = (p.image.as_ref().unwrap().1, p.cutout.as_ref().unwrap());
+    for at in [[0.0, 0.0], [0.4, 0.7], [1.0, 1.0]] {
+        let (a, b) = (image.to_page(at), cutout.fit.to_page(at));
+        assert!((a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01, "{a:?} {b:?}");
+    }
 }

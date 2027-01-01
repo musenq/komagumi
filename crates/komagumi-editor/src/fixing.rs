@@ -4,6 +4,7 @@ use std::path::Path;
 
 use komagumi_core::Project;
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request};
+use serde_json::Value;
 
 /// ボタンに出す言葉。何がどう変わるかを、原稿の書き方を知らなくても分かるように書く
 pub fn label(edit: &Edit) -> String {
@@ -25,11 +26,31 @@ pub fn label(edit: &Edit) -> String {
             ("tail_to", _) => "のしっぽの先を動かす".into(),
             ("focus", _) => "の絵の見せる位置を動かす".into(),
             ("zoom", _) => format!("の絵の拡大率を {value} にする"),
+            ("cutout", _) => figure(value),
             ("bleed", _) => "の、断ち切りにできない辺を外す".into(),
             _ => format!("の {key} を {value} にする"),
         })
         .collect();
     format!("{target} {}", parts.join("、"))
+}
+
+/// 枠から飛び出す人物の置き方
+fn figure(value: &Value) -> String {
+    let edges = value["edges"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let names: Vec<_> = edges
+        .iter()
+        .map(|e| match e.as_str() {
+            Some("top") => "上",
+            Some("bottom") => "下",
+            Some("left") => "左",
+            _ => "右",
+        })
+        .collect();
+    let height = value["height"].as_f64().map(|h| format!("、高さを {:.0}%", h * 100.0)).unwrap_or_default();
+    match &names[..] {
+        [] => format!("の人物を、枠の中だけに描く{}", height.replace("高さを", "高さは")),
+        names => format!("の人物が飛び出す辺を {}{height} にする", names.join("と")),
+    }
 }
 
 /// `version` のときに出た候補を使う。そのあとで原稿が変わっていたら断る
@@ -59,6 +80,11 @@ mod tests {
             (json!({"op": "set", "target": "b1", "font_scale": 0.85}), "b1 の文字の倍率を 0.85 にする"),
             (json!({"op": "set", "target": "b1", "tail_to": null}), "b1 のしっぽを消す"),
             (json!({"op": "set", "target": "b1", "tail_to": [0.1, 0.2]}), "b1 のしっぽの先を動かす"),
+            (
+                json!({"op": "set", "target": "p1", "cutout": {"image": "a.png", "edges": ["top", "left"], "height": 1.5}}),
+                "p1 の人物が飛び出す辺を 上と左、高さを 150% にする",
+            ),
+            (json!({"op": "set", "target": "p1", "cutout": {"image": "a.png"}}), "p1 の人物を、枠の中だけに描く"),
             (json!({"op": "move", "target": "b2", "before": "b1"}), "b2 を b1 より先に読む順にする"),
         ] {
             assert_eq!(label(&serde_json::from_value(edit).unwrap()), expected);

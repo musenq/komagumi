@@ -5,6 +5,7 @@ mod chase;
 mod output;
 mod pages;
 mod parts;
+mod tools;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use crate::editing::{Editing, Problem, Synced};
 use crate::fixing;
 use crate::ime::{FILTER, Ime};
 use crate::loader::{Book, Change, Draft, Kind, Mark, PageView, Picture, Update};
+use crate::look::{self, PICKED, button, icon, icons, primary};
 use crate::making;
 use crate::moving::{self, Moving};
 use crate::worker::{Request, Worker};
@@ -37,11 +39,14 @@ use parts::Act;
 const ERROR: Color32 = Color32::from_rgb(200, 40, 40);
 const WARNING: Color32 = Color32::from_rgb(170, 110, 0);
 const CHANGED: Color32 = Color32::from_rgb(230, 120, 0);
-const PICKED: Color32 = Color32::from_rgb(40, 110, 220);
+/// 検査結果の重さごとの、色と印と名前
+const KINDS: [(Severity, Color32, &str, &str); 2] =
+    [(Severity::Error, ERROR, icons::X_CIRCLE, "エラー"), (Severity::Warning, WARNING, icons::WARNING, "注意")];
+const DONE: Color32 = Color32::from_rgb(30, 120, 60);
 
 /// 一覧の幅の、初めの値と範囲
 const LIST: f32 = 136.0;
-const LIST_RANGE: [f32; 2] = [90.0, 420.0];
+const LIST_RANGE: [f32; 2] = [100.0, 420.0];
 /// 一覧の絵の右に空ける、スクロールバーのぶん
 const BAR: f32 = 14.0;
 /// ページの周りの余白（mm）
@@ -130,6 +135,10 @@ struct Work {
     choice: output::Choice,
     /// 保存できないまま閉じようとした
     closing: bool,
+    /// 検査結果をたたんでいる
+    folded: bool,
+    /// 右クリックした所（ページ上の位置）
+    aim: [f32; 2],
 }
 
 #[derive(Default)]
@@ -218,6 +227,8 @@ impl App {
             exporting: None,
             choice: output::Choice::default(),
             closing: false,
+            folded: false,
+            aim: [0.0; 2],
         });
     }
 
@@ -234,20 +245,11 @@ impl App {
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if ui.button("新しい作品…").clicked() {
-                    let near = self.work.as_ref().and_then(|w| w.root.parent().map(Path::to_owned));
-                    self.making =
-                        Some(Making { title: String::new(), place: near.unwrap_or_else(home), problem: None });
+                if button(ui, icons::FILE_PLUS, "新しい作品…").clicked() {
+                    self.ask_new();
                 }
-                if ui.button("作品を開く…").clicked() {
-                    let mut dialog = rfd::FileDialog::new().set_title("作品のフォルダを選ぶ");
-                    if let Some(window) = window {
-                        dialog = dialog.set_parent(window);
-                    }
-                    if let Some(near) = self.work.as_ref().and_then(|w| w.root.parent()) {
-                        dialog = dialog.set_directory(near);
-                    }
-                    open = dialog.pick_folder().or(open.take());
+                if button(ui, icons::FOLDER_OPEN, "作品を開く…").clicked() {
+                    open = self.ask_folder(window).or(open.take());
                 }
                 if let Some(work) = &mut self.work {
                     work.bar(ui);
@@ -267,15 +269,39 @@ impl App {
             }
             None => {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.centered_and_justified(|ui| {
-                        let text = "作品のフォルダを、ここにドラッグしてください\n初めてなら、左上の「新しい作品…」を押してください";
-                        ui.label(RichText::new(text).size(20.0));
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((ui.available_height() * 0.3).max(20.0));
+                        ui.label(icon(icons::FOLDER_OPEN).size(56.0).color(PICKED));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("作品のフォルダを、ここにドラッグしてください").size(20.0));
+                        ui.add_space(12.0);
+                        ui.label("初めてなら、新しい作品を作ってください");
+                        ui.add_space(4.0);
+                        if ui.add(primary(icons::FILE_PLUS, "新しい作品を作る")).clicked() {
+                            self.ask_new();
+                        }
                     });
                 });
             }
         }
         self.make(ui.ctx(), window);
         self.ime.watch_focus(ui.ctx());
+    }
+
+    fn ask_new(&mut self) {
+        let near = self.work.as_ref().and_then(|w| w.root.parent().map(Path::to_owned));
+        self.making = Some(Making { title: String::new(), place: near.unwrap_or_else(home), problem: None });
+    }
+
+    fn ask_folder(&self, window: Option<&eframe::Frame>) -> Option<PathBuf> {
+        let mut dialog = rfd::FileDialog::new().set_title("作品のフォルダを選ぶ");
+        if let Some(window) = window {
+            dialog = dialog.set_parent(window);
+        }
+        if let Some(near) = self.work.as_ref().and_then(|w| w.root.parent()) {
+            dialog = dialog.set_directory(near);
+        }
+        dialog.pick_folder()
     }
 
     /// 新しい作品の名前と場所を聞く窓
@@ -315,7 +341,7 @@ impl App {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                create = ui.button("作る").clicked();
+                create = ui.add(primary(icons::CHECK_CIRCLE, "作る")).clicked();
                 cancel = ui.button("やめる").clicked();
             });
         });
@@ -332,6 +358,13 @@ impl App {
             || (shown.should_close() && !shown.backdrop_response.clicked() && !self.ime.converting())
         {
             self.making = None;
+        }
+    }
+
+    /// 検査結果を押したときと同じように選ぶ（動作の確認用）
+    pub fn pick(&mut self, ctx: &egui::Context, page: u32, target: &str) {
+        if let Some(work) = &mut self.work {
+            work.pick_result(ctx, page, target.to_owned());
         }
     }
 
@@ -385,11 +418,27 @@ impl Work {
             .default_size(LIST)
             .size_range(LIST_RANGE[0]..=LIST_RANGE[1])
             .show(ui, |ui| self.list(ui));
-        egui::Panel::right("text").resizable(true).default_size(260.0).show(ui, |ui| {
+        egui::Panel::right("text").resizable(true).default_size(280.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.words(ui, ime, window));
         });
-        egui::Panel::bottom("check").resizable(true).default_size(150.0).show(ui, |ui| self.results(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.page(ui, covered));
+        if self.folded {
+            egui::Panel::bottom("check-folded").resizable(false).show(ui, |ui| self.results_bar(ui));
+        } else {
+            egui::Panel::bottom("check").resizable(true).default_size(140.0).show(ui, |ui| self.results(ui));
+        }
+        egui::Panel::top("tools").show(ui, |ui| {
+            ui.add_space(2.0);
+            self.tools(ui, window);
+            ui.add_space(2.0);
+        });
+        let space = egui::CentralPanel::default()
+            .show(ui, |ui| {
+                let space = ui.available_rect_before_wrap();
+                self.page(ui, covered, window);
+                space
+            })
+            .inner;
+        self.messages(ui.ctx(), space);
         self.draft();
     }
 
@@ -579,8 +628,9 @@ impl Work {
         let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
         let Some(pos) = pressed else { return };
         self.grabbed = false;
-        // 開いている選択肢の下にあるものを、つかまない
-        if egui::Popup::is_any_open(ui.ctx()) {
+        // 開いている選択肢や、重ねたお知らせの下にあるものを、つかまない
+        let over = ui.ctx().layer_id_at(pos).is_some_and(|l| l.order != egui::Order::Background);
+        if over || egui::Popup::is_any_open(ui.ctx()) {
             return;
         }
         let Some(state) = self.pages.get(&self.selected).filter(|s| space.contains(pos) && !s.stale) else { return };
@@ -629,7 +679,7 @@ impl Work {
         let page = self.selected;
         let id = match grip {
             Grip::Balloon(id) | Grip::Tail(id) => id,
-            Grip::Image(_) => return self.save(ctx),
+            Grip::Image(_) | Grip::Cutout(_) => return self.save(ctx),
             Grip::Border(border) | Grip::End(border, _) => return self.pick_border(ctx, border.place()),
         };
         let marks = self.pages.get(&page).map(|s| s.marks.as_slice()).unwrap_or_default();
@@ -793,75 +843,6 @@ impl Work {
         }
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui) {
-        let Some(book) = &self.book else {
-            ui.spinner();
-            return;
-        };
-        ui.label(RichText::new(&book.title).strong()).on_hover_text(self.root.display().to_string());
-        ui.separator();
-        ui.label(format!("{}ページ", self.selected));
-        if ui.add_enabled(!self.fit, egui::Button::new("全体を表示")).clicked() {
-            self.fit = true;
-        }
-        let export = ui.add_enabled(!book.pages.is_empty(), egui::Button::new("書き出す…"));
-        if export.on_hover_text("PDFや画像のファイルにします").clicked() {
-            self.ask_export(ui.ctx());
-        }
-        let Neighbors { undo, redo } = self.neighbors.clone();
-        for (name, note, step) in [("元に戻す", undo, Step::Undo), ("やり直す", redo, Step::Redo)] {
-            // 書きかけは、保存してから戻す
-            let writing = matches!(step, Step::Undo) && self.editing.as_ref().is_some_and(Editing::dirty);
-            let button = ui.add_enabled(note.is_some() || writing, egui::Button::new(name));
-            let note = if writing { "書きかけのセリフ".into() } else { note.unwrap_or_default() };
-            if button.on_hover_text(format!("{}ページ：{note}", self.selected)).clicked() {
-                self.travel(ui.ctx(), step);
-            }
-        }
-        let mut on = self.chase.on;
-        let follow = ui.checkbox(&mut on, "AIを追う");
-        let follow = follow.on_hover_text(
-            "AIがほかのページを直し始めたら、そのページへ移ります。セリフを書いている間や、何かを動かしている間は待ちます",
-        );
-        if follow.changed() {
-            self.chase = chase::Chase::new(on);
-            self.chase.notice(self.activity.as_ref());
-        }
-        if let Some(activity) = &self.activity {
-            ui.spinner();
-            let page = activity.page.map(|n| format!("（{n}ページ）")).unwrap_or_default();
-            ui.label(RichText::new(format!("AIが操作中：{}{page}", activity.what)).color(PICKED).strong())
-                .on_hover_text("AIが作品を読んだり直したりしています。同時に直しても、どちらの変更も残ります");
-        }
-        if let Some(notice) = &self.notice {
-            ui.colored_label(ERROR, notice);
-        }
-        if let Some(told) = &self.told {
-            ui.label(told);
-        }
-        let Some(state) = self.pages.get_mut(&self.selected) else { return };
-        if state.stale {
-            ui.colored_label(ERROR, "原稿を読めないので、前の絵を出しています");
-        } else if !state.changes.is_empty() {
-            let names: Vec<_> = state
-                .changes
-                .iter()
-                .map(|c| match c.kind {
-                    Kind::Added => format!("{}（新しい）", c.target),
-                    Kind::Changed => c.target.clone(),
-                    Kind::Removed => format!("{}（消えた）", c.target),
-                })
-                .collect();
-            if ui.button("強調を消す").clicked() {
-                state.changes.clear();
-            }
-            ui.add(
-                egui::Label::new(RichText::new(format!("変わった場所：{}", names.join("、"))).color(CHANGED))
-                    .truncate(),
-            );
-        }
-    }
-
     fn list(&mut self, ui: &mut egui::Ui) {
         let numbers = self.book.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
         let (mut clicked, mut asked) = (None, None);
@@ -909,15 +890,14 @@ impl Work {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(number.to_string()).strong());
                             let Some(state) = state else { return };
-                            for (severity, color, name) in
-                                [(Severity::Error, ERROR, "エラー"), (Severity::Warning, WARNING, "注意")]
-                            {
+                            for (severity, color, code, name) in KINDS {
                                 let count = state.count(severity);
                                 if count == 0 {
                                     continue;
                                 }
-                                let text = RichText::new(format!("{name} {count}件")).color(color).underline();
-                                let label = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+                                let text = RichText::new(format!("{name} {count}件")).color(color);
+                                let label =
+                                    ui.add(egui::Button::new((icon(code).size(14.0).color(color), text)).small());
                                 let found = state.diagnostics.iter().filter(|d| d.severity == severity);
                                 let list: Vec<_> = found
                                     .map(|d| {
@@ -957,6 +937,7 @@ impl Work {
             if let Some(target) = first.map(|d| d.target.clone()) {
                 self.pick_result(ui.ctx(), number, target);
                 self.show_result = true;
+                self.folded = false;
             }
         }
         if let Some(order) = order {
@@ -973,27 +954,42 @@ impl Work {
         }
     }
 
-    fn results(&mut self, ui: &mut egui::Ui) {
+    /// 検査結果の見出し。押すと、たたむか開く
+    fn results_bar(&mut self, ui: &mut egui::Ui) {
         let count = |s| self.pages.values().map(|p| p.count(s)).sum::<usize>();
         let (errors, warnings) = (count(Severity::Error), count(Severity::Warning));
+        let (code, color) = match (errors, warnings) {
+            (0, 0) => (icons::CHECK_CIRCLE, DONE),
+            (0, _) => (icons::WARNING, WARNING),
+            _ => (icons::X_CIRCLE, ERROR),
+        };
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("検査結果").strong());
+            let (arrow, about) = if self.folded {
+                (icons::CARET_RIGHT, "検査結果を開く")
+            } else {
+                (icons::CARET_DOWN, "検査結果をたたむ")
+            };
+            let name = (icon(arrow), RichText::new("検査結果").strong());
+            if ui.add(egui::Button::new(name).frame(false)).on_hover_text(about).clicked() {
+                self.folded = !self.folded;
+            }
+            ui.label(icon(code).color(color));
             ui.label(format!("全ページで エラー {errors}件、注意 {warnings}件"));
         });
+    }
+
+    fn results(&mut self, ui: &mut egui::Ui) {
+        self.results_bar(ui);
         let (mut clicked, mut chosen) = (None, None);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             // エラーを先に出す
-            for severity in [Severity::Error, Severity::Warning] {
+            for (severity, color, code, name) in KINDS {
                 for (number, state) in &self.pages {
                     for d in state.diagnostics.iter().filter(|d| d.severity == severity) {
                         let picked = self.picked.as_ref().is_some_and(|(n, t)| n == number && *t == d.target);
-                        let (name, color) = match severity {
-                            Severity::Error => ("エラー", ERROR),
-                            Severity::Warning => ("注意　", WARNING),
-                        };
                         ui.horizontal_top(|ui| {
-                            ui.colored_label(color, name);
+                            ui.label(icon(code).color(color)).on_hover_text(name);
                             // 選ぶまでは1行にする
                             let message =
                                 if picked { &d.message } else { d.message.lines().next().unwrap_or_default() };
@@ -1011,9 +1007,9 @@ impl Work {
                         });
                         if picked && !d.fixes.is_empty() {
                             ui.horizontal_wrapped(|ui| {
-                                ui.add_space(48.0);
+                                ui.add_space(26.0);
                                 for fix in &d.fixes {
-                                    let button = ui.button(fixing::label(fix));
+                                    let button = button(ui, icons::WRENCH, fixing::label(fix));
                                     if button.on_hover_text("押すとすぐに直します。「元に戻す」で戻せます").clicked()
                                     {
                                         chosen = Some((*number, fix.clone()));
@@ -1047,12 +1043,19 @@ impl Work {
             } else if let Some(border) = self.border() {
                 self.border_form(ui, &border);
             } else {
-                self.nothing(ui, window);
+                Self::nothing(ui);
             }
             return;
         };
-        ui.label(RichText::new("セリフ").strong());
-        ui.label(format!("{}ページ {}", editing.page, editing.id));
+        let mut remove = false;
+        ui.horizontal(|ui| {
+            ui.label(icon(icons::CHAT_CIRCLE_TEXT).color(PICKED));
+            ui.label(RichText::new("セリフ").strong());
+            ui.label(format!("{}ページ {}", editing.page, editing.id));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                remove = button(ui, icons::TRASH, "フキダシを消す").on_hover_text("「元に戻す」で戻せます").clicked();
+            });
+        });
         let id = field(editing);
         let text = egui::TextEdit::multiline(&mut editing.text)
             .id(id)
@@ -1105,17 +1108,18 @@ impl Work {
             }
             None if editing.dirty() => {
                 ui.horizontal_wrapped(|ui| {
-                    save |= ui.button("保存").on_hover_text("ほかの場所をクリックしても保存します").clicked();
+                    save |= ui
+                        .add(primary(icons::FLOPPY_DISK, "保存"))
+                        .on_hover_text("ほかの場所をクリックしても保存します")
+                        .clicked();
                     undo_all = ui.button("書きかけを捨てる").clicked();
                 });
             }
-            None => _ = ui.weak("保存してあります"),
+            None => _ = ui.weak("保存してあります　ルビは ｜漢字《かんじ》"),
         }
         if self.closing {
             ui.colored_label(ERROR, "もう一度閉じると、書きかけを捨てて終わります");
         }
-        ui.add_space(6.0);
-        ui.weak("ルビは ｜漢字《かんじ》 と書きます");
         if undo_all {
             editing.discard();
             self.closing = false;
@@ -1125,10 +1129,14 @@ impl Work {
         } else if save {
             self.save(ui.ctx());
         }
+        if remove && let Some(id) = self.editing.as_ref().map(|e| e.id.clone()) {
+            self.act(ui.ctx(), Act::Remove(id));
+            return;
+        }
         self.balloon(ui);
     }
 
-    fn page(&mut self, ui: &mut egui::Ui, covered: bool) {
+    fn page(&mut self, ui: &mut egui::Ui, covered: bool, window: Option<&eframe::Frame>) {
         if !covered {
             self.press(ui, ui.available_rect_before_wrap());
         }
@@ -1137,7 +1145,7 @@ impl Work {
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => {
-                    "この作品には、まだページがありません。左上の「＋ ページ」で足せます"
+                    "この作品には、まだページがありません。左上の「ページ」で足せます"
                 }
                 Some(b) if b.pages.is_empty() => "",
                 _ => "読み込んでいます…",
@@ -1209,6 +1217,7 @@ impl Work {
                         // 上で、動かした先に出してある
                         Grip::Border(_) | Grip::End(..) => {}
                         Grip::Image(_) => _ = picked.map(|r| frame(r, PICKED, 3.0)),
+                        Grip::Cutout(id) => _ = sheet.cutout_rect(id).map(|r| frame(shift(r, by), PICKED, 3.0)),
                     }
                     return;
                 }
@@ -1241,6 +1250,14 @@ impl Work {
             _ => None,
         };
         let clicked = response.clicked().then(|| hovered.map(|m| m.target.clone()));
+        // 右クリックでは、そこにあるものを選んでから、メニューを出す
+        let aimed = response.secondary_clicked().then(|| hovered.map(|m| m.target.clone()));
+        if aimed.is_some()
+            && let Some(pos) = ui.ctx().pointer_latest_pos()
+        {
+            self.aim = on_page(self.view, pos);
+        }
+        let whole = response.clone();
         if response.double_clicked() {
             self.fit = true;
         } else if response.changed() {
@@ -1285,12 +1302,25 @@ impl Work {
         match clicked {
             Some(_) if on_border.is_some() => _ = on_border.map(|place| self.pick_border(ui.ctx(), place)),
             Some(Some(target)) if target.contains('/') => self.edit(ui.ctx(), self.selected, &target),
-            Some(target) => {
-                if self.leave(ui.ctx()) {
-                    self.picked = target.map(|t| (self.selected, t));
-                }
-            }
+            Some(target) => self.pick(ui.ctx(), target),
             None => {}
+        }
+        match aimed {
+            Some(Some(target)) if target.contains('/') => {
+                self.edit(ui.ctx(), self.selected, &target);
+                // キーで消したりできるよう、セリフの欄は選ばない
+                self.focus = false;
+            }
+            Some(target) => self.pick(ui.ctx(), target),
+            None => {}
+        }
+        whole.context_menu(|ui| self.menu(ui, self.aim, window));
+    }
+
+    /// 書きかけを保存して、コマを選ぶ
+    fn pick(&mut self, ctx: &egui::Context, target: Option<String>) {
+        if self.leave(ctx) {
+            self.picked = target.map(|t| (self.selected, t));
         }
     }
 }
@@ -1352,6 +1382,7 @@ mod tests {
     impl Screen {
         fn new(work: &testing::Work) -> Self {
             let mut s = Self { ctx: egui::Context::default(), app: App::default(), texts: vec![] };
+            look::install(&s.ctx);
             s.app.open(&work.0, &s.ctx);
             s.until(App::ready);
             s
@@ -1421,9 +1452,13 @@ mod tests {
         }
 
         fn click(&mut self, pos: Pos2) {
+            self.click_with(pos, PointerButton::Primary);
+        }
+
+        fn click_with(&mut self, pos: Pos2, button: PointerButton) {
             self.send(vec![Event::PointerMoved(pos)]);
             for pressed in [true, false] {
-                let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+                let modifiers = Modifiers::NONE;
                 self.send(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
             }
         }
@@ -1500,8 +1535,7 @@ mod tests {
         s.send(vec![]);
         assert!(s.find("つなぐ相手：b1「おはよう」").is_some(), "{:?}", s.texts);
         // つなげない形にすると、離れる
-        s.push("形：楕円");
-        s.push("フラッシュ（強い驚き）");
+        s.push("フラッシュ");
         s.reread(1);
         assert!(file().contains("shape = \"flash\"") && !file().contains("connect_to"), "{}", file());
         // 相手を消しても、残りは読めるままになる
@@ -1743,7 +1777,8 @@ mod tests {
         work.write("pages/002.toml", &PAGE.replace("id = \"b2\"", "id = \"b2\"\nfont_scale = 0.4"));
         let mut s = Screen::new(&work);
         assert_eq!(page(&s.app, 2).diagnostics[0].target, "p2/b2");
-        s.click(pos2(400.0, 750.0));
+        let row = s.texts.iter().find(|t| t.0.starts_with("2ページ p2/b2")).unwrap().1;
+        s.click(row.center());
         assert_eq!(s.work().picked, Some((2, "p2/b2".into())));
         assert_eq!((s.work().selected, s.editing().text.as_str()), (2, "こんにちは"));
         assert!(page(&s.app, 2).rect_of("p2/b2").is_some());
@@ -1832,8 +1867,7 @@ mod tests {
         assert_eq!(s.editing().text, "ただいま");
         assert!(page(&s.app, 1).changes.is_empty(), "自分で足したものは強調しない");
         // 書きかけのまま形を変えても、セリフも残る
-        s.push("形：楕円");
-        s.push("トゲ（叫び）");
+        s.push("トゲ");
         s.reread(1);
         s.added();
         let b = read(&work, 1).balloons.into_iter().find(|b| b.id == "b3").unwrap();
@@ -1912,21 +1946,120 @@ mod tests {
     }
 
     #[test]
+    fn a_figure_is_put_in_front_of_the_frame() {
+        let (work, other) = (testing::Work::new("figure"), testing::Work::new("figure-from"));
+        // 離れて立つ2人
+        let solid = |x: u32, y: u32| (100..500).contains(&x) && y > 300 || (700..1000).contains(&x) && y > 900;
+        let draw = |x, y| image::Rgba([200, 90, 60, if solid(x, y) { 255 } else { 0 }]);
+        image::RgbaImage::from_fn(1200, 2000, draw).save(other.0.join("two.png")).unwrap();
+        let mut s = Screen::new(&work);
+        let cutout = || read(&work, 1).panels[1].cutout.clone();
+        let [l, t, ..] = page(&s.app, 1).rect_of("p2").unwrap();
+        s.click(s.at([l + 5.0, t + 5.0]));
+        s.app.work.as_mut().unwrap().take_cutout(&s.ctx, &other.0.join("two.png"));
+        s.reread(1);
+        let placed = cutout().unwrap();
+        assert_eq!((placed.image.to_str(), placed.edges.len()), (Some("assets/two.png"), 1));
+        // 1人だけにする。一覧のページ番号にも「2」がある
+        s.send(vec![]);
+        let second = s.texts.iter().rfind(|t| t.0 == "2").unwrap().1;
+        s.click(second.center());
+        s.reread(1);
+        assert!(cutout().unwrap().pick.unwrap()[0] > 0.5);
+        // 飛び出す辺を足す。「断ち切り」より上にある
+        s.push("左");
+        s.reread(1);
+        assert_eq!(cutout().unwrap().edges.len(), 2);
+        // 人物の上でつかむと、コマの絵ではなく人物が動く
+        let sheet = |s: &Screen| page(&s.app, 1).placed.as_ref().unwrap().0.clone();
+        let before = sheet(&s).cutout_rect("p2").unwrap();
+        // 真ん中にはフキダシがあるので、その下をつかむ
+        let grabbed = [(before[0] + before[2]) / 2.0, before[1] + (before[3] - before[1]) * 0.75];
+        s.drag(grabbed, [12.0, -9.0]);
+        s.reread(1);
+        let after = sheet(&s).cutout_rect("p2").unwrap();
+        assert!((after[0] - before[0] - 12.0).abs() < 1.0 && (after[1] - before[1] + 9.0).abs() < 1.0, "{after:?}");
+        s.send(vec![]);
+        assert!(s.find("人物の高さ").is_some() && s.work().notice.is_none());
+        s.push("人物を外す");
+        s.reread(1);
+        assert_eq!(cutout(), None);
+    }
+
+    #[test]
+    fn things_are_added_from_the_tools_and_the_menu() {
+        let work = testing::Work::new("tools");
+        let mut s = Screen::new(&work);
+        // コマを選んでいなければ、最初のコマに足す
+        s.push("フキダシ");
+        s.added();
+        assert_eq!(read(&work, 1).balloons.iter().find(|b| b.id == "b3").unwrap().panel, "p1");
+        // 右クリックした所に足す
+        let [l, t, r, b] = page(&s.app, 1).rect_of("p2").unwrap();
+        let spot = [l + (r - l) * 0.3, t + (b - t) * 0.8];
+        let pos = s.at(spot);
+        s.click_with(pos, PointerButton::Secondary);
+        assert_eq!(s.work().picked, Some((1, "p2".into())));
+        s.push("ここにフキダシを足す");
+        s.added();
+        let added = read(&work, 1).balloons.into_iter().find(|b| b.id == "b4").unwrap();
+        assert!(
+            added.panel == "p2" && (added.at[0] - 0.3).abs() < 0.02 && (added.at[1] - 0.8).abs() < 0.02,
+            "{added:?}"
+        );
+        // フキダシの上では、フキダシのメニューになる
+        let pos = s.at(s.center("p2/b4"));
+        s.click_with(pos, PointerButton::Secondary);
+        s.push("このフキダシを消す");
+        s.reread(1);
+        assert!(read(&work, 1).balloons.iter().all(|b| b.id != "b4"));
+    }
+
+    #[test]
+    fn notices_are_closed_without_touching_the_page() {
+        let work = testing::Work::new("notice");
+        let mut s = Screen::new(&work);
+        s.app.work.as_mut().unwrap().told = Some("できました".into());
+        s.send(vec![]);
+        s.send(vec![]);
+        let (size, picked) = (s.work().visible, s.work().picked.clone());
+        s.push(icons::X);
+        assert!(s.work().told.is_none());
+        assert_eq!((s.work().visible, s.work().picked.clone()), (size, picked));
+    }
+
+    #[test]
+    fn results_are_folded_and_opened_again() {
+        let work = testing::Work::new("fold");
+        work.write("pages/001.toml", &PAGE.replace("id = \"b2\"", "id = \"b2\"\nfont_scale = 0.4"));
+        let mut s = Screen::new(&work);
+        let shown = |s: &Screen| s.texts.iter().any(|t| t.0.starts_with("1ページ p2/b2"));
+        assert!(shown(&s));
+        s.push("検査結果");
+        s.send(vec![]);
+        assert!(!shown(&s) && s.find("全ページで エラー 0件、注意 1件").is_some());
+        // 一覧の件数を押すと、開いて見せる
+        s.push("注意 1件");
+        s.send(vec![]);
+        assert!(shown(&s));
+    }
+
+    #[test]
     fn pages_are_added_moved_and_removed() {
         let work = testing::Work::new("pages");
         let mut s = Screen::new(&work);
         work.write("pages/002.toml", &PAGE.replace("おはよう", "二"));
         s.until(|a| page(a, 2).unseen);
-        s.push("＋ ページ");
+        s.push("ページ");
         s.reread_all();
         // 選んでいた1ページの次に入る
         assert_eq!((s.work().selected, s.work().pages.len()), (2, 3));
         assert_eq!(s.texts_of(3)[0], "二");
         assert!(s.work().pages.values().all(|p| p.changes.is_empty()));
-        s.push("▼");
+        s.push(icons::ARROW_DOWN);
         s.reread_all();
         assert_eq!((s.work().selected, s.texts_of(2)[0]), (3, "二"));
-        s.push("消す");
+        s.push(icons::TRASH);
         s.reread_all();
         assert_eq!((s.work().selected, s.work().pages.len()), (2, 2));
         for pages in [3, 3, 2] {
@@ -2037,7 +2170,7 @@ mod tests {
     fn title_is_added_and_turned_sideways() {
         let work = testing::Work::new("title");
         let mut s = Screen::new(&work);
-        s.push("題名などの文字を足す");
+        s.push("題名");
         s.added();
         assert_eq!(s.editing().id, "t1");
         let title = |work: &testing::Work| read(work, 1).balloons.into_iter().find(|b| b.id == "t1").unwrap();
@@ -2056,7 +2189,6 @@ mod tests {
         work.write("pages/001.toml", &turned);
         s.until(|a| page(a, 1).placed.as_ref().unwrap().1.balloons.iter().any(|b| b.angle == 10.0));
         s.send(vec![]);
-        s.push("形：文字だけ");
         s.push("楕円");
         s.reread(1);
         assert_eq!((title(&work).shape.name(), title(&work).angle), ("ellipse", 0.0), "{:?}", s.work().notice);

@@ -29,6 +29,10 @@ pub enum Item {
         path: PathBuf,
         clip: Polygon,
         fit: Fit,
+        /// 枠線より手前に描く、切り抜いた絵か
+        cutout: bool,
+        /// この点につながった所だけを描く（絵に対する割合）
+        pick: Option<Point>,
     },
     /// 同じ色の図形をまとめて描く。線を全部引いてから塗るので、重なった図形は1つにつながる
     Shapes {

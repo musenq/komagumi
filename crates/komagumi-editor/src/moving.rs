@@ -75,6 +75,13 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                         format!("{:?}", (layout, &b.panel, polygon, b.at, &b.tail_to, b.shape, b.angle))
                     }
                     (None, "image") => format!("{:?}", panel(target)?.image),
+                    (None, "cutout") => {
+                        let p = panel(target)?;
+                        // コマの絵に重ねているときは、コマの絵の置き方でも位置が変わる
+                        let follows = p.cutout.as_ref().is_some_and(|c| c.at.is_none() && c.height.is_none());
+                        let behind = follows.then_some((&p.image, p.focus, p.zoom, p.flip));
+                        format!("{:?}", (layout, &p.polygon, &p.cutout, behind))
+                    }
                     (None, "flip") => panel(target)?.flip.to_string(),
                     (None, "border") => panel(target)?.border.to_string(),
                     (None, "bleed") => format!("{:?}", panel(target)?.bleed),

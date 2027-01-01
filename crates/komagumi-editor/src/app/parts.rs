@@ -1,9 +1,12 @@
 //! 選んだコマやフキダシを変える、足す、消す。
 
-use komagumi_core::manuscript::{Edge, Shape};
+use komagumi_core::figure::Piece;
+use komagumi_core::fit::image_size;
+use komagumi_core::manuscript::{Cutout, Edge, Shape};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::look::{button, edges, icon, icons, section, shapes, toggled};
 use crate::making;
 
 /// 右の欄で決めたこと
@@ -14,6 +17,8 @@ pub(super) enum Act {
     /// 形を変える。つなげない形なら、つないだ相手から離す
     Reshape(String, Shape),
     AddBalloon(String),
+    /// 右クリックした所（ページ上の位置）に足す
+    AddBalloonAt(String, [f32; 2]),
     /// ページに直接置く、題名などの文字
     AddTitle,
     AddPanel(String, Edge),
@@ -28,17 +33,12 @@ pub(super) enum Act {
 const TEXT: &str = "セリフ";
 const TITLE: &str = "題名";
 
-const SHAPES: [(Shape, &str); 7] = [
-    (Shape::Ellipse, "楕円"),
-    (Shape::Box, "四角（ナレーション）"),
-    (Shape::Burst, "トゲ（叫び）"),
-    (Shape::Cloud, "雲（考えごと）"),
-    (Shape::Wavy, "ゆれた線（脱力、震え声）"),
-    (Shape::Flash, "フラッシュ（強い驚き）"),
-    (Shape::None, "文字だけ"),
-];
+pub(super) const ALL_EDGES: [Edge; 4] = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
 
-const EDGES: [(Edge, &str); 4] = [(Edge::Top, "上"), (Edge::Bottom, "下"), (Edge::Left, "左"), (Edge::Right, "右")];
+/// 新しく置いた人物の位置と高さ。頭が枠の上に出て、どう使うものか見て分かるようにする
+const STANDING: ([f32; 2], f32) = ([0.5, 0.5], 1.3);
+/// 人物の高さのつまみの範囲（%）
+const HEIGHTS: [f32; 2] = [20.0, 400.0];
 
 fn set(id: &str, values: Vec<(&'static str, Value)>) -> Edit {
     Edit::Set { target: id.into(), values: values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect() }
@@ -94,6 +94,17 @@ impl Work {
                 (Some(edits), None)
             }
             Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
+            Act::AddBalloonAt(panel, at) => {
+                let added = sheet.add_balloon(panel, TEXT).map(|mut a| {
+                    if let (Some(Edit::Add { balloon: Some(b), .. }), Some(at)) =
+                        (a.edits.first_mut(), sheet.ratio(panel, *at))
+                    {
+                        b.insert("at".into(), at);
+                    }
+                    (a.edits, a.id)
+                });
+                added.unzip()
+            }
             Act::AddTitle => sheet.add_title(TITLE).map(|a| (a.edits, a.id)).unzip(),
             Act::AddPanel(panel, side) => sheet.add_panel(panel, *side).map(|a| (a.edits, a.id)).unzip(),
             Act::Straighten(place) => (sheet.tilt_border(*place, 0.0).map(|e| vec![e]), None),
@@ -150,7 +161,10 @@ impl Work {
     /// 確かめている途中の値
     fn previewed(&self, id: &str, key: &str) -> Option<f32> {
         match &self.moving.as_ref()?.drag.as_ref()?.edit {
-            Edit::Set { target, values } if target == id => values.get(key)?.as_f64().map(|v| v as f32),
+            Edit::Set { target, values } if target == id => {
+                let inside = values.get("cutout").and_then(|c| c.get(key));
+                values.get(key).or(inside)?.as_f64().map(|v| v as f32)
+            }
             _ => None,
         }
     }
@@ -161,36 +175,47 @@ impl Work {
         }
     }
 
-    fn written(&self) -> Option<&Page> {
+    pub(super) fn written(&self) -> Option<&Page> {
         self.pages.get(&self.selected)?.placed.as_ref().map(|p| &p.1)
     }
 
     /// 選んだコマ
     pub(super) fn panel(&mut self, ui: &mut egui::Ui, id: &str, window: Option<&eframe::Frame>) {
-        ui.label(RichText::new("コマ").strong());
-        ui.label(format!("{}ページ {id}", self.selected));
+        let last = self.written().is_some_and(|p| p.panels.len() < 2);
+        let mut act = None;
+        ui.horizontal(|ui| {
+            ui.label(icon(icons::LAYOUT).color(PICKED));
+            ui.label(RichText::new("コマ").strong());
+            ui.label(format!("{}ページ {id}", self.selected));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let remove = ui.add_enabled(!last, egui::Button::new((icon(icons::TRASH), "コマを消す")));
+                let remove = remove.on_hover_text("中のフキダシも一緒に消します。「元に戻す」で戻せます");
+                if remove.on_disabled_hover_text("最後のコマは消せません").clicked() {
+                    act = Some(Act::Remove(id.into()));
+                }
+            });
+        });
         let Some(panel) = self.written().and_then(|p| p.panels.iter().find(|p| p.id == id)).cloned() else { return };
         let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let (zoom, outer) = (sheet.zoom_of(id), sheet.outer_edges(id));
-        let mut act = None;
         let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
 
-        ui.add_space(6.0);
+        section(ui, icons::IMAGE, "絵");
         match &panel.image {
-            Some(image) => _ = ui.add(egui::Label::new(format!("絵：{}", image.display())).truncate()),
-            None => _ = ui.weak("絵はまだありません"),
+            Some(image) => _ = ui.add(egui::Label::new(image.display().to_string()).truncate()),
+            None => _ = ui.weak("まだありません。絵のファイルを、ここに放り込んでも入ります"),
         }
         let mut choose = false;
         ui.horizontal_wrapped(|ui| {
-            choose = ui.button("絵を選ぶ…").on_hover_text("絵のファイルを、ここに放り込んでも入ります").clicked();
-            if panel.image.is_some() && ui.button("絵を外す").clicked() {
+            choose = button(ui, icons::FOLDER_OPEN, "絵を選ぶ…").clicked();
+            if panel.image.is_some() && button(ui, icons::X, "絵を外す").clicked() {
                 change("image", Value::Null);
             }
         });
         let mut zoomed = None;
         if let Some(zoom) = zoom {
             let mut flip = panel.flip;
-            if ui.checkbox(&mut flip, "左右反転").changed() {
+            if ui.checkbox(&mut flip, (icon(icons::FLIP_HORIZONTAL), "左右反転")).changed() {
                 change("flip", if flip { json!(true) } else { Value::Null });
             }
             let mut value = self.previewed(id, "zoom").unwrap_or(zoom);
@@ -198,52 +223,39 @@ impl Work {
             ui.weak("ページの上で絵をドラッグすると、見せる位置を動かせます。拡大率が1のときは、コマからはみ出している向きにだけ動きます");
         }
 
-        ui.add_space(6.0);
+        let (changed, resized, choose_cutout) = self.cutout(ui, id, panel.cutout.as_ref());
+        act = changed.or(act);
+        let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
+
+        section(ui, icons::SQUARE, "枠");
         let mut border = panel.border;
         if ui.checkbox(&mut border, "枠線を引く").changed() {
             change("border", if border { Value::Null } else { json!(false) });
         }
         if !outer.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("断ち切り").on_hover_text("絵を紙の端まで広げる辺です");
-                for (edge, name) in EDGES.into_iter().filter(|(e, _)| outer.contains(e)) {
-                    let mut on = panel.bleed.contains(&edge);
-                    if ui.checkbox(&mut on, name).changed() {
-                        let bleed: Vec<_> = EDGES
-                            .iter()
-                            .map(|(e, _)| *e)
-                            .filter(|e| if *e == edge { on } else { panel.bleed.contains(e) })
-                            .map(Edge::name)
-                            .collect();
-                        change("bleed", if bleed.is_empty() { Value::Null } else { json!(bleed) });
-                    }
-                }
-            });
+            ui.label("断ち切り").on_hover_text("絵を紙の端まで広げる辺です");
+            if let Some(edge) = edges(ui, "bleed", &panel.bleed, &outer) {
+                let bleed: Vec<_> = toggled(&panel.bleed, edge).into_iter().map(Edge::name).collect();
+                change("bleed", if bleed.is_empty() { Value::Null } else { json!(bleed) });
+            }
         }
 
-        ui.add_space(6.0);
-        if ui.button("フキダシを足す").clicked() {
+        section(ui, icons::PLUS, "足す");
+        if button(ui, icons::CHAT_CIRCLE, "フキダシを足す").clicked() {
             act = Some(Act::AddBalloon(id.into()));
         }
         if !outer.is_empty() || panel.polygon.is_none() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("隣にコマを足す").on_hover_text("このコマ（上と下なら、この段）を半分にして足します");
-                for (edge, name) in EDGES {
-                    if ui.button(name).clicked() {
-                        act = Some(Act::AddPanel(id.into(), edge));
-                    }
-                }
-            });
-        }
-        let last = self.written().is_some_and(|p| p.panels.len() < 2);
-        let remove = ui.add_enabled(!last, egui::Button::new("コマを消す"));
-        let remove = remove.on_hover_text("中のフキダシも一緒に消します。「元に戻す」で戻せます");
-        if remove.on_disabled_hover_text("最後のコマは消せません").clicked() {
-            act = Some(Act::Remove(id.into()));
+            ui.label("隣にコマを足す").on_hover_text("このコマ（上と下なら、この段）を半分にして足します");
+            if let Some(edge) = edges(ui, "add-panel", &[], &ALL_EDGES) {
+                act = Some(Act::AddPanel(id.into(), edge));
+            }
         }
 
         if let Some(value) = zoomed {
             self.zoom(id, value);
+        }
+        if let Some(edit) = resized {
+            self.preview(edit);
         }
         self.settle_preview(ui);
         if let Some(act) = act {
@@ -252,6 +264,78 @@ impl Work {
         if choose && let Some(file) = self.image_dialog(window).pick_file() {
             self.take_images(ui.ctx(), &[file]);
         }
+        if choose_cutout && let Some(file) = self.image_dialog(window).pick_file() {
+            self.take_cutout(ui.ctx(), &file);
+        }
+    }
+
+    /// 枠から飛び出す人物。すぐ使う変更、つまみで確かめている変更、絵を選ぶか
+    fn cutout(&self, ui: &mut egui::Ui, id: &str, now: Option<&Cutout>) -> (Option<Act>, Option<Edit>, bool) {
+        section(ui, icons::PERSON_ARMS_SPREAD, "枠から飛び出す人物");
+        let Some(now) = now else {
+            ui.weak("背景が透明な人物の絵を、枠線より手前に置けます");
+            return (None, None, button(ui, icons::FOLDER_OPEN, "人物の絵を選ぶ…").clicked());
+        };
+        let mut act = None;
+        let mut change = |with: Cutout| act = Some(Act::Set(id.into(), vec![("cutout", with.value())]));
+        ui.add(egui::Label::new(now.image.display().to_string()).truncate());
+        let mut choose = false;
+        let mut remove = false;
+        ui.horizontal_wrapped(|ui| {
+            choose = button(ui, icons::FOLDER_OPEN, "人物の絵を選ぶ…").clicked();
+            remove = button(ui, icons::X, "人物を外す").clicked();
+        });
+        let mut resized = None;
+        if let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref())
+            && let Some(height) = sheet.cutout_height(id)
+        {
+            ui.label("飛び出してよい辺").on_hover_text("ほかの辺では、枠線の内側で切れます");
+            if let Some(edge) = edges(ui, "cutout", &now.edges, &ALL_EDGES) {
+                change(Cutout { edges: toggled(&now.edges, edge), ..now.clone() });
+            }
+            let people = sheet.people(id);
+            if people.len() > 1 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("使う人物").on_hover_text("離れて写っている人物から、1人だけを使えます");
+                    let all = egui::Button::selectable(now.pick.is_none(), (icon(icons::USERS), "全員"));
+                    if ui.add(all).clicked() && now.pick.is_some() {
+                        change(Cutout { pick: None, ..now.clone() });
+                    }
+                    let chosen = now.pick.and_then(|at| nearest(people, at));
+                    for (i, one) in people.iter().enumerate() {
+                        let name = (icon(icons::USER), (i + 1).to_string());
+                        let pick = ui.add(egui::Button::selectable(chosen == Some(i), name));
+                        let pick = pick.on_hover_text(format!("左から{}人目だけを使います", i + 1));
+                        if pick.clicked() && chosen != Some(i) {
+                            change(Cutout { pick: Some(one.at), ..now.clone() });
+                        }
+                    }
+                });
+            }
+            let mut flip = now.flip;
+            if ui.checkbox(&mut flip, (icon(icons::FLIP_HORIZONTAL), "人物を左右反転")).changed() {
+                change(Cutout { flip, ..now.clone() });
+            }
+            let mut percent = self.previewed(id, "height").unwrap_or(height) * 100.0;
+            let range = HEIGHTS[0].min(percent)..=HEIGHTS[1].max(percent);
+            if ui
+                .add(slider(&mut percent, range, 1.0, "人物の高さ").suffix("%"))
+                .on_hover_text("コマの高さに対する割合です。足元の位置は変わりません")
+                .changed()
+            {
+                resized = sheet.resize_cutout(id, percent / 100.0);
+            }
+            let placed = now.at.is_some() || now.height.is_some();
+            if placed && sheet.can_follow(id) && button(ui, icons::STACK, "コマの絵にぴったり重ねる").clicked()
+            {
+                change(Cutout { at: None, height: None, ..now.clone() });
+            }
+            ui.weak("ページの上で人物をドラッグすると、動かせます");
+        }
+        if remove {
+            act = Some(Act::Set(id.into(), vec![("cutout", Value::Null)]));
+        }
+        (act, resized, choose)
     }
 
     pub(super) fn zoom(&mut self, id: &str, zoom: f32) {
@@ -268,15 +352,11 @@ impl Work {
             return;
         };
         let mut act = None;
-        ui.add_space(8.0);
-        let name = |shape| SHAPES.iter().find(|s| s.0 == shape).map_or("", |s| s.1);
-        egui::ComboBox::from_id_salt("shape").selected_text(format!("形：{}", name(balloon.shape))).show_ui(ui, |ui| {
-            for (shape, name) in SHAPES {
-                if ui.selectable_label(shape == balloon.shape, name).clicked() && shape != balloon.shape {
-                    act = Some(Act::Reshape(id.clone(), shape));
-                }
-            }
-        });
+        section(ui, icons::SHAPES, "形");
+        if let Some(shape) = shapes(ui, balloon.shape) {
+            act = Some(Act::Reshape(id.clone(), shape));
+        }
+        section(ui, icons::TEXT_AA, "文字");
         let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
         egui::ComboBox::from_id_salt("style").selected_text(format!("書体：{}", balloon.style)).show_ui(ui, |ui| {
             for style in styles {
@@ -306,13 +386,10 @@ impl Work {
                 slid = Some(("angle", komagumi_core::edit::round(angle, 0)));
             }
         }
+        section(ui, icons::CHAT_TEARDROP, "しっぽとつなぎ");
         self.tail(ui);
         if let Some(to) = self.partner(ui, &id, balloon.connect_to.as_deref()) {
             act = Some(Act::Set(id.clone(), vec![("connect_to", to)]));
-        }
-        ui.add_space(6.0);
-        if ui.button("フキダシを消す").on_hover_text("「元に戻す」で戻せます").clicked() {
-            act = Some(Act::Remove(id.clone()));
         }
         if let Some((key, value)) = slid.filter(|_| self.save(ui.ctx())) {
             self.preview(set(&id, vec![(key, json!(value))]));
@@ -338,7 +415,6 @@ impl Work {
             format!("{id}「{line}」")
         };
         let mut chosen = None;
-        ui.add_space(6.0);
         let shown = now.map_or("なし".into(), name);
         let menu = egui::ComboBox::from_id_salt("connect").selected_text(format!("つなぐ相手：{shown}"));
         let menu = menu.show_ui(ui, |ui| {
@@ -355,22 +431,26 @@ impl Work {
         chosen
     }
 
-    /// 選んだフキダシのしっぽを、付けるか消す
-    fn tail(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self.editing.as_ref().map(|e| e.id.clone()) else { return };
-        let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
-        let tailed = sheet.tip(&id).is_some();
-        let (name, tail) = if tailed {
+    /// しっぽを付けるか消すボタンの名前と、押したときにすること
+    pub(super) fn tail_change(&self, id: &str) -> Option<(&'static str, Act)> {
+        let (sheet, _) = self.pages.get(&self.selected)?.placed.as_ref()?;
+        let (name, tail) = if sheet.tip(id).is_some() {
             ("しっぽを消す", Value::Null)
         } else {
             // 形のないフキダシには、しっぽがない
-            let Some(Edit::Set { values, .. }) = sheet.add_tail(&id) else { return };
-            let Some(tail) = values.get("tail_to").cloned() else { return };
-            ("しっぽを付ける", tail)
+            let Some(Edit::Set { values, .. }) = sheet.add_tail(id) else { return None };
+            ("しっぽを付ける", values.get("tail_to")?.clone())
         };
-        ui.add_space(6.0);
-        if ui.button(name).clicked() {
-            self.act(ui.ctx(), Act::Set(id, vec![("tail_to", tail)]));
+        Some((name, Act::Set(id.into(), vec![("tail_to", tail)])))
+    }
+
+    /// 選んだフキダシのしっぽを、付けるか消す
+    fn tail(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.editing.as_ref().map(|e| e.id.clone()) else { return };
+        let Some((name, act)) = self.tail_change(&id) else { return };
+        let tailed = matches!(&act, Act::Set(_, values) if values[0].1.is_null());
+        if button(ui, icons::CHAT_TEARDROP, name).clicked() {
+            self.act(ui.ctx(), act);
         }
         ui.weak(if tailed {
             "ページの上でドラッグすると、フキダシと、しっぽの先の丸い印を動かせます"
@@ -380,26 +460,24 @@ impl Work {
     }
 
     /// 何も選んでいないとき
-    pub(super) fn nothing(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
-        ui.weak("フキダシをクリックすると、セリフや形を直せます");
-        ui.weak("コマをクリックすると、絵を入れたり、フキダシやコマを足したりできます");
-        ui.weak("フキダシとコマの境界は、ドラッグで動かせます");
-        ui.weak("コマの境界をクリックすると、角度と空白を変えられます");
-        ui.add_space(8.0);
-        let title = ui.button("題名などの文字を足す");
-        if title.on_hover_text("コマの中ではなく、ページに直接、横書きの文字を置きます").clicked()
-        {
-            self.act(ui.ctx(), Act::AddTitle);
-        }
-        let add = ui.button("絵をまとめて足す…");
-        if add.on_hover_text("絵のファイルを、作品の assets フォルダにコピーします").clicked()
-            && let Some(files) = self.image_dialog(window).pick_files()
-        {
-            self.take_images(ui.ctx(), &files);
+    pub(super) fn nothing(ui: &mut egui::Ui) {
+        ui.label(RichText::new("使い方").strong());
+        ui.add_space(4.0);
+        for (code, text) in [
+            (icons::CHAT_CIRCLE_TEXT, "フキダシをクリックすると、セリフや形を直せます"),
+            (icons::IMAGE, "コマをクリックすると、絵を入れたり、人物を枠から飛び出させたりできます"),
+            (icons::ARROWS_OUT_CARDINAL, "フキダシとコマの境界は、ドラッグで動かせます"),
+            (icons::ANGLE, "コマの境界をクリックすると、角度と空白を変えられます"),
+            (icons::CURSOR_CLICK, "右クリックすると、その場所に足したり、消したりできます"),
+        ] {
+            ui.horizontal_top(|ui| {
+                ui.label(icon(code).color(PICKED));
+                ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+            });
         }
     }
 
-    fn image_dialog(&self, window: Option<&eframe::Frame>) -> rfd::FileDialog {
+    pub(super) fn image_dialog(&self, window: Option<&eframe::Frame>) -> rfd::FileDialog {
         let assets = self.root.join("assets");
         let near = if assets.is_dir() { &assets } else { &self.root };
         let dialog = rfd::FileDialog::new().set_title("絵を選ぶ").add_filter("絵", &making::IMAGES).set_directory(near);
@@ -407,6 +485,33 @@ impl Work {
             Some(window) => dialog.set_parent(window),
             None => dialog,
         }
+    }
+
+    /// 枠から飛び出す人物の絵を、選んだコマに入れる
+    pub(super) fn take_cutout(&mut self, ctx: &egui::Context, file: &Path) {
+        self.notice = None;
+        self.told = None;
+        let Some(id) = self.chosen_panel() else { return };
+        let Some(panel) = self.written().and_then(|p| p.panels.iter().find(|p| p.id == id)).cloned() else { return };
+        let image = match making::add_image(&self.root, file) {
+            Ok(path) => PathBuf::from(path),
+            Err(e) => {
+                self.notice = Some(e);
+                return;
+            }
+        };
+        let cutout = match panel.cutout {
+            // 絵だけを替え、置き方は残す
+            Some(old) => Cutout { image, pick: None, keepout: vec![], ..old },
+            None => {
+                // コマの絵から切り抜いたものなら、同じ所に重ねる
+                let ratio = |path: &Path| image_size(&self.root.join(path)).ok().map(|[w, h]| w / h);
+                let same = panel.image.as_ref().and_then(|i| Some((ratio(i)? / ratio(&image)? - 1.0).abs() < 0.01));
+                let (at, height) = if same == Some(true) { (None, None) } else { (Some(STANDING.0), Some(STANDING.1)) };
+                Cutout { image, edges: vec![Edge::Top], at, height, pick: None, flip: false, keepout: vec![] }
+            }
+        };
+        self.act(ctx, Act::Set(id, vec![("cutout", cutout.value())]));
     }
 
     /// 絵を作品に入れる。1枚だけで、コマを選んでいれば、そのコマの絵にする
@@ -433,4 +538,10 @@ impl Work {
             }
         }
     }
+}
+
+/// 点に一番近い人物の番号
+fn nearest(people: &[Piece], [x, y]: [f32; 2]) -> Option<usize> {
+    let far = |p: &Piece| (p.at[0] - x).hypot(p.at[1] - y);
+    (0..people.len()).min_by(|a, b| far(&people[*a]).total_cmp(&far(&people[*b])))
 }

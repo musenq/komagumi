@@ -1,0 +1,272 @@
+//! 上の帯、ページの上の道具、右クリックのメニュー、ページに重ねるお知らせ。
+
+use super::*;
+use crate::look::{button, icon, icons, primary, tool};
+
+/// 1回押したときに、どれだけ大きくするか
+const ZOOM_STEP: f32 = 1.25;
+
+impl Work {
+    pub(super) fn bar(&mut self, ui: &mut egui::Ui) {
+        let Some(book) = &self.book else {
+            ui.spinner();
+            return;
+        };
+        let (title, empty) = (book.title.clone(), book.pages.is_empty());
+        ui.separator();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let export = ui.add_enabled(!empty, primary(icons::EXPORT, "書き出す…"));
+            if export.on_hover_text("PDFや画像のファイルにします").clicked() {
+                self.ask_export(ui.ctx());
+            }
+            ui.separator();
+            self.follow_button(ui);
+            ui.separator();
+            // 右から並べるので、大きくするほうが先
+            if tool(ui, icons::MAGNIFYING_GLASS_PLUS, "大きくする（Ctrlを押しながらホイールでも）", !empty).clicked()
+            {
+                self.zoom_view(ZOOM_STEP);
+            }
+            if tool(ui, icons::FRAME_CORNERS, "ページ全体を表示（ページをダブルクリックでも）", !self.fit).clicked()
+            {
+                self.fit = true;
+            }
+            if tool(ui, icons::MAGNIFYING_GLASS_MINUS, "小さくする", !empty).clicked() {
+                self.zoom_view(1.0 / ZOOM_STEP);
+            }
+            ui.separator();
+            let Neighbors { undo, redo } = self.neighbors.clone();
+            let steps = [
+                (icons::ARROW_U_UP_RIGHT, "やり直す", redo, Step::Redo),
+                (icons::ARROW_U_UP_LEFT, "元に戻す", undo, Step::Undo),
+            ];
+            for (code, name, note, step) in steps {
+                // 書きかけは、保存してから戻す
+                let writing = matches!(step, Step::Undo) && self.editing.as_ref().is_some_and(Editing::dirty);
+                let note = if writing { Some("書きかけのセリフ".into()) } else { note };
+                let about = match &note {
+                    Some(note) => format!("{name}（{}ページ：{note}）", self.selected),
+                    None => format!("{name}ものはありません"),
+                };
+                if tool(ui, code, &about, note.is_some()).clicked() {
+                    self.travel(ui.ctx(), step);
+                }
+            }
+            ui.separator();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let title = egui::Label::new(RichText::new(title).strong()).truncate();
+                ui.add(title).on_hover_text(self.root.display().to_string());
+                if let Some(activity) = &self.activity {
+                    ui.spinner();
+                    let page = activity.page.map(|n| format!("（{n}ページ）")).unwrap_or_default();
+                    let text = RichText::new(format!("AIが操作中：{}{page}", activity.what)).color(PICKED).strong();
+                    ui.add(egui::Label::new(text).truncate())
+                        .on_hover_text("AIが作品を読んだり直したりしています。同時に直しても、どちらの変更も残ります");
+                }
+            });
+        });
+    }
+
+    fn follow_button(&mut self, ui: &mut egui::Ui) {
+        let on = self.chase.on;
+        let follow = ui.add(egui::Button::selectable(on, (icon(icons::ROBOT), "AIを追う")));
+        let follow = follow.on_hover_text(
+            "AIがほかのページを直し始めたら、そのページへ移ります。セリフを書いている間や、何かを動かしている間は待ちます",
+        );
+        if follow.clicked() {
+            self.chase = chase::Chase::new(!on);
+            self.chase.notice(self.activity.as_ref());
+        }
+    }
+
+    /// 見えている所の真ん中を動かさずに、大きさを変える
+    fn zoom_view(&mut self, by: f32) {
+        self.visible = Rect::from_center_size(self.visible.center(), self.visible.size() / by);
+        self.fit = false;
+    }
+
+    /// ページの上の道具。前後のページへ移るものと、何かを足すもの
+    pub(super) fn tools(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
+        let pages = self.book.as_ref().map(|b| b.pages.as_slice()).unwrap_or_default();
+        let (at, count) = (pages.iter().position(|n| *n == self.selected), pages.len());
+        let (mut turn, mut act, mut images) = (None, None, false);
+        let panel = self.chosen_panel();
+        let ready = self.written().is_some_and(|p| !p.panels.is_empty());
+        ui.horizontal_wrapped(|ui| {
+            if tool(ui, icons::CARET_UP, "前のページ", at.is_some_and(|i| i > 0)).clicked() {
+                turn = Some(-1);
+            }
+            ui.label(RichText::new(format!("{}ページ", self.selected)).strong());
+            if tool(ui, icons::CARET_DOWN, "次のページ", at.is_some_and(|i| i + 1 < count)).clicked() {
+                turn = Some(1);
+            }
+            ui.separator();
+            ui.weak("足す");
+            ui.add_enabled_ui(ready, |ui| {
+                let place = match &panel {
+                    Some(id) => format!("コマ {id} に、フキダシを足します"),
+                    None => "最初のコマに、フキダシを足します。コマを選んでおくと、そのコマに入ります".into(),
+                };
+                if button(ui, icons::CHAT_CIRCLE, "フキダシ").on_hover_text(place).clicked() {
+                    let first = || self.written().and_then(|p| Some(p.panels.first()?.id.clone()));
+                    act = panel.clone().or_else(first).map(Act::AddBalloon);
+                }
+                let about = "コマの中ではなく、コマの上の空いた所に置く、横書きの文字です";
+                if button(ui, icons::TEXT_T, "題名").on_hover_text(about).clicked() {
+                    act = Some(Act::AddTitle);
+                }
+            });
+            ui.add_enabled_ui(panel.is_some(), |ui| {
+                let menu = ui.menu_button((icon(icons::LAYOUT), "コマ"), |ui| {
+                    ui.weak("選んだコマの、どちら側に足しますか");
+                    if let Some(edge) = look::edges(ui, "tool-add-panel", &[], &parts::ALL_EDGES) {
+                        act = panel.clone().map(|id| Act::AddPanel(id, edge));
+                        ui.close();
+                    }
+                });
+                menu.response.on_disabled_hover_text("先に、隣に足したいコマをクリックして選んでください");
+            });
+            let about = "絵のファイルを、作品の assets フォルダにコピーします。コマを選んでいれば、そのコマに入れます";
+            images = button(ui, icons::IMAGE, "絵…").on_hover_text(about).clicked();
+        });
+        if let Some(step) = turn {
+            self.turn(ui.ctx(), step);
+        }
+        if let Some(act) = act {
+            self.act(ui.ctx(), act);
+        }
+        if images && let Some(files) = self.image_dialog(window).pick_files() {
+            self.take_images(ui.ctx(), &files);
+        }
+    }
+
+    /// 選んだコマか、選んだフキダシの入っているコマ
+    pub(super) fn chosen_panel(&self) -> Option<String> {
+        let (id, page) = (self.picked_id()?, self.written()?);
+        let inside = page.balloons.iter().find(|b| b.id == id).map_or(id, |b| &b.panel);
+        page.panels.iter().find(|p| p.id == inside).map(|p| p.id.clone())
+    }
+
+    /// 右クリックした所のメニュー。`at` はページ上の位置
+    pub(super) fn menu(&mut self, ui: &mut egui::Ui, at: [f32; 2], window: Option<&eframe::Frame>) {
+        let Some(page) = self.written() else { return };
+        let id = self.picked_id().map(str::to_owned);
+        let balloon = id.as_ref().and_then(|id| page.balloons.iter().find(|b| b.id == *id)).cloned();
+        let panel = id.as_ref().and_then(|id| page.panels.iter().find(|p| p.id == *id)).cloned();
+        let last = page.panels.len() < 2;
+        let (mut act, mut choose) = (None, None);
+        if let Some(balloon) = balloon {
+            let id = balloon.id.clone();
+            ui.weak("形");
+            if let Some(shape) = look::shapes(ui, balloon.shape) {
+                act = Some(Act::Reshape(id.clone(), shape));
+            }
+            ui.separator();
+            if let Some((name, tail)) = self.tail_change(&id)
+                && button(ui, icons::CHAT_TEARDROP, name).clicked()
+            {
+                act = Some(tail);
+            }
+            if button(ui, icons::TRASH, "このフキダシを消す").clicked() {
+                act = Some(Act::Remove(id));
+            }
+        } else if let Some(panel) = panel {
+            let id = panel.id.clone();
+            if button(ui, icons::CHAT_CIRCLE, "ここにフキダシを足す").clicked() {
+                act = Some(Act::AddBalloonAt(id.clone(), at));
+            }
+            if button(ui, icons::IMAGE, "このコマの絵を選ぶ…").clicked() {
+                choose = Some(false);
+            }
+            if button(ui, icons::PERSON_ARMS_SPREAD, "枠から飛び出す人物を選ぶ…").clicked() {
+                choose = Some(true);
+            }
+            ui.separator();
+            if ui
+                .add_enabled(!last, egui::Button::new((icon(icons::TRASH), "このコマを消す")))
+                .on_hover_text("中のフキダシも一緒に消します。「元に戻す」で戻せます")
+                .clicked()
+            {
+                act = Some(Act::Remove(id));
+            }
+        } else {
+            if button(ui, icons::TEXT_T, "題名の文字を足す").clicked() {
+                act = Some(Act::AddTitle);
+            }
+            if button(ui, icons::FRAME_CORNERS, "ページ全体を見る").clicked() {
+                self.fit = true;
+                ui.close();
+            }
+        }
+        if let Some(act) = act {
+            ui.close();
+            self.act(ui.ctx(), act);
+        }
+        if let Some(cutout) = choose {
+            ui.close();
+            if let Some(file) = self.image_dialog(window).pick_file() {
+                if cutout {
+                    self.take_cutout(ui.ctx(), &file);
+                } else {
+                    self.take_images(ui.ctx(), &[file]);
+                }
+            }
+        }
+    }
+
+    /// ページに重ねるお知らせ。帯に出すと、ほかのボタンが動いてしまう
+    pub(super) fn messages(&mut self, ctx: &egui::Context, space: Rect) {
+        let stale = self.pages.get(&self.selected).is_some_and(|s| s.stale);
+        let changes = self.pages.get(&self.selected).filter(|s| !s.stale && !s.changes.is_empty()).map(|s| {
+            let name = |c: &Change| match c.kind {
+                Kind::Added => format!("{}（新しい）", c.target),
+                Kind::Changed => c.target.clone(),
+                Kind::Removed => format!("{}（消えた）", c.target),
+            };
+            format!("変わった場所：{}", s.changes.iter().map(name).collect::<Vec<_>>().join("、"))
+        });
+        if self.notice.is_none() && self.told.is_none() && !stale && changes.is_none() {
+            return;
+        }
+        let area = egui::Area::new(egui::Id::unique("messages")).order(egui::Order::Middle).constrain_to(space);
+        let area = area.pivot(egui::Align2::CENTER_TOP).fixed_pos(space.center_top() + vec2(0.0, 8.0));
+        area.show(ctx, |ui| {
+            ui.set_max_width((space.width() - 24.0).clamp(160.0, 520.0));
+            let close = "閉じる";
+            if let Some(notice) = self.notice.clone()
+                && message(ui, icons::WARNING, ERROR, &notice, Some(close))
+            {
+                self.notice = None;
+            }
+            if stale {
+                message(ui, icons::WARNING, ERROR, "原稿を読めないので、前の絵を出しています", None);
+            }
+            if let Some(told) = self.told.clone()
+                && message(ui, icons::CHECK_CIRCLE, DONE, &told, Some(close))
+            {
+                self.told = None;
+            }
+            if let Some(changes) = changes
+                && message(ui, icons::SPARKLE, CHANGED, &changes, Some("強調を消す"))
+                && let Some(state) = self.pages.get_mut(&self.selected)
+            {
+                state.changes.clear();
+            }
+        });
+    }
+}
+
+/// お知らせ1つ。右の印を押したら `true`
+fn message(ui: &mut egui::Ui, code: &str, color: Color32, text: &str, close: Option<&str>) -> bool {
+    let frame = egui::Frame::popup(ui.style()).stroke(egui::Stroke::new(1.5, color));
+    let inside = |ui: &mut egui::Ui| {
+        ui.label(icon(code).color(color));
+        // 閉じる印のぶんを空けて折り返す
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - 36.0).max(80.0));
+            ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+        });
+        close.is_some_and(|about| tool(ui, icons::X, about, true).clicked())
+    };
+    frame.show(ui, |ui| ui.horizontal(inside).inner).inner
+}

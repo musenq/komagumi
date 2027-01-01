@@ -1,4 +1,4 @@
-//! 画像をコマに合わせる計算。画像の中身は読まず、寸法だけを使う。
+//! 画像をコマに合わせる計算。画像の中身は読まず、寸法だけを使う（中身を調べるのは `figure.rs`）。
 
 use std::path::Path;
 
@@ -46,6 +46,22 @@ impl Fit {
         // 注目点をコマの中心に寄せる。ただし画像の端より外は見せない
         let start = [0, 1].map(|i| (focus[i] * image[i] - view[i] / 2.0).clamp(0.0, (image[i] - view[i]).max(0.0)));
         Self { image, scale, corner: [l, t], start, view, flip }
+    }
+
+    /// 切り抜いた絵を、左上が `origin` になるように置く。`clip` の外は使わない
+    ///
+    /// 見える所がなければ、`view` が0以下になる
+    pub fn placed(image: Point, origin: Point, scale: f32, flip: bool, clip: &Polygon) -> Self {
+        let [l, t, r, b] = clip.bounds();
+        let corner = [origin[0].max(l), origin[1].max(t)];
+        let end = [(origin[0] + image[0] * scale).min(r), (origin[1] + image[1] * scale).min(b)];
+        let start = [0, 1].map(|i| (corner[i] - origin[i]) / scale);
+        Self { image, scale, corner, start, view: [0, 1].map(|i| (end[i] - corner[i]) / scale), flip }
+    }
+
+    /// 切り取る前の絵の左上が来る、ページ上の位置
+    pub fn origin(&self) -> Point {
+        [0, 1].map(|i| self.corner[i] - self.start[i] * self.scale)
     }
 
     pub fn dpi(&self) -> f32 {

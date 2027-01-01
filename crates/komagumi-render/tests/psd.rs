@@ -67,3 +67,39 @@ fn stacked_layers_look_the_same_as_png() {
     let flat = psd.rgba();
     assert!(flat.chunks(4).zip(png.rgb.chunks(3)).all(|(a, b)| a[..3] == *b));
 }
+
+#[test]
+fn a_figure_out_of_its_frame_gets_its_own_layer() {
+    let root = std::env::temp_dir().join(format!("komagumi-psd-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let two = |x: u32, y: u32| {
+        let on = (20..140).contains(&x) && y > 30 || (200..280).contains(&x) && y > 90;
+        image::Rgba([(x / 2) as u8, 120, 60, if on { 255 } else { 0 }])
+    };
+    image::RgbaImage::from_fn(300, 400, two).save(root.join("c.png")).unwrap();
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }, { height = 2, panels = [\"p2\"], slant = 9 }]\n\
+                  [[panel]]\nid = \"p1\"\n[[panel]]\nid = \"p2\"\n\
+                  cutout = { image = \"c.png\", edges = [\"top\"], at = [0.4, 0.4], pick = [0.8, 0.8], flip = true }\n";
+    let project = Project {
+        root: root.clone(),
+        ..Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample")).unwrap()
+    };
+    let scene = compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
+    let options = Options { dpi: 60.0, area: Area::Trim };
+    save(&scene, options, &root.join("a.psd"), Format::Psd).unwrap();
+    let png = render(&scene, options).unwrap();
+
+    let data = std::fs::read(root.join("a.psd")).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let psd = Psd::from_bytes(&data).unwrap();
+    let names: Vec<_> = psd.layers().iter().rev().map(|l| l.name()).collect();
+    assert_eq!(names, ["紙", "枠線", "p2 飛び出す絵"]);
+    let layer = psd.layers().iter().find(|l| l.name() == "p2 飛び出す絵").unwrap();
+    let inside = layer.rgba().chunks(4).filter(|p| p[3] > 0).count();
+
+    // 選んだ1人だけが、PNGと同じ大きさで入る
+    let figure = |p: &&[u8]| (100..150).contains(&p[0]) && p[1].abs_diff(120) < 8 && p[2].abs_diff(60) < 8;
+    let on_png = png.rgb.chunks(3).filter(figure).count();
+    assert!(on_png > 5000 && on_png.abs_diff(inside) * 25 < on_png, "{on_png} {inside}");
+}

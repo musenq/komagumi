@@ -10,6 +10,7 @@ pub mod compose;
 pub mod diagnostic;
 pub mod edit;
 pub mod edit_book;
+pub mod figure;
 pub mod fit;
 pub mod font;
 pub mod history;

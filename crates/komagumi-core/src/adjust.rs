@@ -3,14 +3,17 @@
 mod borders;
 mod parts;
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value, json};
 
 use crate::Page;
-use crate::compose::Arrangement;
+use crate::compose::{Arrangement, SAME_RATIO};
 use crate::edit::{Edit, round};
+use crate::figure::{Figure, Piece};
 use crate::fit::Fit;
 use crate::layout::{Border, Line, Place, Point, Polygon, borders};
-use crate::manuscript::{Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
+use crate::manuscript::{Cutout, Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
 
 pub use parts::Added;
 
@@ -27,6 +30,8 @@ pub enum Grip {
     Tail(String),
     /// コマの中の絵
     Image(String),
+    /// 枠線より手前に描く絵
+    Cutout(String),
     Border(Border),
     /// コマの境界の端。傾きを変える。`line` の何番目の点か
     End(Border, usize),
@@ -65,10 +70,24 @@ struct PanelSpot {
     clip: Polygon,
     frame: Polygon,
     fit: Option<Fit>,
+    cutout: Option<CutoutSpot>,
     zoom: f32,
     bleed: Vec<Edge>,
     /// 見せたい範囲
     keepout: Vec<[f32; 4]>,
+}
+
+#[derive(Debug, Clone)]
+struct CutoutSpot {
+    fit: Fit,
+    clip: Polygon,
+    figure: Arc<Figure>,
+    /// 今の置き方の `at` と `height`
+    at: Point,
+    height: f32,
+    /// 人物を囲む範囲
+    rect: [f32; 4],
+    written: Cutout,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +113,11 @@ impl Sheet {
             clip: p.shape.clip.clone(),
             frame: p.shape.frame.clone(),
             fit: p.image.as_ref().map(|(_, fit)| *fit),
+            cutout: p.cutout.as_ref().zip(written(&p.id).and_then(|p| p.cutout.as_ref())).map(|(c, written)| {
+                let (at, height) = c.place(&p.shape.frame);
+                let (clip, figure, written) = (c.clip.clone(), c.figure.clone(), written.clone());
+                CutoutSpot { fit: c.fit, clip, figure, at, height, rect: c.rect, written }
+            }),
             zoom: written(&p.id).map_or(1.0, |p| p.zoom),
             bleed: written(&p.id).map(|p| p.bleed.clone()).unwrap_or_default(),
             keepout: p.keepout.iter().map(|k| k.1).collect(),
@@ -178,8 +202,11 @@ impl Sheet {
         {
             return Some(Grip::Border(b.clone()));
         }
-        let panel = selected.and_then(|id| self.panel(id)).filter(|s| s.fit.is_some() && s.clip.contains(p))?;
-        Some(Grip::Image(panel.id.clone()))
+        let panel = selected.and_then(|id| self.panel(id))?;
+        if panel.cutout.as_ref().is_some_and(|c| c.covers(p)) {
+            return Some(Grip::Cutout(panel.id.clone()));
+        }
+        (panel.fit.is_some() && panel.clip.contains(p)).then(|| Grip::Image(panel.id.clone()))
     }
 
     /// `p` にあるフキダシのID
@@ -187,9 +214,45 @@ impl Sheet {
         self.balloons.iter().rev().find(|b| b.covers(p)).map(|b| b.id.as_str())
     }
 
-    /// `p` にあるコマのID
+    /// `p` にあるコマのID。飛び出した人物の上なら、その人物のコマ
     pub fn panel_at(&self, p: Point) -> Option<&str> {
-        self.panels.iter().rev().find(|s| s.clip.contains(p)).map(|s| s.id.as_str())
+        let out = self.panels.iter().rev().find(|s| s.cutout.as_ref().is_some_and(|c| c.covers(p)));
+        out.or_else(|| self.panels.iter().rev().find(|s| s.clip.contains(p))).map(|s| s.id.as_str())
+    }
+
+    /// ページ上の位置を、`at` の値に変える
+    pub fn ratio(&self, panel: &str, p: Point) -> Option<Value> {
+        self.frame(panel).map(|f| pair(f.ratio(p)))
+    }
+
+    /// 飛び出す絵の人物を囲む範囲。[左, 上, 右, 下]
+    pub fn cutout_rect(&self, panel: &str) -> Option<[f32; 4]> {
+        self.panel(panel)?.cutout.as_ref().map(|c| c.rect)
+    }
+
+    /// 飛び出す絵に、離れて写っている人物
+    pub fn people(&self, panel: &str) -> &[Piece] {
+        self.panel(panel).and_then(|p| p.cutout.as_ref()).map_or(&[], |c| &c.figure.pieces)
+    }
+
+    /// 飛び出す絵の高さ。コマの高さに対する割合
+    pub fn cutout_height(&self, panel: &str) -> Option<f32> {
+        self.panel(panel)?.cutout.as_ref().map(|c| c.height)
+    }
+
+    /// 飛び出す絵を、コマの絵にぴったり重ねられるか
+    pub fn can_follow(&self, panel: &str) -> bool {
+        let Some(PanelSpot { fit: Some(fit), cutout: Some(c), .. }) = self.panel(panel) else { return false };
+        let ratio = |[w, h]: Point| w / h;
+        (ratio(fit.image) / ratio(c.figure.size) - 1.0).abs() < SAME_RATIO
+    }
+
+    /// 飛び出す絵の高さを変える。足元の位置は変えない
+    pub fn resize_cutout(&self, panel: &str, height: f32) -> Option<Edit> {
+        let c = self.panel(panel)?.cutout.as_ref()?;
+        let height = height.max(0.01);
+        let at = [c.at[0], c.at[1] + (c.height - height) / 2.0];
+        Some(c.place(panel, at, height))
     }
 
     /// `from` でつかんで `to` まで動かす
@@ -209,6 +272,12 @@ impl Sheet {
             Grip::Image(id) => {
                 let fit = self.panel(id)?.fit?;
                 Some(set(id, [("focus", pair(fit.moved(by)))]))
+            }
+            Grip::Cutout(id) => {
+                let s = self.panel(id)?;
+                let c = s.cutout.as_ref()?;
+                let [l, t, r, b] = c.rect;
+                Some(c.place(id, s.frame.ratio([(l + r) / 2.0 + by[0], (t + b) / 2.0 + by[1]]), c.height))
             }
             Grip::Border(border) => return self.move_border(border, by),
             Grip::End(border, end) => Some(self.turn_border(border, *end, by)?),
@@ -268,6 +337,18 @@ impl Sheet {
             }
         };
         Some(Drag { edit: set("layout", [("rows", rows)]), by: moved })
+    }
+}
+
+impl CutoutSpot {
+    fn covers(&self, p: Point) -> bool {
+        self.clip.contains(p) && self.figure.covers(self.fit.to_image(p))
+    }
+
+    fn place(&self, panel: &str, at: Point, height: f32) -> Edit {
+        let to = |v: f32| round(v, DIGITS) as f32;
+        let moved = Cutout { at: Some(at.map(to)), height: Some(to(height)), ..self.written.clone() };
+        set(panel, [("cutout", moved.value())])
     }
 }
 
@@ -450,8 +531,16 @@ text = "やあ"
     fn with_image(focus: Point, zoom: f32, flip: bool) -> Sheet {
         let clip = Polygon(vec![[10.0, 20.0], [110.0, 20.0], [110.0, 80.0], [10.0, 80.0]]);
         let fit = Some(Fit::new([2000.0, 2400.0], &clip, focus, zoom, flip));
-        let panels =
-            vec![PanelSpot { id: "p1".into(), frame: clip.clone(), clip, fit, zoom, bleed: vec![], keepout: vec![] }];
+        let panels = vec![PanelSpot {
+            id: "p1".into(),
+            frame: clip.clone(),
+            clip,
+            fit,
+            cutout: None,
+            zoom,
+            bleed: vec![],
+            keepout: vec![],
+        }];
         Sheet { panels, balloons: vec![], borders: vec![], ..placed(SOURCE).1 }
     }
 
@@ -475,6 +564,46 @@ text = "やあ"
             let stopped = with_image(focus, 2.0, flip).panels[0].fit.unwrap().center();
             assert!((stopped[0] - focus[0]).abs() < 0.002, "{stopped:?} {focus:?}");
         }
+    }
+
+    #[test]
+    fn a_cutout_follows_the_pointer_even_outside_the_frame() {
+        let root = std::env::temp_dir().join(format!("komagumi-adjust-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let solid = |x, y| (200..500).contains(&x) && (100..900).contains(&y);
+        let draw = |x, y| image::Rgba([9, 9, 9, if solid(x, y) { 255 } else { 0 }]);
+        image::RgbaImage::from_fn(1000, 1000, draw).save(root.join("c.png")).unwrap();
+        let project = Project { root: root.clone(), ..project() };
+        let source = SOURCE.replace(
+            "id = \"p3\"\n\n[[balloon]]",
+            "id = \"p3\"\ncutout = { image = \"c.png\", edges = [\"top\"] }  # 手前\n\n[[balloon]]",
+        );
+        let sheet = |source: &str| {
+            let page = parse_page(source, "p", &project.book).unwrap();
+            Sheet::new(&arrange(&project, &page).unwrap(), &page, &project.book.page, source)
+        };
+        let s = sheet(&source);
+        let [l, t, r, b] = s.cutout_rect("p3").unwrap();
+        let middle = [(l + r) / 2.0, (t + b) / 2.0];
+        assert!(s.grab(middle, 1.0, None, None).is_none());
+        let grip = s.grab(middle, 1.0, Some("p3"), None).unwrap();
+        assert_eq!(grip, Grip::Cutout("p3".into()));
+        let moved =
+            apply(&source, &[s.drag(&grip, middle, [middle[0] + 20.0, middle[1] - 50.0]).unwrap().edit]).unwrap();
+        assert!(moved.contains("# 手前") && moved.contains("edges = [\"top\"]"), "{moved}");
+        let s = sheet(&moved);
+        let rect = s.cutout_rect("p3").unwrap();
+        close([rect[0], rect[1]], [l + 20.0, t - 50.0]);
+        close([rect[2], rect[3]], [r + 20.0, b - 50.0]);
+        // 飛び出した頭をクリックしても、その人物のコマを選ぶ
+        assert_eq!(s.panel_at([middle[0] + 20.0, rect[1] + 5.0]), Some("p3"));
+        assert_ne!(s.panel_at([r + 40.0, rect[1] + 5.0]), Some("p3"));
+        // 大きさを変えても、足元は動かない
+        let larger = sheet(&apply(&moved, &[s.resize_cutout("p3", 1.5).unwrap()]).unwrap());
+        let taller = larger.cutout_rect("p3").unwrap();
+        assert!((taller[3] - rect[3]).abs() < 0.2, "{taller:?} {rect:?}");
+        assert!((larger.cutout_height("p3").unwrap() - 1.5).abs() < 0.001);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

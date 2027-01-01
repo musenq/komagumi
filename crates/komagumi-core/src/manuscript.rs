@@ -6,7 +6,9 @@ use std::path::{Component, Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
+use crate::edit::round;
 use crate::scene::{Color, Shadow};
 use crate::{Error, Result};
 
@@ -450,6 +452,8 @@ pub struct Panel {
     /// 見せたい範囲。切れたり隠れたりしたときに注意が出る。`label` はしっぽの相手としても使える
     #[serde(default)]
     pub keepout: Vec<Keepout>,
+    /// 枠線より手前に描く、背景が透明な人物の絵。枠から飛び出させるときに使う
+    pub cutout: Option<Cutout>,
     /// 断ち切りにする辺。ページの外側に面した辺だけ
     #[serde(default)]
     pub bleed: Vec<Edge>,
@@ -460,7 +464,68 @@ pub struct Panel {
     pub polygon: Option<Vec<[f32; 2]>>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+impl Cutout {
+    /// 編集命令に書く値
+    pub fn value(&self) -> Value {
+        let all = |values: &[f32]| values.iter().map(|v| round(*v, 4)).collect::<Vec<_>>();
+        let path = self.image.to_string_lossy().replace('\\', "/");
+        let mut out = serde_json::Map::from_iter([("image".to_owned(), json!(path))]);
+        let mut put = |key: &str, value: Value| _ = out.insert(key.to_owned(), value);
+        if !self.edges.is_empty() {
+            put("edges", self.edges.iter().map(|e| e.name()).collect());
+        }
+        if let Some(at) = self.at {
+            put("at", json!(all(&at)));
+        }
+        if let Some(height) = self.height {
+            put("height", json!(round(height, 4)));
+        }
+        if let Some(pick) = self.pick {
+            put("pick", json!(all(&pick)));
+        }
+        if self.flip {
+            put("flip", json!(true));
+        }
+        if !self.keepout.is_empty() {
+            let keepout = self.keepout.iter().map(|k| json!({ "label": k.label, "rect": all(&k.rect) }));
+            put("keepout", keepout.collect());
+        }
+        out.into()
+    }
+}
+
+impl Panel {
+    /// 絵と、飛び出す絵の、見せたい範囲
+    pub fn keepouts(&self) -> impl Iterator<Item = &Keepout> {
+        self.keepout.iter().chain(self.cutout.iter().flat_map(|c| &c.keepout))
+    }
+}
+
+/// 枠線より手前、フキダシより奥に描く人物。`at` と `height` を省略し、コマの `image` と縦横比が同じなら、`image` にぴったり重なる
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Cutout {
+    /// 作品フォルダからの画像のパス。人物だけを切り抜いた、背景が透明なPNGかWebP
+    pub image: PathBuf,
+    /// 飛び出してよい辺。ほかの辺では枠線の内側で切れる。飛び出す所が横にも広いときは、左右も書く
+    #[serde(default)]
+    pub edges: Vec<Edge>,
+    /// 人物の中心の位置。フキダシの `at` と同じく、コマに対する割合。透明な余白は数えない
+    pub at: Option<[f32; 2]>,
+    /// 人物の高さ。コマの高さに対する割合で、1なら同じ高さ。透明な余白は数えない
+    #[schemars(range(min = 0.01, max = 20.0))]
+    pub height: Option<f32>,
+    /// 何人かが離れて写っているとき、1人だけを使う。その人の体のどこかの点を、画像に対する割合 [横, 縦] で書く
+    pub pick: Option<[f32; 2]>,
+    /// 左右反転する。`pick` と `keepout` は、反転する前の画像の位置のまま書く
+    #[serde(default)]
+    pub flip: bool,
+    /// この絵の中の、見せたい範囲。書き方と働きは、コマの `keepout` と同じ
+    #[serde(default)]
+    pub keepout: Vec<Keepout>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Keepout {
     /// 「顔」「手」などの名前
@@ -931,6 +996,21 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         if p.image.as_ref().is_some_and(|i| i.as_os_str().is_empty()) {
             return Err(invalid(path, format!("コマ「{}」: image が空です", p.id)));
         }
+        if let Some(c) = &p.cutout {
+            let wrong = |what: &str| Err(invalid(path, format!("コマ「{}」の cutout: {what}", p.id)));
+            if c.image.as_os_str().is_empty() {
+                return wrong("image が空です");
+            }
+            if c.at.is_some_and(|at| !at.iter().all(|v| v.is_finite())) {
+                return wrong("at は数を2つ書いてください");
+            }
+            if c.height.is_some_and(|h| !(0.01..=20.0).contains(&h)) {
+                return wrong("height は0.01〜20の数にしてください（1でコマと同じ高さ）");
+            }
+            if c.pick.is_some_and(|at| !at.iter().all(|v| (0.0..=1.0).contains(v))) {
+                return wrong("pick は0〜1の数を2つ書いてください");
+            }
+        }
     }
     for b in &page.balloons {
         let panel = page.panels.iter().find(|p| p.id == b.panel);
@@ -965,7 +1045,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             return Err(invalid(path, format!("フキダシ「{}」: {problem}", b.id)));
         }
         if let Some(TailTo::Keepout(label)) = &b.tail_to {
-            let known: Vec<_> = panel.iter().flat_map(|p| &p.keepout).map(|k| k.label.as_str()).collect();
+            let known: Vec<_> = panel.iter().flat_map(|p| p.keepouts()).map(|k| k.label.as_str()).collect();
             let problem = match known.iter().filter(|k| *k == label).count() {
                 1 => None,
                 0 if known.is_empty() => Some("ありません（ここには keepout がありません）".into()),

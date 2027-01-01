@@ -3,11 +3,11 @@
 use serde_json::{Value, json};
 
 use crate::balloon::Toward;
-use crate::compose::{Arrangement, PlacedBalloon, PlacedPanel, Q};
+use crate::compose::{Arrangement, PlacedBalloon, PlacedCutout, PlacedPanel, Q, reach};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::{Edit, round};
-use crate::layout::{PanelShape, Point, Polygon};
-use crate::manuscript::{Balloon, Direction, Panel, Shape, TailTo};
+use crate::layout::{PanelShape, Point, Polygon, beyond};
+use crate::manuscript::{Balloon, Cutout, Direction, Edge, Panel, Shape, TailTo};
 use crate::scene::flatten;
 use crate::{Page, Project, balloon, lock};
 
@@ -40,12 +40,13 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
     let mut keepouts = Vec::new();
     for (placed, panel) in a.panels.iter().filter_map(|p| Some((p, page.panels.iter().find(|q| q.id == p.id)?))) {
         image(a, placed, panel, &mut keepouts, &mut out);
+        cutout(a, placed, panel, &mut keepouts, &mut out);
     }
     for (i, (placed, source)) in a.balloons.iter().zip(&page.balloons).enumerate() {
         text(a, placed, source, &mut out);
         near_edge(a, placed, &mut out);
         across_panel(a, i, source, &keepouts, &mut out);
-        let drawn = page.panels.iter().any(|p| p.id == placed.panel && p.image.is_some());
+        let drawn = page.panels.iter().any(|p| p.id == placed.panel && (p.image.is_some() || p.cutout.is_some()));
         tail(a, i, source, drawn, &keepouts, &mut out);
         covers(a, i, source, &keepouts, &mut out);
         overlap(a, i, &keepouts, &mut out);
@@ -105,10 +106,7 @@ fn image<'a>(
 
     for k in &panel.keepout {
         let rect = fit.rect_to_page(k.rect);
-        // 誤差のぶんだけ小さくして調べる
-        let [l, t, r, b] = [rect[0] + TOLERANCE, rect[1] + TOLERANCE, rect[2] - TOLERANCE, rect[3] - TOLERANCE];
-        let on_page = l >= 0.0 && t >= 0.0 && r <= a.size[0] && b <= a.size[1];
-        if !(on_page && [[l, t], [r, t], [r, b], [l, b]].iter().all(|p| clip.contains(*p))) {
+        if !shown_whole(a, rect, clip) {
             out.push(Diagnostic::new(
                 Rule::KeepoutCut,
                 id,
@@ -140,6 +138,143 @@ fn image<'a>(
             .fix(fix),
         );
     }
+}
+
+/// 見せたい範囲が、`clip` とページの中に全部入っているか
+fn shown_whole(a: &Arrangement, rect: Rect, clip: &Polygon) -> bool {
+    // 誤差のぶんだけ小さくして調べる
+    let [l, t, r, b] = [rect[0] + TOLERANCE, rect[1] + TOLERANCE, rect[2] - TOLERANCE, rect[3] - TOLERANCE];
+    let on_page = l >= 0.0 && t >= 0.0 && r <= a.size[0] && b <= a.size[1];
+    on_page && [[l, t], [r, t], [r, b], [l, b]].iter().all(|p| clip.contains(*p))
+}
+
+/// 枠線より手前に描く絵
+fn cutout<'a>(
+    a: &'a Arrangement,
+    placed: &'a PlacedPanel,
+    panel: &'a Panel,
+    keepouts: &mut Vec<Keepout<'a>>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let (Some(cut), Some(source)) = (&placed.cutout, &panel.cutout) else { return };
+    let id = &panel.id;
+    let change = |with: Cutout| set(id, "cutout", with.value());
+    if !cut.figure.clear {
+        out.push(Diagnostic::new(
+            Rule::CutoutOpaque,
+            id,
+            format!("cutout の画像 {} に透明な所がないので、四角いまま枠に重なります", source.image.display()),
+            "人物だけを切り抜いて、背景を透明にしたPNGかWebPに替えてください。切り抜いていない絵は image に書きます",
+        ));
+        return;
+    }
+
+    let missing = cut_edges(a, placed, cut, &source.edges);
+    if !missing.is_empty() {
+        let names: Vec<_> = missing.iter().map(|e| e.name()).collect();
+        let edges = source.edges.iter().chain(&missing).copied().collect();
+        out.push(
+            Diagnostic::new(
+                Rule::CutoutCut,
+                id,
+                format!("枠から飛び出した所が、{} の辺の延長で、まっすぐ切れています", names.join(" と ")),
+                "cutout の edges にその辺も書くか、at と height で、飛び出す所がコマの幅に収まるようにしてください",
+            )
+            .fix(change(Cutout { edges, ..source.clone() })),
+        );
+    }
+
+    // 隣のコマの顔などを隠していないか。あとに書いたコマの飛び出す絵は、この絵の上に描く
+    let order = |id: &str| a.panels.iter().position(|p| p.id == id);
+    let others =
+        a.panels.iter().filter(|p| p.id != *id).flat_map(|p| p.keepout.iter().enumerate().map(move |k| (p, k)));
+    let others = others.filter(|(p, (i, _))| *i < p.behind || order(&p.id) < order(id));
+    let others: Vec<_> = others.map(|(p, (_, k))| (p.id.as_str(), k)).collect();
+    let hides = |clip: &Polygon, rect: Rect| {
+        let seen = samples(rect).filter(|p| clip.contains(*p) && cut.figure.covers(cut.fit.to_image(*p))).count();
+        seen as f32 / (SAMPLES * SAMPLES) as f32
+    };
+    let hidden: Vec<_> = others.iter().filter(|(_, k)| hides(&cut.clip, k.1) > COVER).collect();
+    let mut fix = (!hidden.is_empty()).then(|| {
+        // 飛び出す辺を1つだけ減らす。だめなら全部やめる
+        let less = source.edges.iter().map(|e| source.edges.iter().copied().filter(|o| o != e).collect());
+        let border = if placed.border { a.border } else { 0.0 };
+        let clear = |edges: &Vec<Edge>| {
+            let clip = reach(&placed.shape, edges, border, a.size, a.bleed);
+            others.iter().all(|(_, k)| hides(&clip, k.1) <= COVER) && cut_edges(a, placed, cut, edges).is_empty()
+        };
+        let edges = less.chain([vec![]]).find(clear)?;
+        Some(change(Cutout { edges, ..source.clone() }))
+    });
+    for (panel, (label, rect)) in hidden {
+        out.push(
+            Diagnostic::new(
+                Rule::CoversKeepout,
+                id,
+                format!(
+                    "飛び出した絵が、コマ「{panel}」の keepout「{label}」を{:.0}%隠しています",
+                    hides(&cut.clip, *rect) * 100.0
+                ),
+                "cutout の at か height で飛び出す所を小さくするか、edges から辺を外すか、隣のコマの focus を寄せてください",
+            )
+            .fix(fix.take().flatten()),
+        );
+    }
+
+    for k in &source.keepout {
+        let rect = cut.fit.rect_to_page(k.rect);
+        if !shown_whole(a, rect, &cut.clip) {
+            out.push(Diagnostic::new(
+                Rule::KeepoutCut,
+                id,
+                format!("cutout の keepout「{}」が枠かページの端で切れています", k.label),
+                "cutout の at と height を変えるか、edges に切れている側の辺を書いてください",
+            ));
+        }
+        keepouts.push(Keepout { panel: id, label: &k.label, rect });
+    }
+
+    let dpi = cut.fit.dpi();
+    if dpi.round() < MIN_DPI {
+        let (_, height) = cut.place(&placed.shape.frame);
+        let enough = (height * dpi / MIN_DPI * 100.0).floor() / 100.0;
+        let smaller = Cutout { height: Some(enough), ..source.clone() };
+        // コマの絵に重ねているときは、コマの絵の注意と同じ直し方になる
+        let own = source.at.is_some() || source.height.is_some();
+        out.push(
+            Diagnostic::new(
+                Rule::LowResolution,
+                id,
+                format!("cutout の画像の解像度が低めです（仕上がりで約{dpi:.0}dpi、目安は{MIN_DPI:.0}dpi以上）"),
+                format!("height を{enough:.2}以下に下げるか、大きい画像に替えてください"),
+            )
+            .fix((own && enough > 0.0).then(|| change(smaller))),
+        );
+    }
+}
+
+/// `open` の辺から飛び出した所が、ほかの辺の延長で目に見えて切れるなら、その辺
+fn cut_edges(a: &Arrangement, placed: &PlacedPanel, cut: &PlacedCutout, open: &[Edge]) -> Vec<Edge> {
+    /// 切れたとみなす広さ（mm²）と、辺からの遠さ（mm）
+    const AREA: f32 = 6.0;
+    const FAR: f32 = 0.5;
+    let (opened, closed): (Vec<_>, Vec<_>) = placed.shape.edges().into_iter().partition(|(e, _)| open.contains(e));
+    let outside: Vec<Point> = cut
+        .figure
+        .cells()
+        .map(|p| cut.fit.to_page(p))
+        .filter(|p| (0.0..=a.size[0]).contains(&p[0]) && (0.0..=a.size[1]).contains(&p[1]))
+        .filter(|p| opened.iter().any(|(_, line)| beyond(*line, *p) > FAR))
+        .collect();
+    let cell = (cut.figure.cell() * cut.fit.scale).powi(2);
+    let mut found: Vec<Edge> = Vec::new();
+    for (edge, line) in closed {
+        let count = outside.iter().filter(|p| beyond(line, **p) > FAR).count();
+        if count as f32 * cell > AREA && !found.contains(&edge) {
+            found.push(edge);
+        }
+    }
+    found
 }
 
 fn text(a: &Arrangement, b: &PlacedBalloon, source: &Balloon, out: &mut Vec<Diagnostic>) {
@@ -383,7 +518,8 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
     }
     let Some(base) = a.base(&b.panel) else { return };
     let on_page = (0.0..=a.size[0]).contains(&tip[0]) && (0.0..=a.size[1]).contains(&tip[1]);
-    if on_page && base.clip.contains(tip) {
+    let on_figure = a.panel(&b.panel).and_then(|p| p.cutout.as_ref()).is_some_and(|c| c.covers(tip));
+    if on_page && (b.room.contains(tip) || on_figure) {
         return;
     }
     // フキダシの中心へ向けて戻し、コマに入った所を候補にする
@@ -434,10 +570,10 @@ fn covered(shape: &[Polygon], center: Point, rect: Rect) -> f32 {
 }
 
 /// フキダシを `center` に置いたときのしっぽの先
-fn tip_from(a: &Arrangement, b: &PlacedBalloon, center: Point) -> Option<Point> {
-    match (b.toward, a.panel(&b.panel)) {
-        (Some(to), Some(panel)) => Some(balloon::tip_before(b.form, center, b.radius, to, &panel.shape.clip)),
-        _ => b.tip,
+fn tip_from(b: &PlacedBalloon, center: Point) -> Option<Point> {
+    match b.toward {
+        Some(to) => Some(balloon::tip_before(b.form, center, b.radius, to, &b.room)),
+        None => b.tip,
     }
 }
 
@@ -501,7 +637,7 @@ fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout],
         // 先が中に入り込んでいるなら、手前で止める。通り抜けているなら、フキダシのほうを動かす
         let stop = a.panel(&b.panel).filter(|_| own).and_then(|panel| {
             let to = Toward { rect: k.rect, gap: source.tail_gap };
-            let before = balloon::tip_before(b.form, b.center, b.radius, to, &panel.shape.clip);
+            let before = balloon::tip_before(b.form, b.center, b.radius, to, &b.room);
             let clear = balloon::tail(b.form, b.center, b.radius, before).is_some()
                 && tail_hits(b, b.center, Some(before), keepouts).is_empty();
             let named = keepouts.iter().filter(|o| (o.panel, o.label) == (k.panel, k.label)).count() == 1;
@@ -769,7 +905,7 @@ fn free_place(
     let others: Vec<_> = a.balloons.iter().map(|o| Solid::new(o, o.center)).collect();
     let joined = a.joined(index);
     let clear = |p: Point| {
-        let tip = tip_from(a, b, p);
+        let tip = tip_from(b, p);
         let solid = Solid::new(b, p);
         shortage(a, [p[0] - rx, p[1] - ry, p[0] + rx, p[1] + ry]) <= 0.0
             && (l..=r).contains(&p[0])

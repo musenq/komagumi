@@ -242,7 +242,7 @@ impl Work {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let start = ui.add_enabled(!pages.is_empty(), egui::Button::new("書き出す")).clicked();
+            let start = ui.add_enabled(!pages.is_empty(), look::primary(look::icons::EXPORT, "書き出す")).clicked();
             (start, ui.button("やめる").clicked())
         })
         .inner
@@ -272,7 +272,9 @@ impl Work {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let folder = done.as_ref().ok().and_then(|d| d.files.first()?.parent());
-            if let Some(folder) = folder.filter(|_| ui.button("フォルダを開く").clicked()) {
+            if let Some(folder) =
+                folder.filter(|_| look::button(ui, look::icons::FOLDER_OPEN, "フォルダを開く").clicked())
+            {
                 open_folder(folder);
             }
             ui.button("閉じる").clicked()

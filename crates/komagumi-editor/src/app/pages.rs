@@ -4,6 +4,7 @@ use komagumi_core::pages::{insert_page, move_page, remove_pages};
 use komagumi_core::{Error, Project, starter};
 
 use super::*;
+use crate::look::{button, icons, tool};
 
 #[derive(Clone, Copy)]
 pub(super) enum Order {
@@ -30,12 +31,14 @@ impl Work {
     pub(super) fn order_buttons(&self, ui: &mut egui::Ui) -> Option<Order> {
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
-            let add = ui.button("＋ ページ").on_hover_text("選んでいるページの次に、新しいページを足します");
+            let add =
+                button(ui, icons::FILE_PLUS, "ページ").on_hover_text("選んでいるページの次に、新しいページを足します");
             if add.clicked() {
                 chosen = Some(Order::Add);
             }
             if let Some(note) = &self.order.undo {
-                let undo = ui.button("並びを戻す").on_hover_text(format!("元に戻す：{note}"));
+                let undo =
+                    button(ui, icons::ARROW_COUNTER_CLOCKWISE, "並びを戻す").on_hover_text(format!("元に戻す：{note}"));
                 if undo.clicked() {
                     chosen = Some(Order::Undo);
                 }
@@ -50,13 +53,17 @@ impl Work {
         let at = numbers.iter().position(|n| *n == number);
         let next = |step| at.and_then(|i| i.checked_add_signed(step)).and_then(|i| numbers.get(i)).copied();
         ui.horizontal_wrapped(|ui| {
-            for (name, about, to) in [("▲", "1つ前へ動かす", next(-1)), ("▼", "1つ後ろへ動かす", next(1))]
-            {
-                if ui.add_enabled(to.is_some(), egui::Button::new(name)).on_hover_text(about).clicked() {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let moves = [
+                (icons::ARROW_UP, "このページを、1つ前へ動かす", next(-1)),
+                (icons::ARROW_DOWN, "このページを、1つ後ろへ動かす", next(1)),
+            ];
+            for (code, about, to) in moves {
+                if tool(ui, code, about, to.is_some()).clicked() {
                     chosen = to.map(Order::Swap);
                 }
             }
-            if ui.button("消す").on_hover_text("このページを消します。「並びを戻す」で戻せます").clicked()
+            if tool(ui, icons::TRASH, "このページを消します。「並びを戻す」で戻せます", true).clicked()
             {
                 chosen = Some(Order::Remove);
             }
