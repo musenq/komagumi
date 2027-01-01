@@ -77,7 +77,7 @@ komagumi --version
 
 The GUI editor (`komagumi-editor`) requires Ubuntu 22.04, Debian 12, or later (the `komagumi` CLI works on older distributions as well).
 
-On any OS, installation is complete once you see output like `komagumi 0.4.0`. Keep the extracted folder handy; it contains sample images used in the next chapter.
+On any OS, installation is complete once you see output like `komagumi 0.5.0`. Keep the extracted folder handy; it contains sample images used in the next chapter.
 
 ### Installing with npm
 

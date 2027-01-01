@@ -48,10 +48,11 @@ for (const { name, file, os, cpu } of platforms) {
   chmodSync(path.join(dir, exe), 0o755);
   cpSync(path.join(from, "licenses"), path.join(dir, "licenses"), { recursive: true });
   rmSync(from, { recursive: true });
-  const about = `komagumi の本体（${os}）`;
+  const about = `The komagumi program for ${os} / komagumi の本体（${os}）`;
   writeFileSync(
     path.join(dir, "README.md"),
-    `[komagumi](https://www.npmjs.com/package/komagumi) の本体（${os}）です。直接は入れず、\`komagumi\` を入れてください。\n`,
+    `The [komagumi](https://www.npmjs.com/package/komagumi) program for ${os}. Install \`komagumi\` instead of this package.\n\n` +
+      `[komagumi](https://www.npmjs.com/package/komagumi) の本体（${os}）です。直接は入れず、\`komagumi\` を入れてください。\n`,
   );
   pack(name, about, { os: [os], cpu, files: [exe, "licenses"], preferUnplugged: true, publishConfig: { access: "public" } });
 }
@@ -60,7 +61,7 @@ mkdirSync(path.join(out, "komagumi"));
 for (const file of ["dist/npm/komagumi.js", "dist/npm/README.md", "LICENSE-MIT", "LICENSE-APACHE"]) {
   copyFileSync(path.join(root, file), path.join(out, "komagumi", path.basename(file)));
 }
-pack("komagumi", "AIと人が同じ原稿を扱えるマンガ組版ツール（コマンドとMCPサーバー）", {
+pack("komagumi", "Comic and manga typesetting tool for humans and AI (CLI and MCP server) / AIと人が同じ原稿を扱えるマンガ組版ツール", {
   keywords: ["manga", "comic", "typesetting", "mcp", "mcp-server"],
   bin: { komagumi: "komagumi.js" },
   files: ["komagumi.js", "LICENSE-MIT", "LICENSE-APACHE"],

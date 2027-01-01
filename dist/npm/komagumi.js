@@ -12,14 +12,17 @@ const PACKAGES = {
   "linux x64": ["@musenq/komagumi-linux-x64", "komagumi"],
 };
 
-function stop(message) {
-  console.error(message);
+/** 画面の言葉は本体が決めるので、本体を動かせないここでは両方を出す */
+function stop(english, japanese) {
+  console.error(`${english}\n\n${japanese}`);
   process.exit(1);
 }
 
 const found = PACKAGES[`${process.platform} ${process.arch}`];
 if (!found) {
   stop(
+    `komagumi is not available for this PC (${process.platform} ${process.arch}). ` +
+      "It runs on Windows x64, macOS, and Linux x64. To build it from source, see https://github.com/musenq/komagumi",
     `komagumi は、このPC（${process.platform} ${process.arch}）向けには配布していません。` +
       "対応しているのは Windows x64、macOS、Linux x64 です。ソースからのビルド方法: https://github.com/musenq/komagumi",
   );
@@ -31,6 +34,7 @@ try {
   program = path.join(path.dirname(require.resolve(`${name}/package.json`)), file);
 } catch {
   stop(
+    `The komagumi program (${name}) is not installed. Install it again without --omit=optional or --no-optional: npm install -g komagumi`,
     `komagumi の本体（${name}）が入っていません。--omit=optional や --no-optional を付けずに、入れ直してください: npm install -g komagumi`,
   );
 }
@@ -40,5 +44,5 @@ const child = spawn(program, process.argv.slice(2), { stdio: "inherit" });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => child.kill(signal));
 }
-child.on("error", (e) => stop(`komagumi を起動できません（${program}）: ${e.message}`));
+child.on("error", (e) => stop(`Could not start komagumi (${program}): ${e.message}`, `komagumi を起動できません（${program}）`));
 child.on("exit", (code) => process.exit(code ?? 1));

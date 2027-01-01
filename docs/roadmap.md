@@ -14,6 +14,11 @@
 
 ### 次のタスク
 
+- [ ] `v0.5.0` を出す（画面・コマンド・MCP・文書の英語化）
+  - [x] 版を上げ、npmのパッケージの説明と起動できないときの文、ライセンス一覧の前書き、macOSのアプリ情報を日英にそろえる
+  - [x] サンプルと「メロンパンと傘」の出力画像が、Windows版では `v0.4.0` と完全に一致することを確認。Windowsの実際の画面を日英とも確認
+  - [ ] コミットしてプッシュし、CIが通ったらタグを付けて下書きを作る。配布ファイルを確かめて公開する
+  - [ ] npmの4つのパッケージで `npm.yml` を信頼する設定をし（2日以内に使う）、Releasesの公開のあと、npmの画面で承認する
 - [ ] **（未確認）** 出力PSDをCLIP STUDIO PAINT / Photoshopで、出力EPUBをKindle Previewer / 電子書籍リーダーで開いて実機確認する。確認環境が整い次第実施し、完了後に `manual.md`・`format.md`・`README.md` の「未確認」表記を外す
 - [x] リポジトリとGitHub Releasesを、UI・ドキュメントは日本語のまま公開する（2027年1月1日。ログインなしでREADME・マニュアル・配布ファイルを開けることを確認）
 - [x] npmで配布し、`claude mcp add komagumi -- npx -y komagumi@latest mcp` で導入できるようにする（2027年1月1日に `0.4.0` を公開。Linux・Windowsでnpmから導入し、MCPでページを描けることと、Windows版Claude Codeがつながることを確認）
