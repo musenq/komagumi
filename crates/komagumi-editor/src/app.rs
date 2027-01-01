@@ -21,7 +21,7 @@ mod source;
 mod spread;
 mod tools;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -129,6 +129,10 @@ struct Work {
     fit: bool,
     /// 一覧を、選んだページまで動かす
     reveal: bool,
+    /// 一覧で、下にボタンを出したことのあるページ。ほかを選んでも場所を空けておき、押したページを動かさない
+    opened: BTreeSet<u32>,
+    /// 一覧の、ボタンの行の高さ
+    buttons: f32,
     /// 書いているセリフ
     editing: Option<Editing>,
     /// 次に描くときに、セリフの欄を選ぶ
@@ -279,6 +283,8 @@ impl App {
             view: TSTransform::IDENTITY,
             fit: true,
             reveal: false,
+            opened: BTreeSet::new(),
+            buttons: 0.0,
             editing: None,
             focus: false,
             moving: None,
@@ -1076,72 +1082,68 @@ impl Work {
                 let selected = number == self.selected;
                 let [w, h] = state.map(|s| s.size).filter(|s| s[0] > 0.0).unwrap_or([182.0, 257.0]);
                 let size = vec2(width, width * h / w);
-                let response = ui
-                    .vertical(|ui| {
-                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                        match state.and_then(|s| s.thumb.as_ref()) {
-                            Some(thumb) => egui::Image::new(thumb).paint_at(ui, rect),
-                            None => _ = ui.painter().rect_filled(rect, 0.0, Color32::WHITE),
-                        }
-                        let stroke = match (selected, response.hovered()) {
-                            (true, _) => egui::Stroke::new(3.0, PICKED),
-                            (_, true) => egui::Stroke::new(2.0, Color32::GRAY),
-                            _ => egui::Stroke::new(1.0, Color32::LIGHT_GRAY),
-                        };
-                        ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Outside);
-                        let font = egui::FontId::proportional(13.0);
-                        if self.activity.as_ref().is_some_and(|a| a.page == Some(number)) {
-                            let badge = Rect::from_min_size(rect.right_top() - vec2(28.0, 0.0), vec2(28.0, 20.0));
-                            ui.painter().rect_filled(badge, 0.0, PICKED);
-                            let center = egui::Align2::CENTER_CENTER;
-                            ui.painter().text(badge.center(), center, "AI", font.clone(), Color32::WHITE);
-                        }
-                        if state.is_some_and(|s| s.unseen) {
-                            let badge = Rect::from_min_size(rect.min, vec2(36.0, 20.0));
-                            ui.painter().rect_filled(badge, 0.0, CHANGED);
-                            ui.painter().text(
-                                badge.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "変更",
-                                font,
-                                Color32::WHITE,
-                            );
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(number.to_string()).strong());
-                            let Some(state) = state else { return };
-                            for (severity, color, code, name) in KINDS {
-                                let count = state.count(severity);
-                                if count == 0 {
-                                    continue;
-                                }
-                                let text = RichText::new(format!("{name} {count}件")).color(color);
-                                let label =
-                                    ui.add(egui::Button::new((icon(code).size(14.0).color(color), text)).small());
-                                let found = state.diagnostics.iter().filter(|d| d.severity == severity);
-                                let list: Vec<_> = found
-                                    .map(|d| {
-                                        format!("・{}　{}", d.target, d.message.lines().next().unwrap_or_default())
-                                    })
-                                    .collect();
-                                let about = format!(
-                                    "このページの検査で見つかった{name}です。押すと、下の検査結果へ移ります\n{}",
-                                    list.join("\n")
-                                );
-                                if label.on_hover_text(about).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                    asked = Some((number, severity));
-                                }
+                let block = ui.vertical(|ui| {
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    match state.and_then(|s| s.thumb.as_ref()) {
+                        Some(thumb) => egui::Image::new(thumb).paint_at(ui, rect),
+                        None => _ = ui.painter().rect_filled(rect, 0.0, Color32::WHITE),
+                    }
+                    let stroke = match (selected, response.hovered()) {
+                        (true, _) => egui::Stroke::new(3.0, PICKED),
+                        (_, true) => egui::Stroke::new(2.0, Color32::GRAY),
+                        _ => egui::Stroke::new(1.0, Color32::LIGHT_GRAY),
+                    };
+                    ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Outside);
+                    let font = egui::FontId::proportional(13.0);
+                    if self.activity.as_ref().is_some_and(|a| a.page == Some(number)) {
+                        let badge = Rect::from_min_size(rect.right_top() - vec2(28.0, 0.0), vec2(28.0, 20.0));
+                        ui.painter().rect_filled(badge, 0.0, PICKED);
+                        let center = egui::Align2::CENTER_CENTER;
+                        ui.painter().text(badge.center(), center, "AI", font.clone(), Color32::WHITE);
+                    }
+                    if state.is_some_and(|s| s.unseen) {
+                        let badge = Rect::from_min_size(rect.min, vec2(36.0, 20.0));
+                        ui.painter().rect_filled(badge, 0.0, CHANGED);
+                        ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, "変更", font, Color32::WHITE);
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(number.to_string()).strong());
+                        let Some(state) = state else { return };
+                        for (severity, color, code, name) in KINDS {
+                            let count = state.count(severity);
+                            if count == 0 {
+                                continue;
                             }
-                        });
-                        if selected {
-                            order = Self::page_buttons(ui, &numbers, number).or(order.take());
+                            let text = RichText::new(format!("{name} {count}件")).color(color);
+                            let label = ui.add(egui::Button::new((icon(code).size(14.0).color(color), text)).small());
+                            let found = state.diagnostics.iter().filter(|d| d.severity == severity);
+                            let list: Vec<_> = found
+                                .map(|d| format!("・{}　{}", d.target, d.message.lines().next().unwrap_or_default()))
+                                .collect();
+                            let about = format!(
+                                "このページの検査で見つかった{name}です。押すと、下の検査結果へ移ります\n{}",
+                                list.join("\n")
+                            );
+                            if label.on_hover_text(about).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                asked = Some((number, severity));
+                            }
                         }
-                        response
-                    })
-                    .inner;
+                    });
+                    if selected {
+                        let row = ui.scope(|ui| Self::page_buttons(ui, &numbers, number));
+                        order = row.inner.or(order.take());
+                        self.buttons = row.response.rect.height();
+                        self.opened.insert(number);
+                    } else if self.opened.contains(&number) {
+                        ui.allocate_space(vec2(0.0, self.buttons));
+                    }
+                    response
+                });
+                let response = block.inner;
                 ui.add_space(6.0);
                 if selected && self.reveal {
-                    response.scroll_to_me(None);
+                    // 下のボタンまで見せる
+                    block.response.scroll_to_me(None);
                     self.reveal = false;
                 }
                 if response.clicked() {
@@ -1149,6 +1151,8 @@ impl Work {
                 }
             }
         });
+        // 押したページは見えているので、一覧は動かさない
+        let still = clicked.is_some() || asked.is_some();
         if let Some(number) = clicked {
             self.select(ui.ctx(), number);
         }
@@ -1159,6 +1163,9 @@ impl Work {
                 self.show_result = true;
                 self.folded = false;
             }
+        }
+        if still {
+            self.reveal = false;
         }
         if let Some(order) = order {
             self.rearrange(ui.ctx(), order);
@@ -1852,11 +1859,14 @@ mod tests {
 
         /// 右の欄をスクロールする。負の値で、下のほうを出す
         fn scroll(&mut self, down: f32) {
-            let right = pos2(1000.0, 500.0);
+            self.scroll_at(pos2(1000.0, 500.0), down);
+        }
+
+        fn scroll_at(&mut self, place: Pos2, down: f32) {
             let (unit, modifiers) = (egui::MouseWheelUnit::Point, Modifiers::NONE);
             let (delta, phase) = (vec2(0.0, down), egui::TouchPhase::Move);
             let source = egui::MouseWheelSource::Wheel;
-            self.send(vec![Event::PointerMoved(right), Event::MouseWheel { unit, delta, phase, modifiers, source }]);
+            self.send(vec![Event::PointerMoved(place), Event::MouseWheel { unit, delta, phase, modifiers, source }]);
             // なめらかに動くので、止まるまで待つ
             for _ in 0..8 {
                 self.send(vec![]);
@@ -2946,6 +2956,51 @@ text = "うう"
         s.until(App::ready);
         assert_eq!(s.work().book.as_ref().unwrap().title, "雨の日");
         assert_eq!(s.work().root, work.0.join("雨の日"));
+    }
+
+    #[test]
+    fn a_clicked_page_stays_in_its_place() {
+        let work = testing::Work::new("still");
+        for n in 3..=8 {
+            work.write(&format!("pages/{n:03}.toml"), PAGE);
+        }
+        let mut s = Screen::new(&work);
+        // 一覧に見えている、ページの番号の場所
+        let places = |s: &Screen| -> BTreeMap<u32, f32> {
+            let listed = s.texts.iter().filter(|t| t.1.right() < LIST);
+            listed.filter_map(|(t, place)| Some((t.parse().ok()?, place.top()))).collect()
+        };
+        let click = |s: &mut Screen, number: u32, above: f32| {
+            let old = places(s);
+            s.click(pos2(LIST / 2.0, old[&number] - above));
+            // 一覧が動くとしたら、なめらかに動くので、止まるまで待つ
+            for _ in 0..20 {
+                s.send(vec![]);
+            }
+            assert_eq!(s.work().selected, number);
+            let new = places(s);
+            for (n, top) in old.iter().filter(|(n, _)| **n <= number) {
+                assert!((new[n] - top).abs() < 0.5, "{number}を押すと{n}が動く: {top} -> {}", new[n]);
+            }
+            (old, new)
+        };
+        // 下のページが動いて、ボタンの場所が空く
+        let (old, new) = click(&mut s, 2, 20.0);
+        assert!(new[&3] > old[&3] + 20.0);
+        for number in [3, 1, 2, 3] {
+            click(&mut s, number, 20.0);
+        }
+        // 途中まで送ったところで、上の端が隠れたページと、下のページを押す
+        for down in [-500.0, -3000.0] {
+            s.scroll_at(pos2(LIST / 2.0, 500.0), down);
+            for _ in 0..60 {
+                s.send(vec![]);
+            }
+            let seen: Vec<u32> = places(&s).into_keys().collect();
+            for number in [seen[0], seen[seen.len() - 1], seen[0]] {
+                click(&mut s, number, 5.0);
+            }
+        }
     }
 
     #[test]

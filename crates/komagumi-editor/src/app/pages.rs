@@ -1,10 +1,11 @@
 //! ページを足す、動かす、消す。
 
+use eframe::egui::containers::menu::MenuButton;
 use komagumi_core::pages::{insert_page, move_page, remove_pages};
 use komagumi_core::{Error, Project, starter};
 
 use super::*;
-use crate::look::{button, icons, tool};
+use crate::look::{button, icons, tool, tool_of};
 
 #[derive(Clone)]
 pub(super) enum Order {
@@ -62,19 +63,24 @@ impl Work {
         let at = numbers.iter().position(|n| *n == number);
         let next = |step| at.and_then(|i| i.checked_add_signed(step)).and_then(|i| numbers.get(i)).copied();
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
+            // はじめの幅の一覧で、4つが1段に収まるように詰める
+            let gap = 2.0;
+            let width = ((ui.available_width() - gap * 3.0) / 4.0).floor().clamp(23.0, 28.0);
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().button_padding.x = 2.0;
             let moves = [
                 (icons::ARROW_UP, "このページを、1つ前へ動かす", next(-1)),
                 (icons::ARROW_DOWN, "このページを、1つ後ろへ動かす", next(1)),
             ];
             for (code, about, to) in moves {
-                if tool(ui, code, about, to.is_some()).clicked() {
+                if tool_of(ui, width, code, about, to.is_some()).clicked() {
                     chosen = to.map(Order::Swap);
                 }
             }
             // 2ページなら、上の矢印で足りる
             if numbers.len() > 2 {
-                let menu = ui.menu_button(icon(icons::ARROWS_DOWN_UP), |ui| {
+                let look = egui::Button::new(icon(icons::ARROWS_DOWN_UP)).min_size(vec2(width, 28.0));
+                let (menu, _) = MenuButton::from_button(look).ui(ui, |ui| {
                     ui.weak("このページを、どこへ動かしますか");
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for to in numbers.iter().copied().filter(|n| *n != number) {
@@ -85,9 +91,9 @@ impl Work {
                         }
                     });
                 });
-                menu.response.on_hover_text("このページを、離れた位置へ動かす");
+                menu.on_hover_text("このページを、離れた位置へ動かす");
             }
-            if tool(ui, icons::TRASH, "このページを消します。「並びを戻す」で戻せます", true).clicked()
+            if tool_of(ui, width, icons::TRASH, "このページを消します。「並びを戻す」で戻せます", true).clicked()
             {
                 chosen = Some(Order::Remove);
             }

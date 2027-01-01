@@ -96,7 +96,12 @@ pub fn icon(code: &str) -> RichText {
 
 /// 絵だけのボタン。何をするかは、重ねたときに出す
 pub fn tool(ui: &mut Ui, code: &str, about: &str, enabled: bool) -> Response {
-    let button = ui.add_enabled(enabled, Button::new(icon(code)).min_size(Vec2::splat(28.0)));
+    tool_of(ui, 28.0, code, about, enabled)
+}
+
+/// 狭い所に並べる、幅を決めたボタン
+pub fn tool_of(ui: &mut Ui, width: f32, code: &str, about: &str, enabled: bool) -> Response {
+    let button = ui.add_enabled(enabled, Button::new(icon(code)).min_size(vec2(width, 28.0)));
     button.on_hover_text(about).on_disabled_hover_text(about)
 }
 
