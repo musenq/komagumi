@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use komagumi_core::font::Fonts;
-use komagumi_core::manuscript::inside;
+use komagumi_core::manuscript::{Language, inside};
 use komagumi_core::starter;
 
 /// 使えるフォントの種類
@@ -17,7 +17,7 @@ pub fn is_image(path: &Path) -> bool {
 }
 
 /// `place` の中に、題名と同じ名前のフォルダを作り、ひな形を入れる
-pub fn create(place: &Path, title: &str) -> Result<PathBuf, String> {
+pub fn create(place: &Path, title: &str, language: Language) -> Result<PathBuf, String> {
     let title = title.trim();
     if title.is_empty() {
         return Err("作品の名前を入れてください".into());
@@ -31,7 +31,7 @@ pub fn create(place: &Path, title: &str) -> Result<PathBuf, String> {
     if std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
         return Err(format!("{} は、もう使われています。別の名前にしてください", root.display()));
     }
-    starter::create(&root, Some(title)).map_err(|e| e.to_string())?;
+    starter::create(&root, Some(title), language).map_err(|e| e.to_string())?;
     Ok(root)
 }
 
@@ -114,15 +114,19 @@ mod tests {
     #[test]
     fn new_work_is_ready_to_use() {
         let work = Work::new("create");
-        let root = create(&work.0, " 雨の日 ").unwrap();
+        let root = create(&work.0, " 雨の日 ", Language::Ja).unwrap();
         assert!(root.ends_with("雨の日"));
         let project = Project::open(&root).unwrap();
         assert_eq!(project.book.title, "雨の日");
         assert!(arrange(&project, &project.page(1).unwrap()).unwrap().diagnostics.is_empty());
-        assert!(create(&work.0, "雨の日").unwrap_err().contains("もう使われています"));
+        assert!(create(&work.0, "雨の日", Language::Ja).unwrap_err().contains("もう使われています"));
         for bad in ["", "  ", "a/b", "a:b", "..", "a."] {
-            assert!(create(&work.0, bad).is_err(), "{bad}");
+            assert!(create(&work.0, bad, Language::Ja).is_err(), "{bad}");
         }
+        let project = Project::open(create(&work.0, "Rainy Day", Language::En).unwrap()).unwrap();
+        assert_eq!((project.book.title.as_str(), project.book.language), ("Rainy Day", Language::En));
+        let page = project.page(1).unwrap();
+        assert!(page.balloons[0].horizontal && arrange(&project, &page).unwrap().diagnostics.is_empty());
     }
 
     #[test]

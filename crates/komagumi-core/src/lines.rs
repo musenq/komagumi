@@ -6,8 +6,9 @@ use std::ops::Range;
 use serde::Serialize;
 
 use crate::edit::{ApplyError, Edit, Request, apply_request, error, version};
+use crate::latin::is_wide;
 use crate::protect::is_locked;
-use crate::text::split_ruby;
+use crate::text::{emphasized, split_ruby};
 use crate::{Page, Project, Result};
 
 /// 1ページのセリフ。書いてある順（読む順）
@@ -56,11 +57,21 @@ struct Letter {
     word: Option<usize>,
 }
 
-/// 原稿のセリフから、ルビの読みと改行を除いた文字と、ルビの付いた語の範囲（記号と読みも含む）
+/// 改行が、語の間の空白の代わりになるか。英語の文では、行の終わりに空白を書かない
+fn spaces(before: Option<char>, after: Option<char>) -> bool {
+    let latin = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !is_wide(c) && c != '…' && c != '―');
+    latin(before) && latin(after)
+}
+
+/// 原稿のセリフから、ルビの読みと強調の印と改行を除いた文字と、ルビの付いた語の範囲（記号と読みも含む）
 fn letters(text: &str) -> (Vec<Letter>, Vec<Range<usize>>) {
-    let (mut letters, mut words, mut start) = (vec![], vec![], 0);
+    let (mut letters, mut words, mut start) = (Vec::<Letter>::new(), vec![], 0);
+    let marks = emphasized(text);
     for line in text.split('\n') {
         let mut at = start;
+        if spaces(text[..start].trim_end_matches('\n').chars().next_back(), line.chars().next()) {
+            letters.push(Letter { c: ' ', at: start - 1..start, word: None });
+        }
         for piece in split_ruby(line) {
             let word = piece.ruby.as_ref().map(|_| words.len());
             let head = at;
@@ -68,7 +79,9 @@ fn letters(text: &str) -> (Vec<Letter>, Vec<Range<usize>>) {
                 at += '｜'.len_utf8();
             }
             for c in piece.text.chars() {
-                letters.push(Letter { c, at: at..at + c.len_utf8(), word });
+                if !marks.iter().flatten().any(|m| m.contains(&at)) {
+                    letters.push(Letter { c, at: at..at + c.len_utf8(), word });
+                }
                 at += c.len_utf8();
             }
             if let Some(ruby) = piece.ruby {
@@ -83,11 +96,18 @@ fn letters(text: &str) -> (Vec<Letter>, Vec<Range<usize>>) {
 
 /// セリフの中で `query` のある範囲。ルビの付いた語が全部入るときは、読みも範囲に入れる
 pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
-    let wanted: Vec<char> = query.chars().filter(|c| !matches!(c, '\n' | '\r')).collect();
+    let mut wanted: Vec<char> = vec![];
+    for line in query.lines() {
+        if spaces(wanted.last().copied(), line.chars().next()) {
+            wanted.push(' ');
+        }
+        wanted.extend(line.chars());
+    }
     if wanted.is_empty() {
         return vec![];
     }
     let (letters, words) = letters(text);
+    let marks = emphasized(text);
     let (mut found, mut i) = (vec![], 0);
     while i + wanted.len() <= letters.len() {
         let here = &letters[i..i + wanted.len()];
@@ -104,6 +124,12 @@ pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
                 range = range.start.min(word.start)..range.end.max(word.end);
             }
         }
+        // 強調した所が全部入るときは、印も範囲に入れる
+        for [open, close] in &marks {
+            if range.start <= open.end && close.start <= range.end {
+                range = range.start.min(open.start)..range.end.max(close.end);
+            }
+        }
         found.push(range);
         i += wanted.len();
     }
@@ -117,10 +143,21 @@ pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
 /// `query` を全部 `to` に置き換えたセリフと、置き換えた数。なければ `None`
 pub fn replaced(text: &str, query: &str, to: &str) -> Option<(String, usize)> {
     let found = find(text, query);
+    let marks = emphasized(text);
     let (mut out, mut at) = (String::new(), 0);
     for range in &found {
         out.push_str(&text[at..range.start]);
+        // 強調した所の途中から始まるか、途中で終わるときは、残る側の強調を保つ
+        let inside = |mark: &Range<usize>| range.start <= mark.start && mark.end <= range.end;
+        let cut = marks.iter().map(|[open, close]| [inside(open), inside(close)]);
+        let cut: Vec<_> = cut.filter(|[open, close]| open != close).collect();
+        if cut.iter().any(|[_, close]| *close) {
+            out.push_str("**");
+        }
         out.push_str(to);
+        if cut.iter().any(|[open, _]| *open) {
+            out.push_str("**");
+        }
         at = range.end;
     }
     out.push_str(&text[at..]);
@@ -209,12 +246,6 @@ pub fn replace(
     Ok(Done { pages: done, locked })
 }
 
-/// まだ書いていないとみなすセリフ。足したときの初めの文と、ひな形の文
-pub fn is_blank(text: &str) -> bool {
-    let text: String = text.split_whitespace().collect();
-    ["", "セリフ", "題名", "ここにセリフを書きます。"].contains(&text.as_str())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +273,19 @@ mod tests {
         assert_eq!(swap("漢字《かんじ》", "かんじ", "もじ").unwrap(), "漢字《もじ》");
         assert_eq!(swap("一\n二\n三", "二", "").unwrap(), "一\n\n三");
         assert_eq!(swap("あ", "い", "う"), None);
+    }
+
+    #[test]
+    fn emphasized_words_are_found_and_replaced() {
+        let swap = |text: &str, query: &str, to: &str| replaced(text, query, to).map(|r| r.0);
+        let text = "You **really mean** it";
+        assert_eq!(swap(text, "really", "truly").unwrap(), "You **truly mean** it");
+        assert_eq!(swap(text, "really mean", "said").unwrap(), "You said it");
+        assert_eq!(swap(text, "You really", "They").unwrap(), "They** mean** it");
+        assert_eq!(swap(text, "mean it", "do").unwrap(), "You **really **do");
+        assert_eq!(swap(text, "You really mean it", "Go").unwrap(), "Go");
+        // 英語の改行は、空白と同じ
+        assert_eq!(swap("Get off\nthe roof!", "off the", "on the").unwrap(), "Get on the roof!");
+        assert_eq!(swap("Get off\nthe roof!", "off\nthe", "on the").unwrap(), "Get on the roof!");
     }
 }

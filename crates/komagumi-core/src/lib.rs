@@ -14,6 +14,7 @@ pub mod figure;
 pub mod fit;
 pub mod font;
 pub mod history;
+mod latin;
 pub mod layout;
 pub mod lines;
 pub mod lock;

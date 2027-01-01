@@ -219,7 +219,7 @@ pub fn read_book(root: &Path) -> anyhow::Result<String> {
 /// ページを足す。中身を省くとひな形になる
 pub fn add_page(root: &Path, page: Option<u32>, source: Option<&str>) -> anyhow::Result<(Project, u32)> {
     let project = Project::open(root)?;
-    let page = project.create_page(page, source.unwrap_or(starter::PAGE))?;
+    let page = project.create_page(page, source.unwrap_or(starter::page(project.book.language)))?;
     Ok((project, page))
 }
 

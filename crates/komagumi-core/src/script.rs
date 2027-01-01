@@ -1,8 +1,11 @@
 //! 台本の文章を読み、セリフをフキダシに割り当てる。
 
+mod english;
+
 use crate::Page;
-use crate::lines::is_blank;
+use crate::latin::is_wide;
 use crate::manuscript::{Balloon, Row, Shape};
+use crate::starter::is_blank;
 
 /// 台本の1つのセリフ
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -57,11 +60,14 @@ const NAME: usize = 12;
 
 /// 台本を読む。1行を1つのセリフとするか、`blocks` なら、空行までを1つのセリフとする
 pub fn read(source: &str, blocks: bool) -> Script {
+    if !source.contains(is_wide) {
+        return english::read(source, blocks);
+    }
     let rows: Vec<&str> = source.lines().map(str::trim).collect();
     // 「」でセリフを囲む台本では、囲んでいない行は、場面や動きの説明とみなす
     let quoted = rows.iter().any(|row| spoken(row).is_some());
     let mut script = Script::default();
-    let (mut page, mut panel, mut turn) = (PageMark::Any, None, 0);
+    let mut turn = Turn::default();
     // 前の行に続けられるか
     let mut open = false;
     let mut at = 0;
@@ -74,21 +80,7 @@ pub fn read(source: &str, blocks: bool) -> Script {
         }
         if let Some((found, rest)) = heading(&row) {
             open = false;
-            if let Some(n) = found.page {
-                (page, panel) = (PageMark::Number(n), None);
-            }
-            if let Some(mark) = found.panel {
-                if let (PanelMark::Nth(new), Some(PanelMark::Nth(old)), PageMark::Any | PageMark::Nth(_)) =
-                    (&mark, &panel, page)
-                    && new <= old
-                {
-                    turn += 1;
-                }
-                if !matches!(page, PageMark::Number(_)) && matches!(mark, PanelMark::Nth(_)) {
-                    page = PageMark::Nth(turn);
-                }
-                panel = Some(mark);
-            }
+            turn.take(found);
             if rest.is_empty() {
                 continue;
             }
@@ -124,7 +116,7 @@ pub fn read(source: &str, blocks: bool) -> Script {
             },
         };
         open = true;
-        script.lines.push(Line { page, panel: panel.clone(), ..found });
+        script.lines.push(Line { page: turn.page, panel: turn.panel.clone(), ..found });
     }
     script
 }
@@ -224,16 +216,51 @@ struct Heading {
     panel: Option<PanelMark>,
 }
 
+/// 読んでいる所の、ページとコマ
+#[derive(Default)]
+struct Turn {
+    page: PageMark,
+    panel: Option<PanelMark>,
+    /// 見出しのないページを数えた数
+    count: usize,
+}
+
+impl Turn {
+    /// 見出しの所へ進む
+    fn take(&mut self, found: Heading) {
+        if let Some(n) = found.page {
+            (self.page, self.panel) = (PageMark::Number(n), None);
+        }
+        if let Some(mark) = found.panel {
+            if let (PanelMark::Nth(new), Some(PanelMark::Nth(old)), PageMark::Any | PageMark::Nth(_)) =
+                (&mark, &self.panel, self.page)
+                && new <= old
+            {
+                self.count += 1;
+            }
+            if !matches!(self.page, PageMark::Number(_)) && matches!(mark, PanelMark::Nth(_)) {
+                self.page = PageMark::Nth(self.count);
+            }
+            self.panel = Some(mark);
+        }
+    }
+}
+
+/// 英数字のIDだけの見出し `[p1]`
+fn identified(row: &str) -> Option<Heading> {
+    let id = row.strip_prefix('[')?.strip_suffix(']')?;
+    let known = !id.is_empty()
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+        && !id.chars().all(|c| c.is_ascii_digit());
+    known.then(|| Heading { page: None, panel: Some(PanelMark::Id(id.into())) })
+}
+
 /// `■1ページ`、`2コマ目`、`P3`、`[p1]` などの見出しと、その後ろの文
 fn heading(row: &str) -> Option<(Heading, String)> {
     const DECORATION: &str = "#＃■□◆◇●○◎▼▽★☆*＊=＝-―─【[［<〈《（(";
     const AFTER: &str = "】]］>〉》）)=＝-―─:：.．、・/／ 　\t*＊#＃";
-    if let Some(id) = row.strip_prefix('[').and_then(|r| r.strip_suffix(']'))
-        && !id.is_empty()
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
-        && !id.chars().all(|c| c.is_ascii_digit())
-    {
-        return Some((Heading { page: None, panel: Some(PanelMark::Id(id.into())) }, String::new()));
+    if let Some(found) = identified(row) {
+        return Some((found, String::new()));
     }
     let plain: String = row.chars().map(narrow).collect();
     let mut rest = plain.trim_start_matches(|c: char| DECORATION.contains(c) || c.is_whitespace());

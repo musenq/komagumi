@@ -1,9 +1,13 @@
 //! 縦書きと横書きの組版。原稿の改行をそのまま使い、改行のない長い文だけを禁則を守って折る。
 
+use std::ops::Range;
+
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShaperFont, Tag};
 
 use crate::font::Font;
+use crate::latin;
 use crate::layout::{Point, Polygon};
+use crate::manuscript::Language as Tongue;
 use crate::phrase::{self, Joint};
 use crate::scene::Glyph;
 
@@ -52,6 +56,59 @@ pub fn split_runs(line: &str) -> Vec<Run> {
         rest = &rest[end..];
     }
     runs
+}
+
+/// 強調した所の前後に置く印。原稿の `**` を読み替えたもの
+pub(crate) const MARK: char = '\u{E000}';
+
+/// `**言葉**` の前後を `MARK` に読み替える。対になっていないものは、ただの文字として残す
+fn mark(text: &str) -> String {
+    let (mut out, mut at) = (String::new(), 0);
+    for found in emphasized(text).into_iter().flatten() {
+        out.push_str(&text[at..found.start]);
+        out.push(MARK);
+        at = found.end;
+    }
+    out + &text[at..]
+}
+
+/// 対になっている `**` の位置 [始まり, 終わり]
+pub(crate) fn emphasized(text: &str) -> Vec<[Range<usize>; 2]> {
+    let (mut out, mut at) = (vec![], 0);
+    while let Some(open) = text[at..].find("**").map(|n| at + n) {
+        let Some(len) = text[open + 2..].find("**") else { break };
+        let close = open + 2 + len;
+        if text[open + 2..close].trim().is_empty() {
+            break;
+        }
+        out.push([open..open + 2, close..close + 2]);
+        at = close + 2;
+    }
+    out
+}
+
+/// 強調した所があるか
+pub fn has_emphasis(text: &str) -> bool {
+    !emphasized(text).is_empty()
+}
+
+/// 強調の続く所と、そうでない所に分ける。`strong` は、前の行から強調が続いているか
+pub(crate) fn strokes(text: &str, strong: &mut bool) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for (i, part) in text.split(MARK).enumerate() {
+        if i > 0 {
+            *strong = !*strong;
+        }
+        if !part.is_empty() {
+            out.push((part.to_owned(), *strong));
+        }
+    }
+    out
+}
+
+/// 強調した所なら、前後に印を付ける。どこで切ってもよいように、ひとまとまりごとに付ける
+pub(crate) fn marked(text: String, strong: bool) -> String {
+    if strong { format!("{MARK}{text}{MARK}") } else { text }
 }
 
 /// 青空文庫形式のルビで区切った文字列。`ruby`は読み
@@ -127,11 +184,20 @@ pub struct Face {
     pub scale: f32,
     /// 右へずらす量（文字の大きさに対する割合）
     pub shift: f32,
+    /// 右へ傾ける度合い。斜体のない書体で強調するときに使う。横書きのときだけ効く
+    pub slant: f32,
+    /// 横書きの行の中央から、文字の並ぶ線までの距離（文字の大きさに対する割合）
+    pub baseline: f32,
+    /// 英語の文として組む
+    pub latin: bool,
 }
+
+/// 和文の枠の中央から、欧文の並び線までの距離（文字の大きさに対する割合）
+const BASELINE: f32 = 0.38;
 
 impl Face {
     pub fn plain(font: usize) -> Self {
-        Self { font, scale: 1.0, shift: 0.0 }
+        Self { font, scale: 1.0, shift: 0.0, slant: 0.0, baseline: BASELINE, latin: false }
     }
 }
 
@@ -143,6 +209,8 @@ pub struct Setting<'a> {
     pub base: Face,
     pub kanji: Face,
     pub kana: Face,
+    /// 強調した所
+    pub strong: Face,
     /// 文字の大きさ（mm）
     pub size: f32,
     /// 行送りの倍率
@@ -152,6 +220,9 @@ pub struct Setting<'a> {
     pub horizontal: bool,
     /// 字間に足す長さ（文字の大きさに対する割合）
     pub spacing: f32,
+    pub language: Tongue,
+    /// 英字を全部大文字にする
+    pub uppercase: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,13 +231,20 @@ pub enum Wrap {
     Auto,
     /// `Auto` に加え、短い文も「、」や「!」のあとで2行に分ける。細長いフキダシにしないため
     Balloon,
+    /// 英語のナレーション。横に長い形に折る。日本語では `Auto` と同じ
+    Caption,
     /// どの行も、この字数を超えたら折る
     At(u32),
+    /// 英語のセリフを、この行数に折る。日本語では折らない
+    Lines(u32),
     Never,
 }
 
 impl Setting<'_> {
     fn face(&self, c: char) -> Face {
+        if self.language == Tongue::En && !latin::is_wide(c) {
+            return self.base;
+        }
         match class(c) {
             Class::Kanji => self.kanji,
             Class::Kana => self.kana,
@@ -177,54 +255,73 @@ impl Setting<'_> {
 
 /// 途中で行を分けない、ひとまとまり
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Unit {
-    runs: Vec<Run>,
-    ruby: Option<String>,
+pub(crate) struct Unit {
+    pub runs: Vec<Run>,
+    pub ruby: Option<String>,
 }
 
 impl Unit {
-    fn chars(&self) -> impl DoubleEndedIterator<Item = char> + '_ {
-        self.runs.iter().flat_map(|r| match r {
+    pub fn chars(&self) -> impl DoubleEndedIterator<Item = char> + '_ {
+        let chars = self.runs.iter().flat_map(|r| match r {
             Run::Upright(s) | Run::TateChuYoko(s) | Run::Sideways(s) => s.chars(),
-        })
+        });
+        chars.filter(|c| *c != MARK)
     }
 }
 
-fn units(line: &str) -> Vec<Unit> {
+/// ひと続きの文字を `split` で分け、強調した所に印を付ける
+fn marked_runs(text: &str, strong: &mut bool, split: impl Fn(&str) -> Vec<Run>) -> Vec<Run> {
+    let parts = strokes(text, strong).into_iter();
+    let runs = parts.flat_map(|(part, on)| split(&part).into_iter().map(move |run| (run, on)));
+    runs.map(|(run, on)| match run {
+        Run::Upright(s) => Run::Upright(marked(s, on)),
+        Run::TateChuYoko(s) => Run::TateChuYoko(marked(s, on)),
+        Run::Sideways(s) => Run::Sideways(marked(s, on)),
+    })
+    .collect()
+}
+
+fn units(line: &str, strong: &mut bool) -> Vec<Unit> {
+    /// 1文字か1単語ずつに分ける
+    fn apart(text: &str) -> Vec<Run> {
+        let split = |run| match run {
+            Run::Upright(s) => s.chars().map(|c| Run::Upright(c.into())).collect(),
+            // 欧文は単語の間で折れるようにする
+            Run::Sideways(s) => s.split_inclusive(' ').map(|w| Run::Sideways(w.into())).collect(),
+            run => vec![run],
+        };
+        split_runs(text).into_iter().flat_map(split).collect()
+    }
     let mut out = Vec::new();
     for piece in split_ruby(line) {
-        let runs = split_runs(&piece.text);
         if piece.ruby.is_some() {
-            out.push(Unit { runs, ruby: piece.ruby });
-            continue;
-        }
-        let mut push = |run| out.push(Unit { runs: vec![run], ruby: None });
-        for run in runs {
-            match run {
-                Run::Upright(s) => s.chars().for_each(|c| push(Run::Upright(c.into()))),
-                // 欧文は単語の間で折れるようにする
-                Run::Sideways(s) => s.split_inclusive(' ').for_each(|w| push(Run::Sideways(w.into()))),
-                run => push(run),
-            }
+            out.push(Unit { runs: marked_runs(&piece.text, strong, split_runs), ruby: piece.ruby });
+        } else {
+            let runs = marked_runs(&piece.text, strong, apart);
+            out.extend(runs.into_iter().map(|run| Unit { runs: vec![run], ruby: None }));
         }
     }
     out
 }
 
 /// 横書きの行を分ける。欧文は向きを変えずに、単語の間で折れるようにする
-fn units_across(line: &str) -> Vec<Unit> {
-    let mut out = Vec::new();
-    for piece in split_ruby(line) {
-        let parts = piece.text.as_str().split_inclusive(|c: char| !c.is_ascii()).flat_map(|s| {
+fn units_across(line: &str, strong: &mut bool) -> Vec<Unit> {
+    fn apart(text: &str) -> Vec<Run> {
+        let parts = text.split_inclusive(|c: char| !c.is_ascii()).flat_map(|s| {
             // 全角文字の前にある、ひと続きの半角文字
             let ascii = s.find(|c: char| !c.is_ascii()).unwrap_or(s.len());
             let words = s[..ascii].split_inclusive(' ').map(|w| Run::Sideways(w.into()));
             words.chain((ascii < s.len()).then(|| Run::Upright(s[ascii..].into())))
         });
+        parts.collect()
+    }
+    let mut out = Vec::new();
+    for piece in split_ruby(line) {
+        let runs = marked_runs(&piece.text, strong, apart);
         if piece.ruby.is_some() {
-            out.push(Unit { runs: parts.collect(), ruby: piece.ruby });
+            out.push(Unit { runs, ruby: piece.ruby });
         } else {
-            out.extend(parts.map(|run| Unit { runs: vec![run], ruby: None }));
+            out.extend(runs.into_iter().map(|run| Unit { runs: vec![run], ruby: None }));
         }
     }
     out
@@ -240,13 +337,13 @@ struct Shaped {
 }
 
 /// 字形と送りを求める（文字の大きさを1とした値）
-fn shape(font: &Font, text: &str, vertical: bool) -> Vec<Shaped> {
+fn shape(font: &Font, text: &str, vertical: bool, latin: bool) -> Vec<Shaped> {
     let mut buffer = Buffer::new();
     buffer.push_str(text);
     buffer.set_direction(if vertical { Direction::TopToBottom } else { Direction::LeftToRight });
     let script = if vertical { b"Kana" } else { b"Latn" };
     buffer.set_script(Script::from_iso15924_tag(Tag::new(script)));
-    buffer.set_language("ja".parse::<Language>().ok());
+    buffer.set_language(if latin { "en" } else { "ja" }.parse::<Language>().ok());
     // 方向と文字体系は上で必ず指定しているので、失敗するのは壊れたフォントだけ
     if harfrust::shape(&ShaperFont::new(&font.shaper), &mut buffer, ShapeOptions::new()).is_err() {
         return Vec::new();
@@ -339,18 +436,34 @@ const RUBY_LINE_HEIGHT: f32 = 1.55;
 
 pub fn typeset(setting: &Setting, text: &str) -> Block {
     let mut block = Block::default();
-    let text = text.trim_end_matches(['\n', '\r']);
+    let mut text = mark(text.trim_end_matches(['\n', '\r']));
+    if setting.uppercase {
+        text = text.to_uppercase();
+    }
+    if setting.language == Tongue::En {
+        text = latin::curl(&text);
+    }
+    let text = text.as_str();
+    let mut strong = false;
     let mut lines: Vec<Vec<Unit>> = Vec::new();
     for line in text.lines() {
-        let units = if setting.horizontal { units_across(line) } else { units(line) };
+        if setting.language == Tongue::En && setting.horizontal {
+            let wrap = match setting.wrap {
+                Wrap::Auto | Wrap::Balloon | Wrap::Caption if text.contains('\n') => Wrap::Never,
+                wrap => wrap,
+            };
+            lines.extend(latin::fold(latin::words(line, &mut strong), wrap, |run| run_length(setting, run)));
+            continue;
+        }
+        let units = if setting.horizontal { units_across(line, &mut strong) } else { units(line, &mut strong) };
         let lengths: Vec<f32> = units.iter().map(|u| length(setting, u)).collect();
         let total: f32 = lengths.iter().sum();
         // 目標の字数と上限。自動のときは、自然な切れ目を選べるように上限をゆるめる
         let limits = match setting.wrap {
             Wrap::At(n) => Some((n.max(1) as f32, n.max(1) as f32)),
             // 横書きの題名などは、長くても1行のほうが読みやすい
-            Wrap::Auto if setting.horizontal => None,
-            Wrap::Auto | Wrap::Balloon if !text.contains('\n') && total > LONG_LINE => {
+            Wrap::Auto | Wrap::Caption if setting.horizontal => None,
+            Wrap::Auto | Wrap::Caption | Wrap::Balloon if !text.contains('\n') && total > LONG_LINE => {
                 Some((comfortable(total), comfortable(total) + 2.0))
             }
             _ => None,
@@ -362,7 +475,7 @@ pub fn typeset(setting: &Setting, text: &str) -> Block {
                     &lengths,
                     total / (total / target).ceil(),
                     max,
-                    setting.wrap == Wrap::Auto || setting.wrap == Wrap::Balloon,
+                    !matches!(setting.wrap, Wrap::At(_)),
                 ));
             }
             None if setting.wrap == Wrap::Balloon && !text.contains('\n') && total > SHORT_LINE => {
@@ -421,16 +534,22 @@ fn comfortable(total: f32) -> f32 {
 
 /// ひとまとまりの長さ（文字の大きさを1とした値）
 fn length(setting: &Setting, unit: &Unit) -> f32 {
-    let base: f32 = unit
-        .runs
-        .iter()
-        .map(|r| match r {
-            Run::Upright(s) => s.chars().count() as f32,
-            Run::TateChuYoko(_) => 1.0,
-            Run::Sideways(s) => shape(&setting.fonts[setting.base.font], s, false).iter().map(|g| g.advance[0]).sum(),
-        })
-        .sum();
+    let base: f32 = unit.runs.iter().map(|r| run_length(setting, r)).sum();
     base.max(unit.ruby.as_ref().map_or(0.0, |r| r.chars().count() as f32 * RUBY))
+}
+
+fn run_length(setting: &Setting, run: &Run) -> f32 {
+    match run {
+        Run::Upright(s) => s.chars().filter(|c| *c != MARK).count() as f32,
+        Run::TateChuYoko(_) => 1.0,
+        Run::Sideways(s) => {
+            let parts = by_face(setting, s).into_iter();
+            let across = |(face, part): (Face, &str)| -> f32 {
+                shape(&setting.fonts[face.font], part, false, face.latin).iter().map(|g| g.advance[0]).sum()
+            };
+            parts.map(across).sum()
+        }
+    }
 }
 
 const NOT_AT_START: &str = "、。，．,.・：；:;！？!?‼⁇⁈⁉）」』】〕〉》］｝”’)]}ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々ゝゞヽヾ…‥―—〜～";
@@ -647,7 +766,7 @@ fn column(setting: &Setting, units: &[Unit], block: &mut Block) -> (Vec<Glyph>, 
         base_length -= trailing;
         let small = size * RUBY;
         let (mut marks, mut ruby_length) = (Vec::new(), 0.0);
-        let face = Face { scale: 1.0, shift: 0.0, ..setting.kana };
+        let face = Face { scale: 1.0, shift: 0.0, slant: 0.0, ..setting.kana };
         let place = if setting.horizontal { place_across } else { place_upright };
         place(setting.fonts, face, [small, 0.0], ruby, &mut ruby_length, &mut marks, block);
 
@@ -677,8 +796,6 @@ fn column(setting: &Setting, units: &[Unit], block: &mut Block) -> (Vec<Glyph>, 
 
 fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>, block: &mut Block) {
     let (size, gap) = (setting.size, setting.size * setting.spacing);
-    let base = setting.base.font;
-    let font = &setting.fonts[base];
     if setting.horizontal {
         for run in runs {
             let (Run::Upright(s) | Run::TateChuYoko(s) | Run::Sideways(s)) = run;
@@ -696,7 +813,9 @@ fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>
                 }
             }
             Run::TateChuYoko(s) => {
-                let (glyphs, start) = prepare(setting.fonts, base, s, false, block);
+                let Some((face, s)) = by_face(setting, s).into_iter().next() else { continue };
+                let (base, font) = (face.font, &setting.fonts[face.font]);
+                let (glyphs, start) = prepare(setting.fonts, face, s, false, block);
                 let width: f32 = glyphs.iter().map(|g| g.advance[0]).sum();
                 // 1文字分に収まらないときは横につぶす
                 let k = (1.0 / width).min(1.0);
@@ -710,27 +829,35 @@ fn place_runs(setting: &Setting, runs: &[Run], y: &mut f32, out: &mut Vec<Glyph>
                 *y += size + gap;
             }
             Run::Sideways(s) => {
-                let (glyphs, start) = prepare(setting.fonts, base, s, false, block);
-                let baseline = -font.cap_height / 2.0 * size;
-                for (g, text) in with_range(&glyphs, start, block.text.len()) {
-                    let origin = [baseline + g.offset[1] * size, *y + g.offset[0] * size];
-                    out.push(Glyph { font: base, id: g.id, origin, matrix: [0.0, size, size, 0.0], text });
-                    *y += g.advance[0] * size + gap;
+                for (face, part) in by_face(setting, s) {
+                    let (glyphs, start) = prepare(setting.fonts, face, part, false, block);
+                    let baseline = -setting.fonts[face.font].cap_height / 2.0 * size;
+                    for (g, text) in with_range(&glyphs, start, block.text.len()) {
+                        let origin = [baseline + g.offset[1] * size, *y + g.offset[0] * size];
+                        out.push(Glyph { font: face.font, id: g.id, origin, matrix: [0.0, size, size, 0.0], text });
+                        *y += g.advance[0] * size + gap;
+                    }
                 }
             }
         }
     }
 }
 
-/// 書体が変わる所で分ける
+/// 書体が変わる所で分ける。強調の印は除く
 fn by_face<'a>(setting: &Setting, text: &'a str) -> Vec<(Face, &'a str)> {
     let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let face = setting.face(first);
-        let (part, next) = rest.split_at(rest.find(|c| setting.face(c) != face).unwrap_or(rest.len()));
-        out.push((face, part));
-        rest = next;
+    for (i, mut rest) in text.split(MARK).enumerate() {
+        // 印は必ず対になっているので、奇数番目が強調した所
+        if i % 2 == 1 && !rest.is_empty() {
+            out.push((setting.strong, rest));
+            continue;
+        }
+        while let Some(first) = rest.chars().next() {
+            let face = setting.face(first);
+            let (part, next) = rest.split_at(rest.find(|c| setting.face(c) != face).unwrap_or(rest.len()));
+            out.push((face, part));
+            rest = next;
+        }
     }
     out
 }
@@ -751,15 +878,13 @@ fn place_across(
     out: &mut Vec<Glyph>,
     block: &mut Block,
 ) {
-    /// 和文の枠の中央から、欧文の並び線までの距離（文字の大きさに対する割合）
-    const BASELINE: f32 = 0.38;
-    let (glyphs, start) = prepare(fonts, face.font, text, false, block);
+    let (glyphs, start) = prepare(fonts, face, text, false, block);
     let em = size * face.scale;
     for (g, text) in with_range(&glyphs, start, block.text.len()) {
         // 倍率をかけた文字は、もとの送りの中央にそろえる
         let left = *x + g.advance[0] * (size - em) / 2.0;
-        let origin = [left + g.offset[0] * em, (BASELINE - g.offset[1]) * em];
-        out.push(Glyph { font: face.font, id: g.id, origin, matrix: [em, 0.0, 0.0, -em], text });
+        let origin = [left + g.offset[0] * em, (face.baseline - g.offset[1]) * em];
+        out.push(Glyph { font: face.font, id: g.id, origin, matrix: [em, 0.0, em * face.slant, -em], text });
         *x += g.advance[0] * size + if joined(&block.text, text) { 0.0 } else { gap };
     }
 }
@@ -773,7 +898,7 @@ fn place_upright(
     out: &mut Vec<Glyph>,
     block: &mut Block,
 ) {
-    let (glyphs, start) = prepare(fonts, face.font, text, true, block);
+    let (glyphs, start) = prepare(fonts, face, text, true, block);
     let em = size * face.scale;
     for (g, text) in with_range(&glyphs, start, block.text.len()) {
         // 倍率をかけた文字は、1文字分の枠の中央にそろえる
@@ -786,11 +911,15 @@ fn place_upright(
 }
 
 /// 文字を読み替えて字形にし、元の文字を`block.text`に足す。戻り値の2つ目は足した位置
-fn prepare(fonts: &[Font], font: usize, text: &str, vertical: bool, block: &mut Block) -> (Vec<Shaped>, usize) {
-    let text: String = text.chars().map(|c| substitute(fonts, font, c, &mut block.missing)).collect();
+fn prepare(fonts: &[Font], face: Face, text: &str, vertical: bool, block: &mut Block) -> (Vec<Shaped>, usize) {
+    let font = face.font;
+    let mut text: String = text.chars().map(|c| substitute(fonts, font, c, &mut block.missing)).collect();
     let start = block.text.len();
     block.text.push_str(&text);
-    (shape(&fonts[font], &text, vertical), start)
+    if face.latin && latin::bars_every_i(&fonts[font].name) {
+        text = latin::unbar(&text);
+    }
+    (shape(&fonts[font], &text, vertical, face.latin), start)
 }
 
 /// 字形ごとに、元の文字の範囲を付ける
@@ -848,11 +977,14 @@ pub(crate) mod tests {
             base: face,
             kanji: face,
             kana: face,
+            strong: face,
             size: 5.0,
             line_height: 1.4,
             wrap: Wrap::Auto,
             horizontal: false,
             spacing: 0.0,
+            language: Tongue::Ja,
+            uppercase: false,
         }
     }
 
@@ -896,7 +1028,7 @@ pub(crate) mod tests {
         let fonts = fonts();
         let f = &fonts.list[0];
         for s in ["ー", "「", "、", "…", "っ"] {
-            assert_ne!(shape(f, s, true)[0].id, shape(f, s, false)[0].id, "{s}");
+            assert_ne!(shape(f, s, true, false)[0].id, shape(f, s, false, false)[0].id, "{s}");
         }
     }
 
@@ -1066,7 +1198,7 @@ pub(crate) mod tests {
     #[test]
     fn kanji_and_kana_can_use_different_faces() {
         let fonts = fonts();
-        let kana = Face { font: 1, scale: 1.2, shift: 0.1 };
+        let kana = Face { scale: 1.2, shift: 0.1, ..Face::plain(1) };
         let b = typeset(&Setting { kana, ..setting(&fonts) }, "海の家AI");
         assert_eq!(b.glyphs.iter().map(|g| g.font).collect::<Vec<_>>(), [0, 1, 0, 0, 0]);
         assert_eq!(b.glyphs[1].matrix[0], 6.0);

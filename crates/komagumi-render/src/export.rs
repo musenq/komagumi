@@ -287,6 +287,7 @@ pub fn export(
         Kind::Pdf { lossless } => {
             pdf = Some(Pdf::new(pdf::Options {
                 title: project.book.title.clone(),
+                language: project.book.language,
                 authors: project.book.authors.clone(),
                 rtl: project.book.page.direction == Direction::Rtl,
                 bleed: export.bleeds(),

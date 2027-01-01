@@ -609,3 +609,16 @@ fn the_editor_can_see_what_the_ai_is_doing() {
     // 原稿の履歴と同じ場所なので、Gitの記録には入らない
     assert_eq!(std::fs::read_to_string(c.root.join(".komagumi/.gitignore")).unwrap(), "*\n");
 }
+
+#[test]
+fn an_english_comic_is_created() {
+    let mut c = Client::new("english");
+    c.ok("create_project", json!({ "language": "en", "title": "Melon Bread" }));
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\", \"p2\"] }]\n[[panel]]\nid = \"p1\"\n\
+        [[panel]]\nid = \"p2\"\n[[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0.5, 0.3]\ntext = \"Hi, **Ken!**\"\n";
+    let page = c.ok("create_page", json!({ "source": source }));
+    assert_eq!(page["diagnostics"], json!([]), "{page}");
+    let book = c.ok("get_book", json!({}));
+    let source = book["source"].as_str().unwrap();
+    assert!(source.contains("language = \"en\"") && source.contains("title = \"Melon Bread\""), "{source}");
+}

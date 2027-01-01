@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::{Rgb, RgbImage, RgbaImage, imageops};
 use komagumi_core::Project;
 use komagumi_core::figure::load;
-use komagumi_core::manuscript::{Direction, Side};
+use komagumi_core::manuscript::{Direction, Language, Side};
 use komagumi_core::scene::Color;
 use sha2::{Digest, Sha256};
 
@@ -40,6 +40,7 @@ struct Entry {
 pub struct Epub {
     title: String,
     authors: Vec<String>,
+    language: Language,
     rtl: bool,
     /// 1ページ目を置く側
     first_side: Side,
@@ -59,6 +60,31 @@ pub struct Epub {
     /// 表紙にする絵
     cover: Option<RgbaImage>,
     notes: Vec<String>,
+}
+
+/// 本の中に出る、決まった言葉
+struct Names {
+    cover: &'static str,
+    body: &'static str,
+    contents: &'static str,
+    summary: &'static str,
+}
+
+fn names(language: Language) -> Names {
+    match language {
+        Language::Ja => Names {
+            cover: "表紙",
+            body: "本文",
+            contents: "目次",
+            summary: "ページが絵になっている漫画です。絵の代わりになる文章は入っていません。",
+        },
+        Language::En => Names {
+            cover: "Cover",
+            body: "Story",
+            contents: "Contents",
+            summary: "A comic whose pages are images. No text alternatives are included.",
+        },
+    }
 }
 
 impl Epub {
@@ -94,6 +120,7 @@ impl Epub {
         Ok(Self {
             title,
             authors,
+            language: book.language,
             rtl,
             first_side: book.page.first_side(),
             background: book.page.background_color,
@@ -223,6 +250,7 @@ impl Epub {
     }
 
     fn page(&self, leaf: &Leaf, [w, h]: [u32; 2]) -> String {
+        let language = self.language.code();
         let (title, image, extension) = (escape(&self.title), &leaf.image, self.format.extension());
         let body = if leaf.side.is_none() { "<body epub:type=\"cover\">" } else { "<body>" };
         format!(
@@ -231,7 +259,7 @@ impl Epub {
 <html
  xmlns="http://www.w3.org/1999/xhtml"
  xmlns:epub="http://www.idpf.org/2007/ops"
- xml:lang="ja"
+ xml:lang="{language}"
 >
 <head>
 <meta charset="UTF-8"/>
@@ -257,19 +285,21 @@ impl Epub {
 
     /// 目次
     fn navigation(&self) -> String {
+        let (language, names) = (self.language.code(), names(self.language));
+        let contents = names.contents;
         let mut list = String::new();
         let mut line = |leaf: &str, title: &str| {
             _ = writeln!(list, "<li><a href=\"xhtml/p-{leaf}.xhtml\">{}</a></li>", escape(title));
         };
         let covered = self.leaves.iter().any(|l| l.side.is_none());
         if covered {
-            line("cover", "表紙");
+            line("cover", names.cover);
         }
         self.entries.iter().for_each(|e| line(&e.leaf, &e.title));
         let body =
             self.leaves.iter().find(|l| l.side.is_some() && l.image == format!("i-{}", l.name) && l.name != "white");
         if let Some(body) = body.filter(|_| self.entries.is_empty()) {
-            line(&body.name, "本文");
+            line(&body.name, names.body);
         }
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -277,15 +307,15 @@ impl Epub {
 <html
  xmlns="http://www.w3.org/1999/xhtml"
  xmlns:epub="http://www.idpf.org/2007/ops"
- xml:lang="ja"
+ xml:lang="{language}"
 >
 <head>
 <meta charset="UTF-8"/>
-<title>目次</title>
+<title>{contents}</title>
 </head>
 <body>
 <nav epub:type="toc" id="toc">
-<h1>目次</h1>
+<h1>{contents}</h1>
 <ol>
 {list}</ol>
 </nav>
@@ -297,6 +327,7 @@ impl Epub {
 
     /// 本の情報と、ページの並び
     fn package(&self, [w, h]: [u32; 2], modified: &str) -> String {
+        let (language, summary) = (self.language.code(), names(self.language).summary);
         let (title, id) = (escape(&self.title), identifier(&self.title, &self.authors));
         let mut authors = String::new();
         for (i, name) in self.authors.iter().enumerate() {
@@ -337,7 +368,7 @@ impl Epub {
 <package
  xmlns="http://www.idpf.org/2007/opf"
  version="3.0"
- xml:lang="ja"
+ xml:lang="{language}"
  unique-identifier="unique-id"
  prefix="rendition: http://www.idpf.org/vocab/rendition/#
          ebpaj: http://www.ebpaj.jp/
@@ -347,7 +378,7 @@ impl Epub {
 
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:title id="title">{title}</dc:title>
-{authors}<dc:language>ja</dc:language>
+{authors}<dc:language>{language}</dc:language>
 <dc:identifier id="unique-id">urn:uuid:{id}</dc:identifier>
 <meta property="dcterms:modified">{modified}</meta>
 
@@ -370,7 +401,7 @@ impl Epub {
 <meta property="schema:accessModeSufficient">visual</meta>
 <meta property="schema:accessibilityFeature">tableOfContents</meta>
 <meta property="schema:accessibilityHazard">none</meta>
-<meta property="schema:accessibilitySummary">ページが絵になっている漫画です。絵の代わりになる文章は入っていません。</meta>
+<meta property="schema:accessibilitySummary">{summary}</meta>
 </metadata>
 
 <manifest>

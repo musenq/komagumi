@@ -12,7 +12,7 @@ use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::{self, Edit};
 use komagumi_core::history::{self, Neighbors, Target};
 use komagumi_core::lock::LOCK_FILE;
-use komagumi_core::manuscript::{BOOK_FILE, Direction};
+use komagumi_core::manuscript::{BOOK_FILE, Direction, Language};
 use komagumi_core::scene::{Item, Part};
 use komagumi_core::spread::facing;
 use komagumi_core::{Diagnostic, Page, Project, Result, Scene};
@@ -69,6 +69,7 @@ pub struct Book {
     pub pages: Vec<u32>,
     /// 書体スタイルの名前
     pub styles: Vec<String>,
+    pub language: Language,
     /// 今の `komagumi.toml`。読めないときはない
     pub setting: Option<Setting>,
     /// `komagumi.toml` を読めない理由。このときページは前のまま
@@ -339,6 +340,7 @@ impl Loader {
             rtl: setup.is_none_or(|b| b.page.direction == Direction::Rtl),
             pages: self.known.keys().copied().collect(),
             styles: setup.map(|b| b.styles.keys().cloned().collect()).unwrap_or_default(),
+            language: setup.map(|b| b.language).unwrap_or_default(),
             setting: if error.is_none() { Setting::read(&self.root).ok() } else { None },
             error,
         }

@@ -76,6 +76,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 - フキダシ：楕円、トゲ、雲、四角、文字だけ。大きさは文字量から自動で決まる
 - 縦書き：縦中横、漢字がゴシックでかながアンチックの書体を内蔵。絵の上に置く文字には白フチを付けられる
 - ルビ、文節で折る自動改行（禁則つき）、漢字とかなの書体の使い分け
+- 英語の作品：横書き、左から右への読む向き、英語のコミック用の書体。大文字での組み、`**` での強調、フキダシの形に合わせた改行をする。英語の台本も読める
 - PNG、JPEG、WebP、PDFと、レイヤーの分かれたPSDの書き出し。印刷所に出すときは、塗り足し、トンボ、隠しノンブルを付けられ、白黒2値にもできる。白黒の絵はグレースケールになる。PDFの文字は文字のまま埋め込む。PSDをお絵描きソフトで開くことと、EPUBを電子書籍のアプリで開くことは、まだ試していない（未確認）
 - 全ページを見開きの形に並べた一覧
 - コメントを残したままの編集。人が先に直していたら上書きしない
@@ -106,5 +107,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 
 - [しっぽりアンチック](https://github.com/fontdasu/ShipporiAntique)
 - [Zen角ゴシック New](https://github.com/googlefonts/zen-kakugothic)
+- [Comic Neue](https://github.com/crozynski/comicneue)
+- [Bangers](https://github.com/googlefonts/bangers)
 
 自動の改行には、[BudouX](https://github.com/google/budoux)の学習済みデータ（[Apache-2.0](crates/komagumi-core/src/phrase/README.md)）を使っています。

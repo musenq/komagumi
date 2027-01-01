@@ -10,12 +10,12 @@ use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point, Polygon};
 use crate::manuscript::{
-    Balloon, Cutout, Edge, FacePart, HEADER, Keepout, NumberPosition, NumberSetup, Shape, Side, Style, TailTo,
-    TextColor, WHOLE_PAGE, inside,
+    Balloon, Cutout, Edge, FacePart, HEADER, Keepout, Language, NumberPosition, NumberSetup, Shape, Side, Style,
+    TailTo, TextColor, WHOLE_PAGE, inside,
 };
 use crate::scene::{Color, Glyph, Gradient, Item, Part, Scene, Segment, Shadow, flatten};
 use crate::spread::{self, Joint};
-use crate::text::{Block, Face, Setting, Wrap, typeset};
+use crate::text::{Block, Face, Setting, Wrap, has_emphasis, typeset};
 use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
 
 /// 1級の長さ（mm）
@@ -538,18 +538,21 @@ fn number(
             ..Style::plain(&styles["normal"].font, NUMBER_SIZE)
         },
     };
-    let [base, kanji, kana] = faces(&style, project, fonts)?;
+    let [base, kanji, kana, strong] = faces(&style, project, fonts, false)?;
     let text = typeset(
         &Setting {
             fonts: &fonts.list,
             base,
             kanji,
             kana,
+            strong,
             size: style.size * Q,
             line_height: style.line_height,
             wrap: Wrap::Never,
             horizontal: true,
             spacing: style.letter_spacing,
+            language: project.book.language,
+            uppercase: false,
         },
         &how.of(page).to_string(),
     );
@@ -595,20 +598,36 @@ struct Fitted {
 
 fn fit(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Result<Fitted> {
     let style = &project.book.styles[&b.style];
-    let faces = faces(style, project, fonts)?;
+    let faces = faces(style, project, fonts, has_emphasis(&b.text))?;
+    let language = project.book.language;
     let size = style.size * Q * b.font_scale;
     let set = |wrap| {
-        let [base, kanji, kana] = faces;
+        let [base, kanji, kana, strong] = faces;
         let (line_height, horizontal, spacing) = (style.line_height, b.horizontal, style.letter_spacing);
-        let fonts = &fonts.list;
-        typeset(&Setting { fonts, base, kanji, kana, size, line_height, wrap, horizontal, spacing }, &b.text)
+        let (fonts, uppercase) = (&fonts.list, style.uppercase);
+        let setting = Setting {
+            fonts,
+            base,
+            kanji,
+            kana,
+            strong,
+            size,
+            line_height,
+            wrap,
+            horizontal,
+            spacing,
+            language,
+            uppercase,
+        };
+        typeset(&setting, &b.text)
     };
     // フラッシュと文字だけの形には、二重にする線がない
     let inset = if b.shape.joins() { Skin::inset(style) } else { 0.0 };
     let form = Form { shape: b.shape, corner: style.corner_radius, padding: style.padding, inset };
     let mut text = set(match b.wrap {
         // ナレーションと描き文字は、短ければ1行のほうが読みやすい
-        None if matches!(b.shape, Shape::Box | Shape::None) => Wrap::Auto,
+        None if b.shape == Shape::Box => Wrap::Caption,
+        None if b.shape == Shape::None => Wrap::Auto,
         None => Wrap::Balloon,
         Some(0) => Wrap::Never,
         Some(n) => Wrap::At(n),
@@ -620,8 +639,13 @@ fn fit(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Result<Fitted> {
             let r = [w / 2.0, h / 2.0];
             // 大きさが決まっているときは、収まる折り方を探す
             if b.wrap.is_none() && !b.text.trim_end().contains('\n') && !balloon::contains(form, r, &text) {
-                text = (3..=16)
-                    .map(|n| set(Wrap::At(n)))
+                let ways: Vec<_> = match language {
+                    Language::En if b.horizontal => (1..=14).map(Wrap::Lines).collect(),
+                    _ => (3..=16).map(Wrap::At).collect(),
+                };
+                text = ways
+                    .into_iter()
+                    .map(set)
                     .chain([text])
                     .min_by(|a, c| balloon::fullness(form, r, a).total_cmp(&balloon::fullness(form, r, c)))
                     .unwrap_or_default();
@@ -637,18 +661,37 @@ pub(crate) fn measure(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Resu
     Ok(fit(project, fonts, b)?.radius)
 }
 
-/// 英数字、漢字、かなの書体
-fn faces(style: &Style, project: &Project, fonts: &mut Fonts) -> Result<[Face; 3]> {
-    let base = Face::plain(fonts.load(&style.font, &project.root)?);
+/// 強調した所の書体を傾ける度合い
+const SLANT: f32 = 0.21;
+
+/// 英数字、漢字、かな、強調した所の書体。`strong` が偽なら、強調の書体は読まない
+fn faces(style: &Style, project: &Project, fonts: &mut Fonts, strong: bool) -> Result<[Face; 4]> {
+    let mut base = Face::plain(fonts.load(&style.font, &project.root)?);
+    let english = project.book.language == Language::En;
+    if english {
+        // 大文字の高さの真ん中を、行の真ん中に合わせる
+        (base.latin, base.baseline) = (true, fonts.list[base.font].cap_height / 2.0);
+    }
     let mut part = |p: &Option<FacePart>| -> Result<Face> {
         let Some(p) = p else { return Ok(base) };
         let font = match &p.font {
             Some(name) => fonts.load(name, &project.root)?,
             None => base.font,
         };
-        Ok(Face { font, scale: p.scale, shift: p.shift })
+        Ok(Face { font, scale: p.scale, shift: p.shift, ..base })
     };
-    Ok([base, part(&style.kanji)?, part(&style.kana)?])
+    let (kanji, kana, mut heavy) = (part(&style.kanji)?, part(&style.kana)?, part(&style.emphasis)?);
+    if !strong {
+        return Ok([base, kanji, kana, base]);
+    }
+    if style.emphasis.as_ref().is_none_or(|e| e.font.is_none()) {
+        match (english, style.font.as_str()) {
+            (true, "comic") => heavy.font = fonts.load("comic-italic", &project.root)?,
+            (false, font) if font != "gothic" => heavy.font = fonts.load("gothic", &project.root)?,
+            _ => heavy.slant = SLANT,
+        }
+    }
+    Ok([base, kanji, kana, heavy])
 }
 
 pub fn compose(project: &Project, page: &Page) -> Result<Scene> {
@@ -841,5 +884,30 @@ mod tests {
         // 下の枠線、紙の色、重ねたコマの枠線の順
         assert_eq!(borders(&over(60.0)), [Some(2), None, Some(1)]);
         assert_eq!(borders(&(over(60.0) + "border = false\n")), [Some(2), None]);
+    }
+
+    /// 英語のフキダシを組む。使った書体の名前と、各行の文字
+    fn english(book: &str, text: &str) -> (Vec<String>, Vec<String>) {
+        let book = parse_book(&format!("schema = 1\nlanguage = \"en\"\n{book}"), "b").unwrap();
+        let project = Project { root: ".".into(), book };
+        let source =
+            format!("schema = 1\n[[balloon]]\nid = \"b1\"\npanel = \"page\"\nat = [0.5, 0.5]\ntext = '{text}'");
+        let placed = arrange(&project, &parse_page(&source, "p", &project.book).unwrap()).unwrap();
+        let text = &placed.balloons[0].text;
+        let mut used: Vec<_> = text.glyphs.iter().map(|g| placed.fonts.list[g.font].name.clone()).collect();
+        used.dedup();
+        assert!(placed.diagnostics.is_empty(), "{:?}", placed.diagnostics);
+        (used, text.line_texts.clone())
+    }
+
+    #[test]
+    fn english_is_set_in_capitals_with_slanted_emphasis() {
+        let (fonts, lines) = english("", "I **never** said \"that!\"");
+        assert_eq!(fonts, ["comic", "comic-italic", "comic"]);
+        assert_eq!(lines.join(" "), "I NEVER SAID “THAT!”");
+        assert_eq!(lines.len(), 2);
+        // スタイルを自分で書けば、そのとおりになる
+        let (fonts, lines) = english("[styles.normal]\nfont = \"bangers\"\nsize = 20\n", "I **never** said!");
+        assert_eq!((fonts.len(), lines.join(" ").as_str()), (1, "I never said!"));
     }
 }

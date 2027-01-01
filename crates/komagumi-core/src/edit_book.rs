@@ -59,9 +59,11 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
     match edit {
         BookEdit::Set { target: name, values } => match target(name)? {
             Target::Book => {
-                if let Some(key) = values.keys().find(|k| !["title", "authors", "cover"].contains(&k.as_str())) {
+                if let Some(key) =
+                    values.keys().find(|k| !["title", "language", "authors", "cover"].contains(&k.as_str()))
+                {
                     return Err(error(format!(
-                        "book で編集できるのは title、authors、cover だけです（{key} は書けません）。判型は page、書体は styles.名前 を target にしてください"
+                        "book で編集できるのは title、language、authors、cover だけです（{key} は書けません）。判型は page、書体は styles.名前 を target にしてください"
                     )));
                 }
                 set(doc.as_table_mut(), values)
@@ -106,7 +108,7 @@ fn fonts(book: &Book) -> BTreeSet<&str> {
     book.styles
         .values()
         .flat_map(|s| {
-            let part = [&s.kanji, &s.kana].into_iter().flatten().filter_map(|f| f.font.as_deref());
+            let part = [&s.kanji, &s.kana, &s.emphasis].into_iter().flatten().filter_map(|f| f.font.as_deref());
             std::iter::once(s.font.as_str()).chain(part)
         })
         .collect()
@@ -225,7 +227,10 @@ size = 20   # 級
     fn mistakes_say_what_to_do() {
         let fail = |v| run(BOOK, v).unwrap_err().to_string();
         assert!(fail(json!([{ "op": "set", "target": "normal", "size": 1 }])).contains("styles.名前"));
-        assert!(fail(json!([{ "op": "set", "target": "book", "page": {} }])).contains("title、authors、cover だけ"));
+        assert!(
+            fail(json!([{ "op": "set", "target": "book", "page": {} }]))
+                .contains("title、language、authors、cover だけ")
+        );
         assert!(fail(json!([{ "op": "remove", "target": "page" }])).contains("消せません"));
         assert!(fail(json!([{ "op": "remove", "target": "styles.x" }])).contains("1番目"));
         assert!(!run(BOOK, json!([{ "op": "remove", "target": "styles.normal" }])).unwrap().contains("antique"));

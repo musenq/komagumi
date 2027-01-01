@@ -169,3 +169,13 @@ fn sides_follow_the_reading_direction_and_the_first_side() {
     let missing = book("missing", "title = \"題\"\ncover = \"assets/x.png\"", 1, &[1], false).err().unwrap();
     assert!(missing.contains("assets/x.png") && missing.contains("cover を直して"), "{missing}");
 }
+
+#[test]
+fn an_english_book_is_written_in_english() {
+    let toml = "title = \"Melon Bread\"\nauthors = [\"Mia\"]\nlanguage = \"en\"\ncover = \"assets/cover.png\"";
+    let book = book("english", toml, 2, &[2], false).unwrap();
+    assert_eq!(names(&book.contents()), [("xhtml/p-cover.xhtml", "Cover"), ("xhtml/p-002.xhtml", "Story")]);
+    let opf = book.text("item/standard.opf");
+    assert!(opf.contains("<dc:language>en</dc:language>") && opf.contains("page-progression-direction=\"ltr\""));
+    assert!(book.files.values().all(|f| !String::from_utf8_lossy(f).contains("xml:lang=\"ja\"")));
+}

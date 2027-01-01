@@ -89,7 +89,7 @@ impl Work {
             });
             let height = (screen.y - 250.0).max(160.0);
             ui.columns(2, |columns| {
-                let changed = script_form(&mut columns[0], ime, &mut pour, self.selected, height);
+                let changed = script_form(&mut columns[0], ime, &mut pour, self.language(), self.selected, height);
                 if changed {
                     (pour.own, pour.problem) = (BTreeMap::new(), None);
                 }
@@ -276,13 +276,21 @@ impl Work {
 }
 
 /// 台本を書く欄と、読み方。変わったら `true`
-fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, here: u32, height: f32) -> bool {
+fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, language: Language, here: u32, height: f32) -> bool {
     let mut changed = false;
     ui.label(RichText::new("台本").strong());
     egui::ScrollArea::vertical().id_salt("script").max_height(height - 96.0).min_scrolled_height(height - 96.0).auto_shrink(false).show(ui, |ui| {
         let id = egui::Id::unique("script");
-        let hint = "ここに台本を貼り付けます。1行が、1つのフキダシになります。\n\n\
-                    1ページ\n1コマ目\n太郎「おはよう」\n花子「おはよう！」\n2コマ目\nナレーション：その日の朝\nSE：ガラッ";
+        let example = match language {
+            Language::Ja => {
+                "1ページ\n1コマ目\n太郎「おはよう」\n花子「おはよう！」\n2コマ目\nナレーション：その日の朝\nSE：ガラッ"
+            }
+            Language::En => {
+                "PAGE ONE\nPanel 1\nMIA: Good morning!\nKEN (thinking): So sleepy...\nPanel 2\n\
+                 CAPTION: Later that day.\nSFX: CRASH"
+            }
+        };
+        let hint = format!("ここに台本を貼り付けます。1行が、1つのフキダシになります。\n\n{example}");
         let edit = egui::TextEdit::multiline(&mut pour.text)
             .id(id)
             .font(egui::FontId::proportional(15.0))

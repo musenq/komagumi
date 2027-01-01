@@ -6,7 +6,7 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf as Reader;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use komagumi_core::manuscript::{PageNumber, Style, TextColor};
+use komagumi_core::manuscript::{PageNumber, Style, TextColor, parse_book};
 use komagumi_core::press::{Press, compose_for};
 use komagumi_core::scene::{Color, Item, Shadow};
 use komagumi_core::{Project, Scene, compose};
@@ -107,6 +107,32 @@ fn transformed_glyphs_land_in_the_same_place() {
     for other in [text.replace("888", "808"), text.replace("Code", "Cade"), text.replace('年', "月")] {
         assert!(difference(&pdf, &[scene(&other)]) > SAME, "{other}");
     }
+}
+
+/// 英語の大文字、斜体と、傾けた書体での強調
+#[test]
+fn english_lettering_looks_the_same() {
+    let book = "schema = 1\nlanguage = \"en\"\n[styles.shout]\nfont = \"bangers\"\nsize = 30\nuppercase = true\n";
+    let project = Project { root: ".".into(), book: parse_book(book, "b").unwrap() };
+    let scene = |[speech, shout]: [&str; 2]| {
+        let source = format!(
+            "schema = 1\n[[balloon]]\nid = \"b1\"\npanel = \"page\"\nat = [0.5, 0.35]\nfont_scale = 5\ntext = \"{speech}\"\n\
+             [[balloon]]\nid = \"b2\"\npanel = \"page\"\nat = [0.5, 0.85]\nshape = \"burst\"\nstyle = \"shout\"\n\
+             font_scale = 3\ntext = \"{shout}\"\n"
+        );
+        compose(&project, &project.parse_page(1, &source).unwrap()).unwrap()
+    };
+    let drawn = scene(["I think it's **really** mine.", "Watch **out**!"]);
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, language: project.book.language, ..PdfOptions::default() });
+    pdf.add_page(&drawn).unwrap();
+    let pdf = pdf.finish().unwrap();
+    let worst = difference(&pdf, &[drawn]);
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+    // 強調があるかどうかの違いに気づけること
+    for other in [["I think it's really mine.", "Watch **out**!"], ["I think it's **really** mine.", "Watch out!"]] {
+        assert!(difference(&pdf, &[scene(other)]) > SAME, "{other:?}");
+    }
+    assert!(pdf.windows(8).any(|w| w == b"Lang(en)"));
 }
 
 /// 色の付いた文字と線、回した文字、横書き

@@ -12,6 +12,12 @@ use crate::{Error, Result};
 
 const ANTIQUE: &[u8] = include_bytes!("../fonts/ShipporiAntique-Regular.ttf");
 const GOTHIC: &[u8] = include_bytes!("../fonts/ZenKakuGothicNew-Black.ttf");
+const COMIC: &[u8] = include_bytes!("../fonts/ComicNeue-Bold.ttf");
+const COMIC_ITALIC: &[u8] = include_bytes!("../fonts/ComicNeue-BoldItalic.ttf");
+const BANGERS: &[u8] = include_bytes!("../fonts/Bangers-Regular.ttf");
+
+/// 内蔵の書体の名前。うしろの3つは英語用
+pub const BUILTIN: [&str; 5] = ["antique", "gothic", "comic", "comic-italic", "bangers"];
 
 pub struct Font {
     pub name: String,
@@ -49,7 +55,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// 内蔵の書体の名前か
 pub fn is_builtin(spec: &str) -> bool {
-    ["antique", "gothic"].contains(&spec)
+    BUILTIN.contains(&spec)
 }
 
 /// 使うフォントの一覧。同じ指定は1度だけ読む
@@ -68,6 +74,9 @@ impl Fonts {
         let data: Arc<[u8]> = match spec {
             "antique" => ANTIQUE.into(),
             "gothic" => GOTHIC.into(),
+            "comic" => COMIC.into(),
+            "comic-italic" => COMIC_ITALIC.into(),
+            "bangers" => BANGERS.into(),
             _ => std::fs::read(&path).map_err(|cause| Error::Io { path: path.display().to_string(), cause })?.into(),
         };
         let font =

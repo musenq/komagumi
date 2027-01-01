@@ -3,7 +3,7 @@
 use komagumi_core::compose::compose;
 use komagumi_core::edit::round;
 use komagumi_core::manuscript::{
-    self, Direction, FacePart, Margin, NumberPosition, NumberSetup, PageNumber, Shape, Side, TextColor,
+    self, Direction, FacePart, Language, Margin, NumberPosition, NumberSetup, PageNumber, Shape, Side, TextColor,
 };
 use komagumi_core::scene::{Color, Shadow};
 use komagumi_core::{Project, font};
@@ -12,23 +12,31 @@ use serde_json::{Map, Value, json};
 
 use super::parts::kept;
 use super::*;
-use crate::look::{SHAPES, section, tool};
+use crate::look::{self, SHAPES, section, tool};
 use crate::setting::{self, Setting, style_target};
 
 const NORMAL: &str = "normal";
 
 /// よく使う紙の大きさ（縦に使うとき）
-const PAPERS: [(&str, [f32; 2]); 6] = [
+const PAPERS: [(&str, [f32; 2]); 9] = [
     ("B5（雑誌、同人誌）", [182.0, 257.0]),
     ("A5", [148.0, 210.0]),
     ("B6（単行本）", [128.0, 182.0]),
     ("新書判（単行本）", [103.0, 182.0]),
     ("A6（文庫）", [105.0, 148.0]),
     ("A4", [210.0, 297.0]),
+    ("アメリカのコミックス", [168.275, 260.35]),
+    ("英語版のマンガ（5 × 7.5インチ）", [127.0, 190.5]),
+    ("6 × 9インチ", [152.4, 228.6]),
 ];
 
-const BUILTIN: [(&str, &str); 2] =
-    [("antique", "アンチック体（ふつうのセリフ）"), ("gothic", "太いゴシック体（叫び、題名）")];
+const BUILTIN: [(&str, &str); 5] = [
+    ("antique", "アンチック体（ふつうのセリフ）"),
+    ("gothic", "太いゴシック体（叫び、題名）"),
+    ("comic", "Comic Neue（英語のセリフ）"),
+    ("comic-italic", "Comic Neue 斜体（英語の強調）"),
+    ("bangers", "Bangers（英語の叫び、描き文字）"),
+];
 
 /// 開いている設定の欄
 pub(super) struct Settings {
@@ -373,6 +381,7 @@ impl Work {
             book.title.clone_from(&now.book.title);
             book.rtl = now.book.page.direction == Direction::Rtl;
             book.styles = now.book.styles.keys().cloned().collect();
+            book.language = now.book.language;
             book.setting = Some(now);
         }
         if saved {
@@ -528,6 +537,13 @@ impl Work {
         done.named |= field.lost_focus();
         ime.keep_undo(ui.ctx(), id);
 
+        let mut book = Form { setting, target: "book".into(), held: &mut state.held, choose: None };
+        grid(ui, "book", |ui| {
+            let about = "英語にすると、セリフが横書きになり、英語の決まりで行を分けます。書いてある設定は変わりません";
+            let all = Language::ALL.map(|l| (l, look::language(l).0, json!(l.code())));
+            book.choice(ui, "language", ("作品の言葉", about), setting.book.language, &all);
+        });
+
         let about = "電子書籍の最初に1枚で見せ、本棚にも出る絵です。選ばないと、1ページ目が表紙になります";
         ui.horizontal(|ui| {
             ui.label("電子書籍の表紙").on_hover_text(about);
@@ -552,7 +568,7 @@ impl Work {
             menu.show_ui(ui, |ui| {
                 for (name, size) in PAPERS {
                     if ui.selectable_label(size == page.size, name).clicked() && size != page.size {
-                        form.hold("size", json!(size.map(|v| number(v, 2))));
+                        form.hold("size", json!(size.map(|v| number(v, 3))));
                     }
                 }
             });
@@ -674,7 +690,10 @@ impl Work {
                     let mut written = setting.table(&style_target(&state.style)).as_object().cloned();
                     // 1つの形に使えるスタイルは、1つだけ
                     _ = written.as_mut().map(|w| w.remove("shapes"));
-                    change = Some(setting::Change::AddStyle { name, values: written.unwrap_or_else(usual_style) });
+                    change = Some(setting::Change::AddStyle {
+                        name,
+                        values: written.unwrap_or_else(|| usual_style(setting.book.language)),
+                    });
                 }
                 cancel = ui.button("やめる").clicked();
             });
@@ -714,6 +733,21 @@ impl Work {
             form.number(ui, "size", "大きさ", style.size, 4.0..=400.0, (0.5, "級"));
             form.number(ui, "line_height", "行の間隔", style.line_height, 0.5..=4.0, (0.02, "倍"));
             form.percent(ui, "letter_spacing", "字の間に足す幅", style.letter_spacing, [-0.5, 3.0]);
+            let mut capital = style.uppercase;
+            ui.label("英字");
+            let about = "英語のコミックの書き方です。原稿は、ふつうに大文字と小文字で書けます";
+            if ui.checkbox(&mut capital, "全部大文字にする").on_hover_text(about).changed() {
+                // `normal` を書いていない英語の作品では、大文字が初めの値
+                form.hold("uppercase", json!(capital));
+            }
+            ui.end_row();
+            let same = Some(if book.language == Language::En {
+                "自動（斜体）"
+            } else {
+                "自動（太いゴシック体）"
+            });
+            let strong = style.emphasis.as_ref().and_then(|e| e.font.as_deref());
+            form.face(ui, "emphasis.font", "強調の書体", strong, same);
             let (top, bottom) = match style.color {
                 TextColor::Plain(c) => (c, None),
                 TextColor::Gradient([a, b]) => (a, Some(b)),
@@ -801,6 +835,10 @@ impl Work {
             form.shadow(ui, paths, "影", style.balloon_shadow);
         });
 
+        ui.add_space(8.0);
+        if book.language == Language::En {
+            return form.choose;
+        }
         section(ui, icons::TRANSLATE, "漢字とかな");
         ui.weak("漢字だけ、かなだけ、別の書体や大きさにできます");
         grid(ui, "parts", |ui| {
@@ -821,8 +859,12 @@ impl Work {
 }
 
 /// `komagumi.toml` に書いていない `normal` を写すときの中身
-fn usual_style() -> Map<String, Value> {
-    [("font".to_owned(), json!("antique")), ("size".to_owned(), json!(20))].into_iter().collect()
+fn usual_style(language: Language) -> Map<String, Value> {
+    let written = match language {
+        Language::Ja => json!({ "font": "antique", "size": 20 }),
+        Language::En => json!({ "font": "comic", "size": 14, "line_height": 1.15, "uppercase": true }),
+    };
+    if let Value::Object(written) = written { written } else { Map::new() }
 }
 
 /// 書体スタイルの見本を出す
@@ -834,7 +876,8 @@ fn sample(
     name: &str,
 ) {
     let page = &book.page;
-    let key = format!("{name} {:?}", (&book.styles[name], page.border_color, page.balloon_border_color));
+    let key = (&book.styles[name], page.border_color, page.balloon_border_color, book.language);
+    let key = format!("{name} {key:?}");
     if drawn.as_ref().is_none_or(|d| d.0 != key) {
         *drawn = draw_sample(root, book, name).map(|image| (key, texture(ui.ctx(), "sample", &image)));
     }
@@ -871,10 +914,16 @@ fn draw_sample(root: &Path, book: &manuscript::Book, name: &str) -> Option<Rende
              wrap = 0\ntext = \"{text}\"\n"
         )
     };
+    let [speech, caption, sound] = match book.language {
+        Language::Ja => ["漢字と\\nかな", "語り", "ドン!"],
+        // 横書きなので、左から並べる
+        Language::En => ["Hi, **Mia!**", "Later...", "BOOM!"],
+    };
+    let places = if book.language == Language::En { [0.2, 0.52, 0.82] } else { [0.8, 0.48, 0.2] };
     let source = "schema = 1\n".to_owned()
-        + &balloon("b1", [0.8, 0.5], "ellipse", "漢字と\\nかな")
-        + &balloon("b2", [0.48, 0.5], "box", "語り")
-        + &balloon("b3", [0.2, 0.5], "none", "ドン!");
+        + &balloon("b1", [places[0], 0.5], "ellipse", speech)
+        + &balloon("b2", [places[1], 0.5], "box", caption)
+        + &balloon("b3", [places[2], 0.5], "none", sound);
     let project = Project { root: root.into(), book };
     let scene = compose(&project, &project.parse_page(1, &source).ok()?).ok()?;
     render(&scene, Options { dpi: DPI / k, area: Area::Trim }).ok()

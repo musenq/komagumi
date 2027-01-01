@@ -2,6 +2,7 @@
 
 use komagumi_core::Scene;
 use komagumi_core::font::Fonts;
+use komagumi_core::manuscript::Language;
 use komagumi_core::scene::{Color, Glyph, Item, Part, Segment};
 use komagumi_core::text::{Face, Setting, Wrap, typeset};
 use komagumi_render::{Area, Options, render};
@@ -15,11 +16,14 @@ fn white_pixels(outline: f32) -> usize {
         base: face,
         kanji: face,
         kana: face,
+        strong: face,
         size: 10.0,
         line_height: 1.4,
         wrap: Wrap::Never,
         horizontal: false,
         spacing: 0.0,
+        language: Language::Ja,
+        uppercase: false,
     };
     let block = typeset(&setting, "ダン");
     let glyphs =

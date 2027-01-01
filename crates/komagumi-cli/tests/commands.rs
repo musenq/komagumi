@@ -475,3 +475,19 @@ fn the_manual_makes_a_page() {
     assert!(page.contains("at = [0.25, 0.45]\n"));
     assert_eq!(check(&page.replace("at = [0.25, 0.45]\n", fixed)), "");
 }
+
+#[test]
+fn an_english_comic_starts_with_english_settings() {
+    let work = Work(std::env::temp_dir().join(format!("komagumi-cli-english-{}", std::process::id())));
+    assert!(work.run(&["new", work.0.to_str().unwrap(), "--language", "en"]).status.success());
+    let checked = work.run(&["check"]);
+    assert!(checked.status.success() && String::from_utf8_lossy(&checked.stdout).contains("エラー0件、注意0件"));
+    // 足したページも英語になり、`**` と改行をまたいで言葉を替えられる
+    assert!(work.run(&["add"]).status.success());
+    assert!(read(&work.0.join("pages/002.toml")).contains("Write your dialogue here."));
+    replace(&work.page(), "Write your dialogue here.", "I **never** said\\nthat!");
+    assert!(work.run(&["replace", "never said", "only said"]).status.success());
+    let page = read(&work.page());
+    assert!(page.contains("I only said") && !page.contains("**"), "{page}");
+    assert!(!work.run(&["new", "x", "--language", "fr"]).status.success());
+}

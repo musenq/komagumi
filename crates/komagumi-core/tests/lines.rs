@@ -7,7 +7,9 @@ use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::apply_to_page;
 use komagumi_core::history::{self, Step, Target};
 use komagumi_core::lines::{lines, replace};
+use komagumi_core::manuscript::Language;
 use komagumi_core::script::{assign, read};
+use komagumi_core::starter;
 use komagumi_core::{Project, arrange, show::show};
 
 struct Work(PathBuf);
@@ -133,6 +135,28 @@ fn a_script_is_poured_into_the_panels() {
     // 続けて足しても、重ならない
     let found = show(&project, 1, &edited).unwrap().diagnostics;
     assert!(found.iter().all(|d| d.rule != Rule::BalloonOverlap && d.rule != Rule::TextHidden), "{found:#?}");
+}
+
+#[test]
+fn english_captions_come_first_and_lie_across() {
+    let work = work("english");
+    std::fs::write(work.0.join("komagumi.toml"), "schema = 1\nlanguage = \"en\"\n").unwrap();
+    std::fs::write(work.0.join("pages/001.toml"), starter::page(Language::En)).unwrap();
+    let (project, source) = (work.project(), work.source(1));
+    let page = project.page(1).unwrap();
+    let script = read(
+        "PAGE ONE\nPanel 1\nMIA: Hi!\nPanel 2\nCAPTION: Ten minutes later...\nKEN (thinking): Not again.\nMIA: What?",
+        false,
+    );
+    let spots = assign(&script.lines, &[&page], false);
+    let items: Vec<_> = script.lines.iter().zip(spots.iter().flatten()).collect();
+    let sheet = Sheet::new(&arrange(&project, &page).unwrap(), &page, &project.book.page, &source);
+    let edited = apply_to_page(&project, 1, &source, &sheet.pour(&project, &items).unwrap().unwrap()).unwrap();
+    let after = project.parse_page(1, &edited).unwrap();
+    let [first, second] = [1, 2].map(|i| after.balloons[i].at);
+    assert!(first[0] < second[0] && first[1] <= second[1], "{edited}");
+    let found = show(&project, 1, &edited).unwrap().diagnostics;
+    assert!(found.is_empty(), "{found:#?}\n{edited}");
 }
 
 #[test]

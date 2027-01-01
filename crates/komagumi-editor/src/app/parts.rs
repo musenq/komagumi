@@ -3,7 +3,8 @@
 use komagumi_core::adjust::{Copied, Onto};
 use komagumi_core::figure::Piece;
 use komagumi_core::fit::image_size;
-use komagumi_core::manuscript::{Cutout, Edge, Shape};
+use komagumi_core::manuscript::{Cutout, Edge, Language, Shape};
+use komagumi_core::starter;
 use komagumi_core::templates;
 use serde_json::{Value, json};
 
@@ -63,10 +64,6 @@ pub(super) enum Act {
     /// コピーしたフキダシを貼り付ける
     Paste(Copied, Onto),
 }
-
-/// 足したフキダシの、初めのセリフ
-const TEXT: &str = "セリフ";
-const TITLE: &str = "題名";
 
 pub(super) const ALL_EDGES: [Edge; 4] = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
 
@@ -131,6 +128,7 @@ impl Work {
     /// 今のファイルのとおりの配置から編集を作る。古い配置で作ると、前の変更を消してしまう
     pub(super) fn act_now(&mut self) {
         let Some((page, act)) = &self.pending else { return };
+        let language = self.language();
         let (page, act) = (*page, act.clone());
         let Some(state) = self.pages.get(&page).filter(|s| s.fresh()) else { return };
         let owner = if let Act::Join(n, _) = &act { self.pages.get(n).filter(|s| !s.stale) } else { None };
@@ -179,9 +177,11 @@ impl Work {
                     .map_or((None, None), |edits| (Some(edits), None))
             }
             Act::Clip(id, clip) => (sheet.clip(id, *clip).map(|e| vec![e]), None),
-            Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
+            Act::AddBalloon(panel) => {
+                sheet.add_balloon(panel, starter::text(language)).map(|a| (a.edits, a.id)).unzip()
+            }
             Act::AddBalloonAt(panel, at) => {
-                let added = sheet.add_balloon(panel, TEXT).map(|mut a| {
+                let added = sheet.add_balloon(panel, starter::text(language)).map(|mut a| {
                     if let (Some(Edit::Add { balloon: Some(b), .. }), Some(at)) =
                         (a.edits.first_mut(), sheet.ratio(panel, *at))
                     {
@@ -191,7 +191,7 @@ impl Work {
                 });
                 added.unzip()
             }
-            Act::AddTitle => sheet.add_title(TITLE).map(|a| (a.edits, a.id)).unzip(),
+            Act::AddTitle => sheet.add_title(starter::title(language)).map(|a| (a.edits, a.id)).unzip(),
             Act::AddPanel(panel, side) => sheet.add_panel(panel, *side).map(|a| (a.edits, a.id)).unzip(),
             Act::Straighten(place) => (sheet.tilt_border(place, 0.0).map(|e| vec![e]), None),
             Act::UsualGap(place) => (sheet.space_border(place, sheet.usual_gap(place)).map(|e| vec![e]), None),
@@ -605,7 +605,10 @@ impl Work {
         let wrapped = self.wrap_form(ui, &balloon, &mut act);
         let mut horizontal = balloon.horizontal;
         if ui.checkbox(&mut horizontal, "横書き").changed() {
-            act = Some(Act::Set(id.clone(), vec![("horizontal", if horizontal { json!(true) } else { Value::Null })]));
+            // 作品の言葉で決まる向きと同じなら、書かない
+            let usual = self.language() == Language::En;
+            let written = if horizontal == usual { Value::Null } else { json!(horizontal) };
+            act = Some(Act::Set(id.clone(), vec![("horizontal", written)]));
         }
         if balloon.shape == Shape::None {
             let mut angle = self.previewed(&id, "angle").unwrap_or(balloon.angle);

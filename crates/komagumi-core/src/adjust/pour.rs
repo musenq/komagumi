@@ -8,7 +8,7 @@ use crate::check::read_before;
 use crate::compose::measure;
 use crate::edit::Edit;
 use crate::font::Fonts;
-use crate::manuscript::{Balloon, Shape};
+use crate::manuscript::{Balloon, Language, Shape};
 use crate::script::{Line, Spot};
 use crate::{Error, Project, Result};
 
@@ -135,7 +135,9 @@ fn plain(project: &Project, line: &Line) -> Result<Balloon> {
     let style = project.book.style_for(shape);
     let values =
         json!({ "id": "", "panel": "", "at": [0, 0], "text": line.text, "shape": shape.name(), "style": style });
-    serde_json::from_value(values).map_err(|e| Error::Invalid { path: "台本".into(), message: e.to_string() })
+    let read = serde_json::from_value::<Balloon>(values);
+    let balloon = read.map_err(|e| Error::Invalid { path: "台本".into(), message: e.to_string() })?;
+    Ok(Balloon { horizontal: project.book.language == Language::En, ..balloon })
 }
 
 fn around([x, y]: [f32; 2], [w, h]: [f32; 2]) -> [f32; 4] {

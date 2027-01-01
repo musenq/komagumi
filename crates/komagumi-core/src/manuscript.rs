@@ -31,6 +31,9 @@ pub struct Book {
     /// 作品名。PDFと電子書籍の題名になる
     #[serde(default)]
     pub title: String,
+    /// 作品の言葉。`ja` は日本語、`en` は英語。`en` では、横書き、左から右への読む向き、英語の書体と行の分け方が、初めの値になる
+    #[serde(default)]
+    pub language: Language,
     /// 作者の名前。`["原作の人", "作画の人"]` のように、何人でも書ける。PDFと電子書籍に入る
     #[serde(default)]
     pub authors: Vec<String>,
@@ -42,6 +45,29 @@ pub struct Book {
     /// 書体スタイル。フキダシの `style` で名前を指定する。`normal` は、書かなくても使える
     #[serde(default)]
     pub styles: BTreeMap<String, Style>,
+}
+
+/// 作品の言葉
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// 日本語
+    #[default]
+    Ja,
+    /// 英語
+    En,
+}
+
+impl Language {
+    pub const ALL: [Self; 2] = [Self::Ja, Self::En];
+
+    /// 原稿と、PDFと電子書籍に書く名前
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Ja => "ja",
+            Self::En => "en",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -68,7 +94,11 @@ pub struct PageSetup {
     /// 1ページ目を、見開きの左右どちらに置くか。省略すると、1ページ目が1人で始まる冊子の置き方
     /// （右から読むなら `left`、左から読むなら `right`）
     pub first_side: Option<Side>,
-    /// 読む向き。`rtl` は右から左、`ltr` は左から右
+    /// 読む向き。`rtl` は右から左、`ltr` は左から右。省略すると、日本語の作品は `rtl`、英語の作品は `ltr`
+    #[serde(rename = "direction")]
+    pub written_direction: Option<Direction>,
+    /// 省略したときの値も決めた、読む向き
+    #[serde(skip)]
     pub direction: Direction,
 }
 
@@ -85,6 +115,7 @@ impl Default for PageSetup {
             background_color: Color::WHITE,
             page_number: None,
             first_side: None,
+            written_direction: None,
             direction: Direction::Rtl,
         }
     }
@@ -223,7 +254,7 @@ pub enum Direction {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
-    /// 内蔵書体の名前（antique / gothic）か、作品フォルダからのフォントファイルのパス
+    /// 内蔵書体の名前（antique / gothic。英語では comic / comic-italic / bangers）か、作品フォルダからのフォントファイルのパス
     pub font: String,
     /// 文字の大きさ（級。1級 = 0.25mm）
     pub size: f32,
@@ -277,6 +308,11 @@ pub struct Style {
     pub kanji: Option<FacePart>,
     /// かなと約物だけ書体や大きさを変える
     pub kana: Option<FacePart>,
+    /// `**言葉**` と書いて強調した所の書体や大きさ。省略すると、日本語では太いゴシック体、英語では斜体
+    pub emphasis: Option<FacePart>,
+    /// 英字を全部大文字で出す。原稿はふつうに書いておける。英語のマンガのセリフは、大文字だけで書くことが多い
+    #[serde(default)]
+    pub uppercase: bool,
     /// この形のフキダシに `style` を書かないとき、このスタイルを使う。`["burst"]` など
     #[serde(default)]
     pub shapes: Vec<Shape>,
@@ -306,6 +342,8 @@ impl Style {
             balloon_shadow: None,
             kanji: None,
             kana: None,
+            emphasis: None,
+            uppercase: false,
             shapes: vec![],
         }
     }
@@ -690,14 +728,17 @@ pub struct Balloon {
     pub font_scale: f32,
     /// 1行の字数の上限。0で自動の改行をやめる。省略すると、改行のない長い文だけを折る
     pub wrap: Option<u32>,
-    /// 横書きにする。行は中央にそろえる
-    #[serde(default)]
+    /// 横書きにする。行は中央にそろえる。省略すると、日本語の作品は縦書き、英語の作品は横書き
+    #[serde(rename = "horizontal")]
+    pub written_horizontal: Option<bool>,
+    /// 省略したときの値も決めた、横書きか
+    #[serde(skip)]
     pub horizontal: bool,
     /// 文字を回す角度（度）。正の値で時計回り。`shape = "none"` のときだけ使える
     #[serde(default)]
     #[schemars(range(min = -180.0, max = 180.0))]
     pub angle: f32,
-    /// セリフ。改行した所で行が変わる。ルビは `｜漢字《かんじ》`
+    /// セリフ。改行した所で行が変わる。ルビは `｜漢字《かんじ》`、強調は `**言葉**`
     pub text: String,
 }
 
@@ -890,6 +931,9 @@ fn check_schema(schema: u32, path: &str) -> Result<()> {
 pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     let mut book: Book = parse(source, path)?;
     check_schema(book.schema, path)?;
+    let english = book.language == Language::En;
+    let usual = if english { Direction::Ltr } else { Direction::Rtl };
+    book.page.direction = book.page.written_direction.unwrap_or(usual);
     if let Some(cover) = book.cover.as_ref().filter(|c| !inside(c)) {
         let cover = cover.display();
         return Err(invalid(
@@ -936,7 +980,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         if !(-0.5..=3.0).contains(&s.letter_spacing) {
             return Err(invalid(path, format!("styles.{name}: letter_spacing は-0.5〜3の数にしてください")));
         }
-        for (part, face) in [("kanji", &s.kanji), ("kana", &s.kana)] {
+        for (part, face) in [("kanji", &s.kanji), ("kana", &s.kana), ("emphasis", &s.emphasis)] {
             if face.as_ref().is_some_and(|f| !(f.scale.is_finite() && f.scale > 0.0 && f.shift.is_finite())) {
                 return Err(invalid(path, format!("styles.{name}.{part}: scale は正の数、shift は数にしてください")));
             }
@@ -955,7 +999,10 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         }
         taken.push((shape, name));
     }
-    book.styles.entry("normal".into()).or_insert_with(|| Style::plain("antique", 20.0));
+    book.styles.entry("normal".into()).or_insert_with(|| match book.language {
+        Language::Ja => Style::plain("antique", 20.0),
+        Language::En => Style { line_height: 1.15, uppercase: true, ..Style::plain("comic", 14.0) },
+    });
     if let Some(style) = book.page.page_number.as_ref().and_then(PageNumber::setup).and_then(|n| n.style)
         && !book.styles.contains_key(&style)
     {
@@ -1098,6 +1145,9 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
 
     for b in page.balloons.iter_mut().filter(|b| b.style.is_empty()) {
         (b.style, b.style_by_shape) = (book.style_for(b.shape).into(), true);
+    }
+    for b in &mut page.balloons {
+        b.horizontal = b.written_horizontal.unwrap_or(book.language == Language::En);
     }
 
     let mut ids = HashSet::new();

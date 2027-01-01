@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use komagumi_core::Scene;
 use komagumi_core::compose::outline;
+use komagumi_core::manuscript::Language;
 use komagumi_core::overlay::rectangle;
 use komagumi_core::scene::{Color, Glyph, Gradient, Item, Segment, Shadow};
 use krilla::Document;
@@ -28,6 +29,7 @@ const PT: f32 = 72.0 / 25.4;
 pub struct Options {
     pub title: String,
     pub authors: Vec<String>,
+    pub language: Language,
     /// 右から左へめくる
     pub rtl: bool,
     /// 塗り足しまで含めるか。仕上がりの位置はTrimBoxに入れる
@@ -66,7 +68,7 @@ impl Pdf {
             Metadata::new()
                 .title(options.title.clone())
                 .authors(options.authors.clone())
-                .language("ja".into())
+                .language(options.language.code().into())
                 .creator("komagumi".into())
                 .text_direction(direction),
         );

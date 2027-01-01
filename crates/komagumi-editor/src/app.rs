@@ -38,7 +38,7 @@ use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::Edit;
 use komagumi_core::history::{self, Neighbors, Step, Target};
 use komagumi_core::layout::{Border, Line, Place};
-use komagumi_core::manuscript::BOOK_FILE;
+use komagumi_core::manuscript::{BOOK_FILE, Language};
 use komagumi_core::{Diagnostic, Page, Project};
 use komagumi_render::Rendered;
 use komagumi_render::export::record_fonts;
@@ -95,6 +95,7 @@ pub struct App {
 /// 新しい作品の名前と場所
 struct Making {
     title: String,
+    language: Language,
     place: PathBuf,
     problem: Option<String>,
 }
@@ -389,7 +390,12 @@ impl App {
 
     fn ask_new(&mut self) {
         let near = self.work.as_ref().and_then(|w| w.root.parent().map(Path::to_owned));
-        self.making = Some(Making { title: String::new(), place: near.unwrap_or_else(home), problem: None });
+        self.making = Some(Making {
+            title: String::new(),
+            language: Language::Ja,
+            place: near.unwrap_or_else(home),
+            problem: None,
+        });
     }
 
     fn ask_folder(&self, window: Option<&eframe::Frame>) -> Option<PathBuf> {
@@ -421,6 +427,14 @@ impl App {
             }
             self.ime.keep_undo(ctx, id);
             ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("作品の言葉");
+                for language in Language::ALL {
+                    let (name, about) = look::language(language);
+                    ui.selectable_value(&mut making.language, language, name).on_hover_text(about);
+                }
+            });
+            ui.add_space(6.0);
             ui.label("作る場所");
             ui.horizontal(|ui| {
                 if ui.button("変える…").clicked() {
@@ -445,7 +459,7 @@ impl App {
             });
         });
         if create {
-            match making::create(&making.place, &making.title) {
+            match making::create(&making.place, &making.title, making.language) {
                 Ok(root) => {
                     self.making = None;
                     self.open(&root, ctx);
@@ -509,6 +523,11 @@ fn root_of(path: &Path) -> PathBuf {
 }
 
 impl Work {
+    /// 作品の言葉
+    fn language(&self) -> Language {
+        self.book.as_ref().map(|b| b.language).unwrap_or_default()
+    }
+
     /// 手前に窓が出ていて、後ろのページに触れないか
     fn covered(&self) -> bool {
         self.exporting.is_some()
@@ -1299,6 +1318,7 @@ impl Work {
             self.locked_form(ui);
             return;
         }
+        let english = self.language() == Language::En;
         let Some(editing) = &mut self.editing else {
             let group = self.group();
             if !group.is_empty() {
@@ -1356,7 +1376,8 @@ impl Work {
                     undo_all = ui.button("書きかけを捨てる").clicked();
                 });
             }
-            None => _ = ui.weak("保存してあります　ルビは ｜漢字《かんじ》"),
+            None if english => _ = ui.weak("保存してあります　強調は **word**"),
+            None => _ = ui.weak("保存してあります　ルビは ｜漢字《かんじ》　強調は **言葉**"),
         }
         if self.closing {
             ui.colored_label(ERROR, "もう一度閉じると、書きかけを捨てて終わります");
@@ -2927,6 +2948,25 @@ text = "うう"
         work.write("pages/003.toml", PAGE);
         drop(working);
         s.until(|a| a.work.as_ref().unwrap().selected == 3);
+    }
+
+    #[test]
+    fn english_balloons_lie_across_unless_told_otherwise() {
+        let work = testing::Work::new("english");
+        work.write(BOOK_FILE, "schema = 1\ntitle = \"Trial\"\nlanguage = \"en\"\n");
+        let mut s = Screen::new(&work);
+        s.push("題名");
+        s.added();
+        let written = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
+        assert!(written().contains("text = \"Title\""), "{}", written());
+        s.send(vec![]);
+        s.push("横書き");
+        s.reread(1);
+        assert!(written().contains("horizontal = false"), "{}", written());
+        s.push("横書き");
+        s.reread(1);
+        assert!(!written().contains("horizontal = false"), "{}", written());
+        assert!(read(&work, 1).balloons.iter().all(|b| b.horizontal));
     }
 
     #[test]

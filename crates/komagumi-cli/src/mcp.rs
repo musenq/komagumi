@@ -11,7 +11,7 @@ use komagumi_core::compose::{Guides, scene};
 use komagumi_core::edit::{Edit, Request, apply_request, replace_page, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::history::{self, Step, Target};
-use komagumi_core::manuscript::Side;
+use komagumi_core::manuscript::{Language, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
 use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, lines, schema, starter};
@@ -194,6 +194,17 @@ struct ApplyBookArgs {
     /// 真なら、確かめるだけで書き換えない
     #[serde(default)]
     dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateProjectArgs {
+    /// 作品の言葉。ja は日本語（省略したとき）、en は英語。en では、横書き、左から右への読む向き、アメリカのコミックスの大きさになる
+    #[serde(default)]
+    language: Option<Language>,
+    /// 作品名。省略すると、仮の名前になる
+    #[serde(default)]
+    title: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -446,7 +457,7 @@ impl Server {
     }
 
     #[tool(
-        description = "開いている作品フォルダに、1ページのひな形を作る。すでに作品があるときは何も変えずに失敗する",
+        description = "開いている作品フォルダに、1ページのひな形を作る。英語の作品は language を en にする。すでに作品があるときは何も変えずに失敗する",
         annotations(
             title = "作品を作る",
             read_only_hint = false,
@@ -455,9 +466,9 @@ impl Server {
             open_world_hint = false
         )
     )]
-    async fn create_project(&self) -> CallToolResult {
-        self.run(|root| {
-            starter::create(root, None)?;
+    async fn create_project(&self, Parameters(args): Parameters<CreateProjectArgs>) -> CallToolResult {
+        self.run(move |root| {
+            starter::create(root, args.title.as_deref(), args.language.unwrap_or_default())?;
             Ok(text(&json!({ "created": root.display().to_string(), "pages": Project::open(root)?.page_numbers()? })))
         })
         .await

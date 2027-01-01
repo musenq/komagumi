@@ -9,7 +9,7 @@ use eframe::egui::{
 pub use egui_phosphor::regular as icons;
 use komagumi_core::balloon;
 use komagumi_core::font::Fonts;
-use komagumi_core::manuscript::{Edge, Shape};
+use komagumi_core::manuscript::{Edge, Language, Shape};
 use komagumi_core::scene::flatten;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
@@ -157,6 +157,14 @@ pub fn edges(ui: &mut Ui, salt: &str, on: &[Edge], usable: &[Edge]) -> Option<Ed
 pub fn toggled(on: &[Edge], edge: Edge) -> Vec<Edge> {
     let all = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
     all.into_iter().filter(|e| on.contains(e) != (*e == edge)).collect()
+}
+
+/// 作品の言葉の名前と、選んだときの組み方
+pub fn language(language: Language) -> (&'static str, &'static str) {
+    match language {
+        Language::Ja => ("日本語", "縦書き、右から左へ読む本"),
+        Language::En => ("英語", "横書き、左から右へ読む本。英語のコミックの書体と紙の大きさにします"),
+    }
 }
 
 pub const SHAPES: [(Shape, &str, &str); 7] = [

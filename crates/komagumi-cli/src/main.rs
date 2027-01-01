@@ -12,7 +12,7 @@ use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{ApplyError, Request, apply_request, version};
 use komagumi_core::edit_book::apply_book_request;
 use komagumi_core::history::{self, Step, Target};
-use komagumi_core::manuscript::{BOOK_FILE, Side};
+use komagumi_core::manuscript::{BOOK_FILE, Language, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::protect::set_locked;
 use komagumi_core::show::{BalloonView, PageView, show};
@@ -42,6 +42,9 @@ enum Command {
     New {
         /// 作るフォルダ
         dir: PathBuf,
+        /// 作品の言葉。ja は日本語、en は英語（横書き、左から右へ読む、アメリカのコミックスの大きさ）
+        #[arg(long, default_value = "ja", value_parser = ["ja", "en"])]
+        language: String,
     },
     /// ページを画像（PNG、JPEG、WebP、レイヤーの分かれたPSD）に書き出す
     Render(RenderArgs),
@@ -327,7 +330,7 @@ fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     let root = &cli.project;
     let ok = match cli.command {
-        Command::New { dir } => new(&dir).map(|()| true),
+        Command::New { dir, language } => new(&dir, &language).map(|()| true),
         Command::Render(args) => render_pages(root, args),
         Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
         Command::Export(args) => export(root, args),
@@ -755,8 +758,9 @@ fn record_fonts(root: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn new(dir: &Path) -> anyhow::Result<()> {
-    starter::create(dir, None)?;
+fn new(dir: &Path, language: &str) -> anyhow::Result<()> {
+    let language = Language::ALL.into_iter().find(|l| l.code() == language).unwrap_or_default();
+    starter::create(dir, None, language)?;
     println!("{} に作品を作りました", dir.display());
     // 空白のある名前でも、そのまま貼って動くようにする
     let dir = dir.display().to_string();

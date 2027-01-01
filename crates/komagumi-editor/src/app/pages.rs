@@ -159,11 +159,11 @@ impl Work {
         let here = self.selected;
         let (done, to) = match order.clone() {
             Order::Add | Order::Write(_) if !project.page_numbers().map_err(text)?.contains(&here) => {
-                let source = if let Order::Write(text) = &order { text } else { starter::PAGE };
+                let source = if let Order::Write(text) = &order { text } else { starter::page(project.book.language) };
                 let page = project.create_page(None, source).map_err(text)?;
                 return Ok(Arranged { pages: project.page_numbers().map_err(text)?, moved: vec![], to: page });
             }
-            Order::Add => (insert_page(&project, here, starter::PAGE), here + 1),
+            Order::Add => (insert_page(&project, here, starter::page(project.book.language)), here + 1),
             Order::Write(text) => (insert_page(&project, here, &text), here + 1),
             Order::Swap(to) => (move_page(&project, here, to, None), to),
             Order::Remove => {
