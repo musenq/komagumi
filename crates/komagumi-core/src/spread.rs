@@ -141,47 +141,81 @@ fn halved(setup: &PageSetup, edge: Edge, shape: &Polygon) -> Polygon {
 fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Result<Joint, (String, String)> {
     let setup = &project.book.page;
     let id = p.continues.as_deref().unwrap_or_default();
-    let stop = "見開き連結を解除する場合は continues を削除し、別の画像を image に指定してください";
+    let stop = tr!(
+        "見開き連結を解除する場合は continues を削除し、別の画像を image に指定してください",
+        "To stop continuing across the spread, remove continues and set another image in image"
+    );
     let (Some(number), Some(edge)) = (facing(setup, page.number), binding(setup, page.number)) else {
         return Err((
-            format!("{}ページには見開きで向かい合うページがないため、画像を連結できません", page.number),
-            format!("見開きの組み合わせは作品設定の first_side で決まります。{stop}"),
+            trf!(
+                "{}ページには見開きで向かい合うページがないため、画像を連結できません",
+                "Page {} has no facing page in a spread, so the image cannot continue",
+                page.number
+            ),
+            trf!(
+                "見開きの組み合わせは作品設定の first_side で決まります。{stop}",
+                "Which pages form a spread is decided by first_side in the project settings. {stop}"
+            ),
         ));
     };
     let Some(other) = other else {
         return Err((
-            format!("向かいの{number}ページが存在しないか読み込めないため、画像を連結できません"),
+            trf!(
+                "向かいの{number}ページが存在しないか読み込めないため、画像を連結できません",
+                "The facing page {number} does not exist or cannot be read, so the image cannot continue"
+            ),
             stop.into(),
         ));
     };
     let source = other.panels.iter().find(|o| o.id == id);
     let Some(source) = source.filter(|s| s.image.is_some()) else {
         let drawn: Vec<_> = other.panels.iter().filter(|o| o.image.is_some()).map(|o| o.id.as_str()).collect();
-        let what =
-            if source.is_some() { "に画像が設定されていません" } else { "が見つかりません" };
-        let known = if drawn.is_empty() { "なし".into() } else { drawn.join(", ") };
+        let what = if source.is_some() {
+            tr!("に画像が設定されていません", "has no image")
+        } else {
+            tr!("が見つかりません", "was not found")
+        };
+        let known = if drawn.is_empty() { tr!("なし", "none").into() } else { drawn.join(", ") };
         return Err((
-            format!("continues で指定された向かいの{number}ページのコマ「{id}」{what}（画像のあるコマ: {known}）"),
-            format!("continues に{number}ページの画像があるコマのIDを指定してください。{stop}"),
+            trf!(
+                "continues で指定された向かいの{number}ページのコマ「{id}」{what}（画像のあるコマ: {known}）",
+                "Panel \"{id}\" on the facing page {number}, set in continues, {what} (panels with an image: {known})"
+            ),
+            trf!(
+                "continues に{number}ページの画像があるコマのIDを指定してください。{stop}",
+                "Set continues to the ID of a panel with an image on page {number}. {stop}"
+            ),
         ));
     };
     let first = page.panels.iter().find(|o| o.continues == p.continues);
     if let Some(first) = first.filter(|o| o.id != p.id) {
-        return Err((format!("{number}ページの「{id}」は既にコマ「{}」と連結されています", first.id), stop.into()));
+        return Err((
+            trf!(
+                "{number}ページの「{id}」は既にコマ「{}」と連結されています",
+                "\"{id}\" on page {number} already continues to panel \"{}\"",
+                first.id
+            ),
+            stop.into(),
+        ));
     }
     let across = binding(setup, number).unwrap_or(edge);
-    let side = |e: Edge| if e == Edge::Left { "左" } else { "右" };
+    let side = |e: Edge| if e == Edge::Left { tr!("左", "left") } else { tr!("右", "right") };
     for (owner, panel, edge) in [(page, p, edge), (other, source, across)] {
         let rtl = setup.direction == Direction::Rtl;
         if panel.polygon.is_none() && !layout::outer_edges(&owner.layout.rows, &panel.id, rtl).contains(&edge) {
             return Err((
-                format!(
+                trf!(
                     "{}ページの「{}」はのど側（{}端）に接していないため、見開きで連結できません",
+                    "\"{1}\" on page {0} does not touch the spine side ({2} edge), so it cannot continue across the spread",
                     owner.number,
                     panel.id,
                     side(edge)
                 ),
-                format!("段の中で{}端に配置されたコマを使用してください。{stop}", side(edge)),
+                trf!(
+                    "段の中で{}端に配置されたコマを使用してください。{stop}",
+                    "Use a panel at the {} edge of its row. {stop}",
+                    side(edge)
+                ),
             ));
         }
     }

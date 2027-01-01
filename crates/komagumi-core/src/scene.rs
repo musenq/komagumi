@@ -155,7 +155,10 @@ impl TryFrom<String> for Color {
         match digits.as_deref() {
             Some(&[r, g, b]) => Ok(Self([r, g, b].map(|v| v * 17))),
             Some(&[a, b, c, d, e, f]) => Ok(Self([[a, b], [c, d], [e, f]].map(|[h, l]| h * 16 + l))),
-            _ => Err(format!("色「{s}」を読めません。\"#384250\" のように、# と16進数6桁で書いてください")),
+            _ => Err(trf!(
+                "色「{s}」を読めません。\"#384250\" のように、# と16進数6桁で書いてください",
+                "Cannot read the color \"{s}\". Write # and 6 hex digits, such as \"#384250\""
+            )),
         }
     }
 }

@@ -221,7 +221,7 @@ pub fn replace(
     dry_run: bool,
 ) -> std::result::Result<Done, ApplyError> {
     if query.chars().all(|c| matches!(c, '\n' | '\r')) {
-        return Err(error("検索する文字列が空です").into());
+        return Err(error(tr!("検索する文字列が空です", "The text to search for is empty")).into());
     }
     let (mut plans, mut locked) = (vec![], vec![]);
     for n in &pages.iter().copied().collect::<BTreeSet<_>>() {
@@ -239,14 +239,15 @@ pub fn replace(
     let mut done: Vec<Replaced> = vec![];
     for (page, changes, request) in plans {
         let source = apply_request(project, page, &request, dry_run).map_err(|e| {
-            let before = done.iter().map(|d| d.page.to_string()).collect::<Vec<_>>().join("、");
+            let before = done.iter().map(|d| d.page.to_string()).collect::<Vec<_>>().join(tr!("、", ", "));
             let before = if before.is_empty() {
-                "どのページも変更していません".into()
+                tr!("どのページも変更していません", "No pages were changed").into()
             } else {
-                format!("{before}ページは置換しました")
+                trf!("{before}ページは置換しました", "These pages were already replaced: {before}")
             };
-            ApplyError::from(error(format!(
-                "{page}ページを置換できません: {e}\n{before}。残りのページは、もう一度置換を実行すると続行できます"
+            ApplyError::from(error(trf!(
+                "{page}ページを置換できません: {e}\n{before}。残りのページは、もう一度置換を実行すると続行できます",
+                "Cannot replace text on page {page}: {e}\n{before}. Run the replacement again to continue with the remaining pages"
             )))
         })?;
         done.push(Replaced { page, version: version(&source), changes });

@@ -141,7 +141,7 @@ fn plain(project: &Project, line: &Line) -> Result<Balloon> {
     let values =
         json!({ "id": "", "panel": "", "at": [0, 0], "text": line.text, "shape": shape.name(), "style": style });
     let read = serde_json::from_value::<Balloon>(values);
-    let balloon = read.map_err(|e| Error::Invalid { path: "台本".into(), message: e.to_string() })?;
+    let balloon = read.map_err(|e| Error::Invalid { path: tr!("台本", "script").into(), message: e.to_string() })?;
     Ok(Balloon { horizontal: project.book.language == Language::En, ..balloon })
 }
 

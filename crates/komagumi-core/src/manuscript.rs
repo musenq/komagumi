@@ -12,6 +12,7 @@ use serde::de::{MapAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::edit::round;
+use crate::locale::english;
 use crate::scene::{Color, Shadow};
 use crate::{Error, Result};
 
@@ -192,6 +193,7 @@ impl Side {
 
 /// ページ番号の書き方
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+// 訳さない：英語は `EXPECTED` に書く
 #[serde(
     untagged,
     expecting = "page_number は true か、{ start = 1, position = \"outer\", style = \"スタイル名\" } の形で書いてください（position は outer、center、inner、hidden のどれか）"
@@ -391,6 +393,7 @@ impl Style {
 
 /// 文字の色
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+// 訳さない：英語は `EXPECTED` に書く
 #[serde(
     untagged,
     expecting = "color は \"#384250\" のように、# と16進数6桁で書いてください。上から下へ色を変えるなら [\"#ff9a3c\", \"#ff5277\"] のように2つ書きます"
@@ -605,7 +608,10 @@ impl<'de> Deserialize<'de> for Cell {
         impl<'de> Visitor<'de> for Either {
             type Value = Cell;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("コマのID（\"p1\" など）か、縦に積むときの { rows = [...] }")
+                f.write_str(tr!(
+                    "コマのID（\"p1\" など）か、縦に積むときの { rows = [...] }",
+                    "a panel ID (such as \"p1\") or, to stack panels, { rows = [...] }"
+                ))
             }
             fn visit_str<E>(self, id: &str) -> std::result::Result<Cell, E> {
                 Ok(Cell::Panel(id.into()))
@@ -844,6 +850,7 @@ pub struct BalloonEdition {
 
 /// しっぽの先の書き方
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+// 訳さない：英語は `EXPECTED` に書く
 #[serde(untagged, expecting = "tail_to は [横, 縦] か、同じコマの keepout の label で書いてください")]
 pub enum TailTo {
     /// コマに対する割合
@@ -975,7 +982,7 @@ impl Project {
     /// 頼まれたページがないときのエラー
     pub fn no_page(&self, number: u32) -> Error {
         let known: Vec<_> = self.page_numbers().unwrap_or_default().iter().map(u32::to_string).collect();
-        let known = if known.is_empty() { "なし".into() } else { known.join(", ") };
+        let known = if known.is_empty() { tr!("なし", "none").into() } else { known.join(", ") };
         Error::NoPage { path: self.page_path(number).display().to_string(), known }
     }
 
@@ -988,7 +995,9 @@ impl Project {
             return Err(Error::PageExists(number));
         }
         if number == 0 {
-            return Err(Error::Edit("ページ番号は1以上にしてください".into()));
+            return Err(Error::Edit(
+                tr!("ページ番号は1以上にしてください", "The page number must be 1 or more").into(),
+            ));
         }
         self.parse_page(number, source)?;
         let path = self.page_path(number);
@@ -1020,9 +1029,13 @@ pub(crate) fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).map_err(|cause| {
         let path = path.display().to_string();
         match cause.kind() {
-            std::io::ErrorKind::InvalidData => {
-                invalid(&path, "文字コードがUTF-8ではありません。UTF-8で保存し直してください")
-            }
+            std::io::ErrorKind::InvalidData => invalid(
+                &path,
+                tr!(
+                    "文字コードがUTF-8ではありません。UTF-8で保存し直してください",
+                    "The file is not in UTF-8. Save it again as UTF-8"
+                ),
+            ),
             _ => Error::Io { path, cause },
         }
     })
@@ -1033,14 +1046,46 @@ fn invalid(path: &str, message: impl Into<String>) -> Error {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(source: &str, path: &str) -> Result<T> {
-    toml::from_str(source).map_err(|e| Error::Syntax { path: path.into(), message: e.to_string() })
+    toml::from_str(source).map_err(|e| Error::Syntax { path: path.into(), message: expected(e.to_string()) })
+}
+
+/// 型に書いた `expecting` の、項目の名前と英語。コンパイル時に決まる文なので、表示するときに入れ替える
+const EXPECTED: [(&str, &str); 3] = [
+    (
+        "page_number",
+        "page_number must be true or { start = 1, position = \"outer\", style = \"style name\" } (position is outer, center, inner, or hidden)",
+    ),
+    (
+        "color",
+        "color must be # and 6 hex digits, such as \"#384250\". To blend from top to bottom, write two, such as [\"#ff9a3c\", \"#ff5277\"]",
+    ),
+    ("tail_to", "tail_to must be [x, y] or a keepout label of the same panel"),
+];
+
+fn expected(message: String) -> String {
+    if !english() {
+        return message;
+    }
+    let lines = message.lines().map(|line| {
+        let found = EXPECTED
+            .iter()
+            .find(|(key, _)| line.strip_prefix(key).is_some_and(|rest| rest.trim_start().starts_with('は')));
+        found.map_or(line, |(_, en)| en)
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn check_schema(schema: u32, path: &str) -> Result<()> {
     if schema == SCHEMA {
         return Ok(());
     }
-    Err(invalid(path, format!("schema = {schema} には対応していません（この版が読めるのは {SCHEMA}）")))
+    Err(invalid(
+        path,
+        trf!(
+            "schema = {schema} には対応していません（この版が読めるのは {SCHEMA}）",
+            "schema = {schema} is not supported (this version reads {SCHEMA})"
+        ),
+    ))
 }
 
 pub fn parse_book(source: &str, path: &str) -> Result<Book> {
@@ -1054,8 +1099,9 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         let cover = cover.display();
         return Err(invalid(
             path,
-            format!(
-                "cover の画像 {cover} は作品フォルダ外にあります。フォルダ内にコピーし、そこからの相対パスを指定してください"
+            trf!(
+                "cover の画像 {cover} は作品フォルダ外にあります。フォルダ内にコピーし、そこからの相対パスを指定してください",
+                "The cover image {cover} is outside the project folder. Copy it into the folder and write its path relative to that folder"
             ),
         ));
     }
@@ -1063,10 +1109,19 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     let area = [p.size[0] - p.margin.left - p.margin.right, p.size[1] - p.margin.top - p.margin.bottom];
     let lengths = [p.bleed, p.border, p.gutter.rows, p.gutter.panels];
     if !area.iter().all(|v| v.is_finite() && *v > 0.0) || !lengths.iter().all(|v| v.is_finite() && *v >= 0.0) {
-        return Err(invalid(path, "page の寸法が正しくありません（余白を引いた残りが正、他は0以上）"));
+        return Err(invalid(
+            path,
+            tr!(
+                "page の寸法が正しくありません（余白を引いた残りが正、他は0以上）",
+                "The sizes in page are not valid (the space inside the margins must be more than 0, and the other values 0 or more)"
+            ),
+        ));
     }
     if p.size.iter().any(|v| *v > 1200.0) {
-        return Err(invalid(path, "page.size が大きすぎます（単位はmm、上限1200）"));
+        return Err(invalid(
+            path,
+            tr!("page.size が大きすぎます（単位はmm、上限1200）", "page.size is too large (in mm, up to 1200)"),
+        ));
     }
     check_styles(&book, path)?;
     book.styles.entry("normal".into()).or_insert_with(|| match book.language {
@@ -1078,20 +1133,34 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     {
         return Err(invalid(
             path,
-            format!("page.page_number: スタイル「{style}」がありません（{}）", known_styles(&book)),
+            trf!(
+                "page.page_number: スタイル「{style}」がありません（{}）",
+                "page.page_number: style \"{style}\" does not exist ({})",
+                known_styles(&book)
+            ),
         ));
     }
     if let Some(en) = &book.en {
         if book.language == Language::En {
-            return Err(invalid(path, "作品の言語が英語のため、英語版設定 [en] は不要です。[en] を削除してください"));
+            return Err(invalid(
+                path,
+                tr!(
+                    "作品の言語が英語のため、英語版設定 [en] は不要です。[en] を削除してください",
+                    "The project is already in English, so the English edition settings [en] are not needed. Remove [en]"
+                ),
+            ));
         }
         if let Some(name) = en.styles.keys().find(|name| !book.styles.contains_key(*name)) {
             return Err(invalid(
                 path,
-                format!("en.styles.{name}: スタイル「{name}」がありません（{}）", known_styles(&book)),
+                trf!(
+                    "en.styles.{name}: スタイル「{name}」がありません（{}）",
+                    "en.styles.{name}: style \"{name}\" does not exist ({})",
+                    known_styles(&book)
+                ),
             ));
         }
-        check_styles(&book.edition(Language::En)?, &format!("{path} の [en]"))?;
+        check_styles(&book.edition(Language::En)?, &trf!("{path} の [en]", "[en] in {path}"))?;
     }
     Ok(book)
 }
@@ -1099,35 +1168,72 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
 fn check_styles(book: &Book, path: &str) -> Result<()> {
     for (name, s) in &book.styles {
         if !(s.size.is_finite() && s.size > 0.0 && s.line_height.is_finite() && s.line_height > 0.0) {
-            return Err(invalid(path, format!("styles.{name}: size と line_height は正の数にしてください")));
+            return Err(invalid(
+                path,
+                trf!(
+                    "styles.{name}: size と line_height は正の数にしてください",
+                    "styles.{name}: size and line_height must be more than 0"
+                ),
+            ));
         }
         if !(s.outline.is_finite() && s.outline >= 0.0) {
-            return Err(invalid(path, format!("styles.{name}: outline は0以上の数（mm）にしてください")));
+            return Err(invalid(
+                path,
+                trf!(
+                    "styles.{name}: outline は0以上の数（mm）にしてください",
+                    "styles.{name}: outline must be 0 or more (mm)"
+                ),
+            ));
         }
         let [across, down] = s.padding.unwrap_or_default();
         let widths = [s.outer_outline, s.border_width, s.corner_radius, s.double_border, across, down];
         if !widths.iter().all(|v| v.is_finite() && *v >= 0.0) {
             return Err(invalid(
                 path,
-                format!(
-                    "styles.{name}: outer_outline、border_width、corner_radius、double_border、padding は0以上の数（mm）にしてください"
+                trf!(
+                    "styles.{name}: outer_outline、border_width、corner_radius、double_border、padding は0以上の数（mm）にしてください",
+                    "styles.{name}: outer_outline, border_width, corner_radius, double_border, and padding must be 0 or more (mm)"
                 ),
             ));
         }
         let shadows = [s.shadow, s.balloon_shadow];
         let shades = [Some(s.fill_opacity), s.shadow.map(|s| s.opacity), s.balloon_shadow.map(|s| s.opacity)];
         if !shades.iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
-            return Err(invalid(path, format!("styles.{name}: fill_opacity と影の opacity は0〜1の数にしてください")));
+            return Err(invalid(
+                path,
+                trf!(
+                    "styles.{name}: fill_opacity と影の opacity は0〜1の数にしてください",
+                    "styles.{name}: fill_opacity and opacity of the shadow must be from 0 to 1"
+                ),
+            ));
         }
         if shadows.iter().flatten().any(|s| !s.offset.iter().all(|v| v.is_finite())) {
-            return Err(invalid(path, format!("styles.{name}: 影の offset は数（mm）を2つ書いてください")));
+            return Err(invalid(
+                path,
+                trf!(
+                    "styles.{name}: 影の offset は数（mm）を2つ書いてください",
+                    "styles.{name}: offset of the shadow must be two numbers (mm)"
+                ),
+            ));
         }
         if !(-0.5..=3.0).contains(&s.letter_spacing) {
-            return Err(invalid(path, format!("styles.{name}: letter_spacing は-0.5〜3の数にしてください")));
+            return Err(invalid(
+                path,
+                trf!(
+                    "styles.{name}: letter_spacing は-0.5〜3の数にしてください",
+                    "styles.{name}: letter_spacing must be from -0.5 to 3"
+                ),
+            ));
         }
         for (part, face) in [("kanji", &s.kanji), ("kana", &s.kana), ("emphasis", &s.emphasis)] {
             if face.as_ref().is_some_and(|f| !(f.scale.is_finite() && f.scale > 0.0 && f.shift.is_finite())) {
-                return Err(invalid(path, format!("styles.{name}.{part}: scale は正の数、shift は数にしてください")));
+                return Err(invalid(
+                    path,
+                    trf!(
+                        "styles.{name}.{part}: scale は正の数、shift は数にしてください",
+                        "styles.{name}.{part}: scale must be more than 0, and shift must be a number"
+                    ),
+                ));
             }
         }
     }
@@ -1137,8 +1243,9 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
             let shape = shape.name();
             return Err(invalid(
                 path,
-                format!(
-                    "styles.{other} と styles.{name} の shapes に同じ形「{shape}」が重複しています。1つの形に割り当てられるスタイルは1つだけのため、片方から削除してください"
+                trf!(
+                    "styles.{other} と styles.{name} の shapes に同じ形「{shape}」が重複しています。1つの形に割り当てられるスタイルは1つだけのため、片方から削除してください",
+                    "The shape \"{shape}\" is in shapes of both styles.{other} and styles.{name}. Only one style can be used for a shape, so remove it from one of them"
                 ),
             ));
         }
@@ -1148,14 +1255,19 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
 }
 
 fn known_styles(book: &Book) -> String {
-    format!("使用可能なスタイル: {}", book.styles.keys().map(String::as_str).collect::<Vec<_>>().join(", "))
+    trf!(
+        "使用可能なスタイル: {}",
+        "available styles: {}",
+        book.styles.keys().map(String::as_str).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// ページの原稿に書かれた、別の所に書く項目の案内
 fn misplaced(message: &str) -> Option<String> {
     if message.contains("unknown variant `double`") {
-        return Some(format!(
-            "二重線は shape ではなく、{BOOK_FILE} の [styles.<名前>] に double_border = 1.0 のように指定します。どの形でも使用できます"
+        return Some(trf!(
+            "二重線は shape ではなく、{BOOK_FILE} の [styles.<名前>] に double_border = 1.0 のように指定します。どの形でも使用できます",
+            "A double border is not a shape. Set it in [styles.<name>] of {BOOK_FILE}, such as double_border = 1.0. It can be used with any shape"
         ));
     }
     const STYLE: [&str; 17] = [
@@ -1179,33 +1291,44 @@ fn misplaced(message: &str) -> Option<String> {
     ];
     let key = message.split_once("unknown field `")?.1.split_once('`')?.0;
     if STYLE.contains(&key) {
-        return Some(format!(
-            "{key} は {BOOK_FILE} の [styles.<名前>] に記述する項目です。フキダシには style = \"<名前>\" を指定してください"
+        return Some(trf!(
+            "{key} は {BOOK_FILE} の [styles.<名前>] に記述する項目です。フキダシには style = \"<名前>\" を指定してください",
+            "{key} belongs in [styles.<name>] of {BOOK_FILE}. On the balloon, set style = \"<name>\""
         ));
     }
     match key {
-        "gap_below" | "gap_between" => return Some(format!("{key} は layout.rows の各段の中に記述してください")),
+        "gap_below" | "gap_between" => {
+            return Some(trf!(
+                "{key} は layout.rows の各段の中に記述してください",
+                "Write {key} inside each row of layout.rows"
+            ));
+        }
         "gutter" => {
-            return Some(format!(
-                "gutter は [layout] または {BOOK_FILE} の [page] に記述してください。特定の箇所だけ変える場合は、段に gap_below または gap_between を指定します"
+            return Some(trf!(
+                "gutter は [layout] または {BOOK_FILE} の [page] に記述してください。特定の箇所だけ変える場合は、段に gap_below または gap_between を指定します",
+                "Write gutter in [layout], or in [page] of {BOOK_FILE}. To change only one place, set gap_below or gap_between on the row"
             ));
         }
         _ => {}
     }
-    ["background_color", "page_number", "chapter"].contains(&key).then(|| format!("{key} は [layout] に書いてください"))
+    ["background_color", "page_number", "chapter"]
+        .contains(&key)
+        .then(|| trf!("{key} は [layout] に書いてください", "Write {key} in [layout]"))
 }
 
 /// `b` を `to` につなげない理由
 fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
     let find = |id: &str| balloons.iter().find(|o| o.id == id);
     let Some(other) = find(to) else {
-        return Some(format!(
-            "connect_to で指定されたフキダシ「{to}」が見つかりません。connect_to を削除するか修正してください"
+        return Some(trf!(
+            "connect_to で指定されたフキダシ「{to}」が見つかりません。connect_to を削除するか修正してください",
+            "the balloon \"{to}\", set in connect_to, was not found. Remove or correct connect_to"
         ));
     };
     if let Some(wrong) = [b, other].into_iter().find(|o| !o.shape.joins()) {
-        return Some(format!(
+        return Some(trf!(
             "「{}」は shape = \"{}\" のため connect_to で連結できません。shape を変更するか connect_to を削除してください",
+            "\"{}\" cannot be connected with connect_to, because it has shape = \"{}\". Change shape or remove connect_to",
             wrong.id,
             wrong.shape.name()
         ));
@@ -1215,8 +1338,9 @@ fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
     for _ in 0..balloons.len() {
         match next {
             Some(o) if o.id == b.id => {
-                return Some(format!(
-                    "connect_to が「{to}」との間で循環しています。後から話す側のみに指定してください"
+                return Some(trf!(
+                    "connect_to が「{to}」との間で循環しています。後から話す側のみに指定してください",
+                    "connect_to forms a loop with \"{to}\". Set it only on the balloon that speaks later"
                 ));
             }
             Some(o) => next = o.connect_to.as_deref().and_then(find),
@@ -1235,33 +1359,57 @@ fn check_rows<'a>(
 ) -> std::result::Result<(), String> {
     let positive = |v: &f32| v.is_finite() && *v > 0.0;
     for (i, row) in rows.iter().enumerate() {
-        let at = format!("{within}{}段目", i + 1);
+        let at = trf!("{within}{}段目", "{within}row {}", i + 1);
         let count = row.panels.len();
         if !positive(&row.height) || count == 0 {
-            return Err(format!("{at}: height は正の数、panels は1つ以上にしてください"));
+            return Err(trf!(
+                "{at}: height は正の数、panels は1つ以上にしてください",
+                "{at}: height must be more than 0, and panels needs at least one item"
+            ));
         }
         if row.widths.as_ref().is_some_and(|w| w.len() != count || !w.iter().all(positive)) {
-            return Err(format!("{at}: widths はコマと同じ数（{count}個）の正の数にしてください"));
+            return Err(trf!(
+                "{at}: widths はコマと同じ数（{count}個）の正の数にしてください",
+                "{at}: widths must have one number more than 0 for each panel ({count})"
+            ));
         }
         for (key, list) in [("lean", &row.lean), ("gap_between", &row.gap_between)] {
             if list.len() >= count {
-                return Err(format!("{at}: {key} はコマの境界の数（{}個）までです", count - 1));
+                return Err(trf!(
+                    "{at}: {key} はコマの境界の数（{}個）までです",
+                    "{at}: {key} can have at most one value for each border between panels ({})",
+                    count - 1
+                ));
             }
         }
         if !row.gap_below.iter().chain(&row.gap_between).all(|v| v.is_finite() && *v >= 0.0) {
-            return Err(format!("{at}: gap_below と gap_between は0以上の数（mm）にしてください"));
+            return Err(trf!(
+                "{at}: gap_below と gap_between は0以上の数（mm）にしてください",
+                "{at}: gap_below and gap_between must be 0 or more (mm)"
+            ));
         }
         for (k, cell) in row.panels.iter().enumerate() {
             match cell {
                 Cell::Panel(id) if !page.panels.iter().any(|p| p.id == *id) => {
-                    return Err(format!("{at}: コマ「{id}」の [[panel]] がありません"));
+                    return Err(trf!(
+                        "{at}: コマ「{id}」の [[panel]] がありません",
+                        "{at}: there is no [[panel]] for panel \"{id}\""
+                    ));
                 }
-                Cell::Panel(id) if !placed.insert(id) => return Err(format!("{at}: コマ「{id}」が2回出てきます")),
+                Cell::Panel(id) if !placed.insert(id) => {
+                    return Err(trf!("{at}: コマ「{id}」が2回出てきます", "{at}: panel \"{id}\" appears twice"));
+                }
                 Cell::Panel(_) => {}
                 Cell::Rows(stack) if stack.rows.is_empty() => {
-                    return Err(format!("{at}の{}番目: 入れ子の rows に1つ以上の段を記述してください", k + 1));
+                    return Err(trf!(
+                        "{at}の{}番目: 入れ子の rows に1つ以上の段を記述してください",
+                        "{at}, item {}: the nested rows needs at least one row",
+                        k + 1
+                    ));
                 }
-                Cell::Rows(stack) => check_rows(page, &stack.rows, &format!("{at}の{}番目の中の", k + 1), placed)?,
+                Cell::Rows(stack) => {
+                    check_rows(page, &stack.rows, &trf!("{at}の{}番目の中の", "{at}, item {}, ", k + 1), placed)?
+                }
             }
         }
     }
@@ -1289,7 +1437,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     let mut ids = HashSet::new();
     for id in page.panels.iter().map(|p| &p.id).chain(page.balloons.iter().map(|b| &b.id)) {
         if !ids.insert(id) {
-            return Err(invalid(path, format!("ID「{id}」が重複しています")));
+            return Err(invalid(path, trf!("ID「{id}」が重複しています", "The ID \"{id}\" is used more than once")));
         }
     }
 
@@ -1297,31 +1445,65 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     let setup = &book.page;
     let usable = setup.size[1] - setup.margin.top - setup.margin.bottom;
     if !(0.0..usable).contains(&page.layout.top) {
-        return Err(invalid(path, format!("layout.top は0以上かつ{usable}mm未満の数値を指定してください")));
+        return Err(invalid(
+            path,
+            trf!(
+                "layout.top は0以上かつ{usable}mm未満の数値を指定してください",
+                "layout.top must be 0 or more and less than {usable} mm"
+            ),
+        ));
     }
     let gutter = page.layout.gutter(setup);
     if ![gutter.rows, gutter.panels].iter().all(|v| v.is_finite() && *v >= 0.0) {
-        return Err(invalid(path, "layout.gutter の rows と panels は0以上の数値（mm）を指定してください"));
+        return Err(invalid(
+            path,
+            tr!(
+                "layout.gutter の rows と panels は0以上の数値（mm）を指定してください",
+                "rows and panels of layout.gutter must be 0 or more (mm)"
+            ),
+        ));
     }
     let mut placed = HashSet::new();
-    check_rows(&page, &page.layout.rows, "layout.rows の", &mut placed).map_err(|e| invalid(path, e))?;
+    check_rows(&page, &page.layout.rows, tr!("layout.rows の", "layout.rows, "), &mut placed)
+        .map_err(|e| invalid(path, e))?;
     for p in &page.panels {
         match &p.polygon {
             Some(_) if placed.contains(p.id.as_str()) => {
-                return Err(invalid(path, format!("コマ「{}」: polygon を使うコマは layout から外してください", p.id)));
+                return Err(invalid(
+                    path,
+                    trf!(
+                        "コマ「{}」: polygon を使うコマは layout から外してください",
+                        "Panel \"{}\": remove a panel that uses polygon from layout",
+                        p.id
+                    ),
+                ));
             }
             Some(points) if points.len() < 3 => {
-                return Err(invalid(path, format!("コマ「{}」: polygon には3つ以上の頂点が必要です", p.id)));
+                return Err(invalid(
+                    path,
+                    trf!(
+                        "コマ「{}」: polygon には3つ以上の頂点が必要です",
+                        "Panel \"{}\": polygon needs at least 3 points",
+                        p.id
+                    ),
+                ));
             }
             None if !placed.contains(p.id.as_str()) => {
-                return Err(invalid(path, format!("コマ「{}」が layout.rows にありません", p.id)));
+                return Err(invalid(
+                    path,
+                    trf!("コマ「{}」が layout.rows にありません", "Panel \"{}\" is not in layout.rows", p.id),
+                ));
             }
             _ => {}
         }
         if !(p.zoom.is_finite() && p.zoom >= 1.0) {
             return Err(invalid(
                 path,
-                format!("コマ「{}」: zoom は1以上にしてください（1でコマをちょうど覆う）", p.id),
+                trf!(
+                    "コマ「{}」: zoom は1以上にしてください（1でコマをちょうど覆う）",
+                    "Panel \"{}\": zoom must be 1 or more (at 1, the image just covers the panel)",
+                    p.id
+                ),
             ));
         }
         let own = [
@@ -1336,28 +1518,34 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         {
             return Err(invalid(
                 path,
-                format!(
+                trf!(
                     "コマ「{}」: continues のコマには {key} を書けません。向かいのページのコマに書いてください",
+                    "Panel \"{}\": a panel with continues cannot have {key}. Write it on the panel of the facing page",
                     p.id
                 ),
             ));
         }
         if p.image.as_ref().is_some_and(|i| i.as_os_str().is_empty()) {
-            return Err(invalid(path, format!("コマ「{}」: image が空です", p.id)));
+            return Err(invalid(path, trf!("コマ「{}」: image が空です", "Panel \"{}\": image is empty", p.id)));
         }
         if let Some(c) = &p.cutout {
-            let wrong = |what: &str| Err(invalid(path, format!("コマ「{}」の cutout: {what}", p.id)));
+            let wrong = |what: &str| {
+                Err(invalid(path, trf!("コマ「{}」の cutout: {what}", "cutout of panel \"{}\": {what}", p.id)))
+            };
             if c.image.as_os_str().is_empty() {
-                return wrong("image が空です");
+                return wrong(tr!("image が空です", "image is empty"));
             }
             if c.at.is_some_and(|at| !at.iter().all(|v| v.is_finite())) {
-                return wrong("at は数を2つ書いてください");
+                return wrong(tr!("at は数を2つ書いてください", "at must be two numbers"));
             }
             if c.height.is_some_and(|h| !(0.01..=20.0).contains(&h)) {
-                return wrong("height は0.01〜20の数にしてください（1でコマと同じ高さ）");
+                return wrong(tr!(
+                    "height は0.01〜20の数にしてください（1でコマと同じ高さ）",
+                    "height must be from 0.01 to 20 (1 is the height of the panel)"
+                ));
             }
             if c.pick.is_some_and(|at| !at.iter().all(|v| (0.0..=1.0).contains(v))) {
-                return wrong("pick は0〜1の数を2つ書いてください");
+                return wrong(tr!("pick は0〜1の数を2つ書いてください", "pick must be two numbers from 0 to 1"));
             }
         }
     }
@@ -1366,8 +1554,9 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         if panel.is_none() && b.panel == HEADER && setup.margin.top + page.layout.top <= 0.0 {
             return Err(invalid(
                 path,
-                format!(
+                trf!(
                     "フキダシ「{}」: コマの上部に空きがありません。[layout] に top = 13 などを指定して余白を確保してください",
+                    "Balloon \"{}\": there is no space above the panels. Make space with top in [layout], such as top = 13",
                     b.id
                 ),
             ));
@@ -1375,32 +1564,46 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         if panel.is_none() && ![WHOLE_PAGE, HEADER].contains(&b.panel.as_str()) {
             return Err(invalid(
                 path,
-                format!(
+                trf!(
                     "フキダシ「{}」: コマ「{}」が見つかりません。コマ上部を基準にする場合は \"{HEADER}\"、ページ全体の場合は \"{WHOLE_PAGE}\" を指定してください",
-                    b.id, b.panel
+                    "Balloon \"{}\": panel \"{}\" was not found. Use \"{HEADER}\" for the space above the panels, or \"{WHOLE_PAGE}\" for the whole page",
+                    b.id,
+                    b.panel
                 ),
             ));
         }
         if b.clip && panel.is_none() {
             return Err(invalid(
                 path,
-                format!(
+                trf!(
                     "フキダシ「{}」: clip はコマ内のフキダシのみ使用できます。clip を削除するか、panel にコマのIDを指定してください",
+                    "Balloon \"{}\": clip can only be used for a balloon in a panel. Remove clip, or set panel to a panel ID",
                     b.id
                 ),
             ));
         }
         if !(-180.0..=180.0).contains(&b.angle) {
-            return Err(invalid(path, format!("フキダシ「{}」: angle は-180〜180の数（度）にしてください", b.id)));
+            return Err(invalid(
+                path,
+                trf!(
+                    "フキダシ「{}」: angle は-180〜180の数（度）にしてください",
+                    "Balloon \"{}\": angle must be from -180 to 180 (degrees)",
+                    b.id
+                ),
+            ));
         }
         if b.angle != 0.0 && b.shape != Shape::None {
             return Err(invalid(
                 path,
-                format!("フキダシ「{}」: angle は shape = \"none\"（文字のみ）の場合のみ使用できます", b.id),
+                trf!(
+                    "フキダシ「{}」: angle は shape = \"none\"（文字のみ）の場合のみ使用できます",
+                    "Balloon \"{}\": angle can only be used with shape = \"none\" (text only)",
+                    b.id
+                ),
             ));
         }
         if let Some(problem) = b.connect_to.as_ref().and_then(|to| unjoinable(&page.balloons, b, to)) {
-            return Err(invalid(path, format!("フキダシ「{}」: {problem}", b.id)));
+            return Err(invalid(path, trf!("フキダシ「{}」: {problem}", "Balloon \"{}\": {problem}", b.id)));
         }
         // 向かいのページの絵にある名前は、ここでは分からない
         if let Some(TailTo::Keepout(label)) = &b.tail_to
@@ -1409,28 +1612,62 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             let known: Vec<_> = panel.iter().flat_map(|p| p.keepouts()).map(|k| k.label.as_str()).collect();
             let problem = match known.iter().filter(|k| *k == label).count() {
                 1 => None,
-                0 if known.is_empty() => Some("見つかりません（keepout が定義されていません）".into()),
-                0 => Some(format!("見つかりません（使用可能: {}）", known.join(", "))),
-                _ => Some("重複しています。label を別の名前にしてください".into()),
+                0 if known.is_empty() => Some(
+                    tr!("見つかりません（keepout が定義されていません）", "was not found (no keepout is defined)")
+                        .into(),
+                ),
+                0 => Some(trf!("見つかりません（使用可能: {}）", "was not found (available: {})", known.join(", "))),
+                _ => Some(
+                    tr!(
+                        "重複しています。label を別の名前にしてください",
+                        "is used more than once. Give label another name"
+                    )
+                    .into(),
+                ),
             };
             if let Some(problem) = problem {
                 return Err(invalid(
                     path,
-                    format!("フキダシ「{}」: tail_to の指す keepout「{label}」が「{}」に{problem}", b.id, b.panel),
+                    trf!(
+                        "フキダシ「{}」: tail_to の指す keepout「{label}」が「{}」に{problem}",
+                        "Balloon \"{}\": in \"{}\", the keepout \"{label}\" set in tail_to {problem}",
+                        b.id,
+                        b.panel
+                    ),
                 ));
             }
         }
         if !book.styles.contains_key(&b.style) {
             return Err(invalid(
                 path,
-                format!("フキダシ「{}」: スタイル「{}」がありません（{}）", b.id, b.style, known_styles(book)),
+                trf!(
+                    "フキダシ「{}」: スタイル「{}」がありません（{}）",
+                    "Balloon \"{}\": style \"{}\" does not exist ({})",
+                    b.id,
+                    b.style,
+                    known_styles(book)
+                ),
             ));
         }
         if b.tail_gap.is_some_and(|gap| !(0.0..=30.0).contains(&gap)) {
-            return Err(invalid(path, format!("フキダシ「{}」: tail_gap は0〜30の数（mm）にしてください", b.id)));
+            return Err(invalid(
+                path,
+                trf!(
+                    "フキダシ「{}」: tail_gap は0〜30の数（mm）にしてください",
+                    "Balloon \"{}\": tail_gap must be from 0 to 30 (mm)",
+                    b.id
+                ),
+            ));
         }
         if !positive(&b.font_scale) || b.size.is_some_and(|s| !s.iter().all(positive)) {
-            return Err(invalid(path, format!("フキダシ「{}」: size と font_scale は正の数にしてください", b.id)));
+            return Err(invalid(
+                path,
+                trf!(
+                    "フキダシ「{}」: size と font_scale は正の数にしてください",
+                    "Balloon \"{}\": size and font_scale must be more than 0",
+                    b.id
+                ),
+            ));
         }
     }
     crate::edition::hide(&mut page, book);

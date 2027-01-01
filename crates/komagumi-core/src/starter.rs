@@ -6,9 +6,10 @@ use crate::edit::{error, parse_document};
 use crate::manuscript::{BOOK_FILE, Language};
 use crate::{Error, Result};
 
+// 訳さない：作品の言葉で決まる。`{authors}` などの説明は `book` で入れる
 const BOOK: &str = r#"schema = 1
 title = "新しい作品"
-# authors = ["作者名"]   # PDFと電子書籍のメタデータに反映されます
+# authors = ["作者名"]   # {authors}
 
 [page]
 size = [182, 257]        # B5
@@ -23,17 +24,18 @@ size = 20
 font = "gothic"
 size = 28
 line_height = 1.25
-shapes = ["burst"]       # トゲのフキダシで style を省略すると、このスタイルが適用されます
+shapes = ["burst"]       # {burst}
 "#;
 
+// 訳さない：作品の言葉で決まる
 const BOOK_EN: &str = r#"schema = 1
 language = "en"
 title = "My Comic"
-# authors = ["Your Name"]  # PDFと電子書籍のメタデータに反映されます
+# authors = ["Your Name"]  # {authors}
 
 [page]
-size = [168.275, 260.35] # アメコミ判（6.625 × 10.25インチ）
-bleed = 3.175            # 1/8インチ
+size = [168.275, 260.35] # {size}
+bleed = 3.175            # {bleed}
 direction = "ltr"
 gutter = { rows = 4, panels = 4 }
 
@@ -41,15 +43,50 @@ gutter = { rows = 4, panels = 4 }
 font = "comic"
 size = 14
 line_height = 1.15
-uppercase = true         # すべて大文字で組みます（原稿は通常どおり大文字・小文字で記述できます）
+uppercase = true         # {uppercase}
 
 [styles.shout]
 font = "bangers"
 size = 22
 line_height = 1.1
 uppercase = true
-shapes = ["burst", "none"] # 叫びと描き文字で style を省略すると、このスタイルが適用されます
+shapes = ["burst", "none"] # {shout}
 "#;
+
+/// 新しい作品の設定。説明は、画面と同じ言葉で書く
+fn book(language: Language) -> String {
+    let source = match language {
+        Language::Ja => BOOK,
+        Language::En => BOOK_EN,
+    };
+    let notes = [
+        ("{authors}", tr!("PDFと電子書籍のメタデータに反映されます", "Added to the metadata of PDFs and e-books")),
+        (
+            "{burst}",
+            tr!(
+                "トゲのフキダシで style を省略すると、このスタイルが適用されます",
+                "Burst balloons without style use this style"
+            ),
+        ),
+        ("{size}", tr!("アメコミ判（6.625 × 10.25インチ）", "US comic book (6.625 x 10.25 in)")),
+        ("{bleed}", tr!("1/8インチ", "1/8 in")),
+        (
+            "{uppercase}",
+            tr!(
+                "すべて大文字で組みます（原稿は通常どおり大文字・小文字で記述できます）",
+                "Set in all capitals (write the manuscript in normal upper and lower case)"
+            ),
+        ),
+        (
+            "{shout}",
+            tr!(
+                "叫びと描き文字で style を省略すると、このスタイルが適用されます",
+                "Shouts and sound effects without style use this style"
+            ),
+        ),
+    ];
+    notes.iter().fold(source.to_owned(), |s, (place, note)| s.replace(place, note))
+}
 
 /// 新しいページの中身
 pub fn page(language: Language) -> &'static str {
@@ -61,6 +98,7 @@ pub fn page(language: Language) -> &'static str {
 
 /// 足したばかりのフキダシに入れておく文
 pub fn text(language: Language) -> &'static str {
+    // 訳さない：作品の言葉で決まる
     match language {
         Language::Ja => "セリフ",
         Language::En => "Text",
@@ -69,6 +107,7 @@ pub fn text(language: Language) -> &'static str {
 
 /// 足したばかりの題名に入れておく文
 pub fn title(language: Language) -> &'static str {
+    // 訳さない：作品の言葉で決まる
     match language {
         Language::Ja => "題名",
         Language::En => "Title",
@@ -79,6 +118,7 @@ pub fn title(language: Language) -> &'static str {
 pub fn is_blank(written: &str) -> bool {
     let bare: String = written.split_whitespace().collect();
     let first = Language::ALL.into_iter().flat_map(|l| [text(l), title(l)]);
+    // 訳さない：作品の言葉で決まる
     bare.is_empty() || first.chain(["ここにセリフを書きます。", "Writeyourdialoguehere."]).any(|t| t == bare)
 }
 
@@ -108,6 +148,7 @@ tail_to = [0.50, 0.65]
 text = "Write your dialogue here."
 "#;
 
+// 訳さない：作品の言葉で決まる
 const PAGE: &str = r#"schema = 1
 
 [layout]
@@ -137,25 +178,38 @@ text = """
 書きます。"""
 "#;
 
-const GUIDE: &str = "# マンガ原稿\n\n\
-komagumi の作品フォルダです。`komagumi format` で原稿フォーマットを確認してから `pages/` を編集してください。\n\
-編集後は `komagumi check` で検査し、`komagumi render <ページ番号>` で描画して `out/` の出力画像を目視確認してください。\n\n\
-komagumi のMCPサーバーを利用できる環境では、対応するツール（get_format、apply_edits、replace_page、check、render_page、export）を使い、\
-原稿ファイルを直接書き換えないでください。人との同時編集による上書きを防ぎ、履歴から元に戻せるようになります。\n";
-
-const GUIDE_EN: &str = "\nこの作品は英語版（`language = \"en\"`）です。セリフは英語で通常どおり大文字・小文字を使い分けて記述し、強調する語句は `**` で囲んでください。\n\
-手動の改行は不要です。フキダシの形に合わせて自動で折り返されます。\n";
+/// 作品フォルダを開いたAIへの説明
+fn guide(language: Language) -> String {
+    let common = tr!(
+        "# マンガ原稿\n\n\
+         komagumi の作品フォルダです。`komagumi format` で原稿フォーマットを確認してから `pages/` を編集してください。\n\
+         編集後は `komagumi check` で検査し、`komagumi render <ページ番号>` で描画して `out/` の出力画像を目視確認してください。\n\n\
+         komagumi のMCPサーバーを利用できる環境では、対応するツール（get_format、apply_edits、replace_page、check、render_page、export）を使い、\
+         原稿ファイルを直接書き換えないでください。人との同時編集による上書きを防ぎ、履歴から元に戻せるようになります。\n",
+        "# Manga manuscript\n\n\
+         This is a komagumi project folder. Check the manuscript format with `komagumi format` before editing `pages/`.\n\
+         After editing, run `komagumi check`, then draw the page with `komagumi render <page number>` and look at the image in `out/`.\n\n\
+         If the komagumi MCP server is available, use its tools (get_format, apply_edits, replace_page, check, render_page, export) \
+         and do not rewrite the manuscript files directly. This keeps you from overwriting edits made by a person at the same time, and every change can be undone from the history.\n"
+    );
+    let english = tr!(
+        "\nこの作品は英語版（`language = \"en\"`）です。セリフは英語で通常どおり大文字・小文字を使い分けて記述し、強調する語句は `**` で囲んでください。\n\
+         手動の改行は不要です。フキダシの形に合わせて自動で折り返されます。\n",
+        "\nThis project is in English (`language = \"en\"`). Write the dialogue in English with normal upper and lower case, and put `**` around words to stress.\n\
+         Do not add line breaks by hand. The text wraps to fit the shape of the balloon.\n"
+    );
+    match language {
+        Language::Ja => common.to_owned(),
+        Language::En => format!("{common}{english}"),
+    }
+}
 
 /// ひな形を作る。題名を省くと「新しい作品」か「My Comic」になる。今あるファイルは書き換えない
 pub fn create(dir: &Path, title: Option<&str>, language: Language) -> Result<()> {
     if dir.join(BOOK_FILE).exists() {
-        return Err(error(format!("{} にはすでに作品が存在します", dir.display())));
+        return Err(error(trf!("{} にはすでに作品が存在します", "There is already a project in {}", dir.display())));
     }
-    let (book, guide) = match language {
-        Language::Ja => (BOOK, GUIDE.to_owned()),
-        Language::En => (BOOK_EN, format!("{GUIDE}{GUIDE_EN}")),
-    };
-    let mut book = parse_document(book)?;
+    let mut book = parse_document(&book(language))?;
     if let Some(title) = title {
         book["title"] = toml_edit::value(title);
     }
@@ -167,7 +221,7 @@ pub fn create(dir: &Path, title: Option<&str>, language: Language) -> Result<()>
     for (name, body) in [
         (BOOK_FILE, book.to_string().as_str()),
         ("pages/001.toml", page(language)),
-        ("AGENTS.md", &guide),
+        ("AGENTS.md", &guide(language)),
         ("CLAUDE.md", "@AGENTS.md\n"),
         (".gitignore", "out/\n"),
     ] {

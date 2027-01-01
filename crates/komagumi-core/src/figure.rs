@@ -137,7 +137,7 @@ fn examine(image: &RgbaImage, pick: Option<Point>) -> Result<Figure, String> {
     let regions = Regions::new(image);
     let solid: usize = regions.found.iter().map(|r| r.count).sum();
     if solid == 0 {
-        return Err("画像全体が透明です".into());
+        return Err(tr!("画像全体が透明です", "The whole image is transparent").into());
     }
     let chosen = pick.and_then(|p| regions.nearest(image, p));
     let shown = |label: u32| match chosen {

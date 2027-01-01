@@ -116,13 +116,23 @@ impl Sheet {
     pub fn rename(&self, id: &str, name: &str) -> Result<Vec<Edit>, String> {
         let name = name.trim();
         if name.is_empty() || name.contains(|c: char| c == '/' || c.is_whitespace() || c.is_control()) {
-            return Err("IDに空白や / は使用できません。p1 や b1 のような短い名前を指定してください".into());
+            return Err(tr!(
+                "IDに空白や / は使用できません。p1 や b1 のような短い名前を指定してください",
+                "An ID cannot be empty or contain spaces or /. Use a short name such as p1 or b1"
+            )
+            .into());
         }
         if [WHOLE_PAGE, HEADER, "layout"].contains(&name) {
-            return Err(format!("「{name}」は予約語のため使用できません。別の名前にしてください"));
+            return Err(trf!(
+                "「{name}」は予約語のため使用できません。別の名前にしてください",
+                "\"{name}\" is a reserved word. Choose another name"
+            ));
         }
         if name != id && self.used(name) {
-            return Err(format!("「{name}」はこのページで既に使用されています。別の名前にしてください"));
+            return Err(trf!(
+                "「{name}」はこのページで既に使用されています。別の名前にしてください",
+                "\"{name}\" is already used on this page. Choose another name"
+            ));
         }
         if name == id {
             return Ok(vec![]);

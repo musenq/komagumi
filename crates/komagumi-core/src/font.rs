@@ -35,7 +35,8 @@ impl Font {
         let m = face.metrics(Size::unscaled(), LocationRef::default());
         let units_per_em = f32::from(m.units_per_em);
         let cap_height = m.cap_height.filter(|c| *c > 0.0).unwrap_or(units_per_em * 0.73) / units_per_em;
-        let shaper = harfrust::Font::new(data.to_vec(), 0).ok_or("フォントとして読めません")?;
+        let shaper = harfrust::Font::new(data.to_vec(), 0)
+            .ok_or(tr!("フォントとして読めません", "It cannot be read as a font"))?;
         Ok(Self { name: name.into(), data, shaper, units_per_em, cap_height, hash: OnceLock::new() })
     }
 

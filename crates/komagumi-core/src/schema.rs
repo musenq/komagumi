@@ -9,12 +9,12 @@ use crate::{Book, Page};
 
 /// `pages/NNN.toml` の形
 pub fn page() -> Schema {
-    generate::<Page>("komagumi の1ページの原稿")
+    generate::<Page>(tr!("komagumi の1ページの原稿", "The manuscript of one komagumi page"))
 }
 
 /// `komagumi.toml` の形
 pub fn book() -> Schema {
-    generate::<Book>("komagumi の作品全体の設定")
+    generate::<Book>(tr!("komagumi の作品全体の設定", "The settings of a whole komagumi project"))
 }
 
 fn generate<T: JsonSchema>(title: &str) -> Schema {

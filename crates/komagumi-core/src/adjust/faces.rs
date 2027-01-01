@@ -11,8 +11,6 @@ use crate::manuscript::{Cutout, Keepout, Shape, TailTo};
 
 /// これより小さい範囲にはしない（mm）
 const LEAST: f32 = 2.0;
-/// 名前を付けるまでの、仮の名前
-const LABEL: &str = "顔";
 
 /// ページの上に見えている範囲。位置は [左, 上, 右, 下]（mm）
 #[derive(Debug, Clone, PartialEq)]
@@ -158,8 +156,10 @@ impl Sheet {
             return None;
         }
         let taken = |label: &String| self.faces_named(panel, label) > 0;
-        let numbered = (2..).map(|n| format!("{LABEL}{n}"));
-        let label = std::iter::once(LABEL.to_owned()).chain(numbered).find(|l| !taken(l))?;
+        // 名前を付けるまでの、仮の名前
+        let first = tr!("顔", "face");
+        let numbered = (2..).map(|n| format!("{first}{n}"));
+        let label = std::iter::once(first.to_owned()).chain(numbered).find(|l| !taken(l))?;
         let mut list = self.listed(panel, front).to_vec();
         list.push(Keepout { label, rect: written(fit, rect) });
         self.write(panel, front, list)

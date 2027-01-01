@@ -36,7 +36,10 @@ impl Book {
             return Ok(self.clone());
         }
         if language != Language::En {
-            return Err(error("作成できるのは日本語作品の英語版のみです。英語作品の日本語版には対応していません"));
+            return Err(error(tr!(
+                "作成できるのは日本語作品の英語版のみです。英語作品の日本語版には対応していません",
+                "Only an English edition of a Japanese project can be made. A Japanese edition of an English project is not supported"
+            )));
         }
         let BookEdition { title, authors, cover, styles } = self.en.clone().unwrap_or_default();
         let style = |(name, style): (&String, &Style)| {
@@ -165,22 +168,23 @@ pub(crate) fn hide(page: &mut Page, book: &Book) {
 /// 英語版を見ながらの編集を、日本語版を変えない編集に直す
 pub(crate) fn localized(doc: &DocumentMut, edit: &Edit, language: Language) -> Result<Edit> {
     let shared = |what: &str| {
-        Err(error(format!(
-            "{what}は日本語版と共通のため、英語版からは変更できません。edition を外して（エディタでは「日本語」に切り替えて）編集してください。変更は日本語版にも反映されます"
+        Err(error(trf!(
+            "{what}は日本語版と共通のため、英語版からは変更できません。edition を外して（エディタでは「日本語」に切り替えて）編集してください。変更は日本語版にも反映されます",
+            "Cannot change {what} from the English edition, because it is shared with the Japanese edition. Edit without edition (in the editor, switch to Japanese). The change also applies to the Japanese edition"
         )))
     };
     let code = language.code();
     Ok(match edit {
         Edit::Set { target, values } if target == "layout" => {
             if values.keys().any(|key| key != "chapter") {
-                return shared("コマ割りとページ設定");
+                return shared(tr!("コマ割りとページ設定", "the layout or page settings"));
             }
             set(target, [(KEY, Json::Object(values.clone()))])
         }
         Edit::Set { target, values } => {
             let (kind, i) = find(doc, target)?;
             let Some(table) = table(doc, kind, i).filter(|_| kind == "balloon") else {
-                return shared(&format!("コマ「{target}」"));
+                return shared(&trf!("コマ「{target}」", "panel \"{target}\""));
             };
             if table.get(ONLY).and_then(Item::as_str) == Some(code) {
                 return Ok(edit.clone());
@@ -211,11 +215,11 @@ pub(crate) fn localized(doc: &DocumentMut, edit: &Edit, language: Language) -> R
             b.insert(ONLY.into(), code.into());
             Edit::Add { balloon: Some(b), panel: None, before: before.clone(), after: after.clone() }
         }
-        Edit::Add { .. } => return shared("コマ"),
+        Edit::Add { .. } => return shared(tr!("コマ", "a panel")),
         Edit::Move { target, .. } | Edit::Remove { target } => {
             let (kind, i) = find(doc, target)?;
             let Some(table) = table(doc, kind, i).filter(|_| kind == "balloon") else {
-                return shared(&format!("コマ「{target}」"));
+                return shared(&trf!("コマ「{target}」", "panel \"{target}\""));
             };
             let own = table.get(ONLY).and_then(Item::as_str) == Some(code);
             if own || matches!(edit, Edit::Move { .. }) {
@@ -290,8 +294,8 @@ pub(crate) fn check_other(project: &Project, number: u32, source: &str, edited: 
         return Ok(());
     }
     let (other, name) = match project.book.edited() {
-        Some(_) => (Language::Ja, "日本語版"),
-        None if project.book.language == Language::Ja => (Language::En, "英語版"),
+        Some(_) => (Language::Ja, tr!("日本語版", "Japanese edition")),
+        None if project.book.language == Language::Ja => (Language::En, tr!("英語版", "English edition")),
         None => return Ok(()),
     };
     let other = project.edition(other)?;
@@ -299,7 +303,10 @@ pub(crate) fn check_other(project: &Project, number: u32, source: &str, edited: 
         // もともと読めないなら、この編集のせいではない
         Err(e) if other.parse_page(number, source).is_ok() => {
             let message = if let Error::Invalid { message, .. } = &e { message.clone() } else { e.to_string() };
-            Err(error(format!("編集すると{name}が読めなくなります: {message}")))
+            Err(error(trf!(
+                "編集すると{name}が読めなくなります: {message}",
+                "After this edit, the {name} can no longer be read: {message}"
+            )))
         }
         _ => Ok(()),
     }

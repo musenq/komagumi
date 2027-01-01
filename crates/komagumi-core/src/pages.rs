@@ -50,7 +50,9 @@ pub fn move_page(
     let place = |n| numbers.iter().position(|m| *m == n).ok_or_else(|| project.no_page(n));
     let (a, b) = (place(from)?, place(to)?);
     if a == b {
-        return Err(error(format!("{from}ページは既にその位置にあります")).into());
+        return Err(
+            error(trf!("{from}ページは既にその位置にあります", "Page {from} is already at that position")).into()
+        );
     }
     if let Some(given) = given {
         stale_unless(given, &project.page_source(from)?)?;
@@ -59,7 +61,11 @@ pub fn move_page(
     let moving = order.remove(a);
     order.insert(b, moving);
     let moved = order.iter().zip(&numbers).filter(|(old, new)| old != new).map(|(old, new)| [*old, *new]).collect();
-    commit(project, Shift { moved, ..Shift::default() }, &format!("{from}ページを{to}ページの位置へ移動"))
+    commit(
+        project,
+        Shift { moved, ..Shift::default() },
+        &trf!("{from}ページを{to}ページの位置へ移動", "Move page {from} to position {to}"),
+    )
 }
 
 /// ページを消し、続きの番号を詰める。`given` は1ページだけ消すときの、読んだ時点の版
@@ -93,7 +99,7 @@ pub fn remove_pages(
         }
     }
     let names: Vec<_> = taken.iter().map(u32::to_string).collect();
-    let note = format!("{}ページを削除", names.join("、"));
+    let note = trf!("{}ページを削除", "Delete pages: {}", names.join(tr!("、", ", ")));
     commit(project, Shift { taken, moved, ..Shift::default() }, &note)
 }
 
@@ -113,7 +119,7 @@ pub fn insert_page(project: &Project, after: u32, source: &str) -> std::result::
     let io = |cause| Error::Io { path: path.display().to_string(), cause };
     std::fs::create_dir_all(path.with_file_name("")).map_err(io)?;
     std::fs::write(&path, source).map_err(io)?;
-    commit(project, shift, &format!("{after}ページの次にページを追加"))
+    commit(project, shift, &trf!("{after}ページの次にページを追加", "Add a page after page {after}"))
 }
 
 /// ページを足したことを履歴に入れ、元に戻せるようにする
@@ -121,7 +127,8 @@ pub(crate) fn added(root: &Path, page: u32) {
     let mut history = History::open(root, Target::Pages);
     // 足すのを逆にたどると、しまうことになる
     let shift = Shift { key: key(), put: vec![page], ..Shift::default() };
-    let _ = begin(&mut history).and_then(|()| history.push_shift(&format!("{page}ページを追加"), shift));
+    let _ =
+        begin(&mut history).and_then(|()| history.push_shift(&trf!("{page}ページを追加", "Add page {page}"), shift));
 }
 
 fn key() -> String {
@@ -135,7 +142,11 @@ fn stored(root: &Path, key: &str, page: u32) -> PathBuf {
 
 /// 最初の変更の前に、戻る先を作る
 fn begin(history: &mut History) -> Result<()> {
-    if history.is_empty() { history.push_shift("最初の記録", Shift::default()) } else { Ok(()) }
+    if history.is_empty() {
+        history.push_shift(tr!("最初の記録", "First record"), Shift::default())
+    } else {
+        Ok(())
+    }
 }
 
 fn commit(project: &Project, mut shift: Shift, note: &str) -> std::result::Result<Rearranged, ApplyError> {
@@ -180,7 +191,10 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
     let leaving: Vec<u32> = shift.taken.iter().copied().chain(shift.moved.iter().map(|m| m[0])).collect();
     let arriving: Vec<u32> = shift.put.iter().copied().chain(shift.moved.iter().map(|m| m[1])).collect();
     let changed = || {
-        error("ページファイルが外部で直接追加・削除またはリネームされています。元の並びに戻してからやり直してください")
+        error(tr!(
+            "ページファイルが外部で直接追加・削除またはリネームされています。元の並びに戻してからやり直してください",
+            "Page files were added, deleted, or renamed outside komagumi. Restore the original order and try again"
+        ))
     };
     if leaving.iter().any(|n| !page(*n).exists())
         || arriving.iter().any(|n| page(*n).exists() && !leaving.contains(n))
@@ -242,10 +256,13 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
 /// 並びの変更を元に戻すか、やり直す
 pub(crate) fn travel(root: &Path, given: Option<&str>, step: Step) -> std::result::Result<Moved, ApplyError> {
     let mut history = History::open(root, Target::Pages);
-    let from = history.version().ok_or_else(|| error("ページ構成の変更履歴がありません"))?;
+    let from = history.version().ok_or_else(|| {
+        error(tr!("ページ構成の変更履歴がありません", "There is no history of changes to the page order"))
+    })?;
     if given.is_some_and(|given| given != from) {
-        return Err(error(format!(
-            "ページの並びが読み込み時から変更されています（現在の版は {from}）。get_history で確認してください"
+        return Err(error(trf!(
+            "ページの並びが読み込み時から変更されています（現在の版は {from}）。get_history で確認してください",
+            "The page order has changed since you read it (the current version is {from}). Check it with get_history"
         ))
         .into());
     }

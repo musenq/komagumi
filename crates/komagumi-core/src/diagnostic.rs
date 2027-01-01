@@ -162,7 +162,12 @@ impl Diagnostic {
 
     /// 原稿を読めないとき
     pub fn unreadable(e: &Error) -> Self {
-        Self::new(Rule::InvalidManuscript, "page", e.to_string(), "komagumi format で書き方を確かめてください")
+        Self::new(
+            Rule::InvalidManuscript,
+            "page",
+            e.to_string(),
+            tr!("komagumi format で書き方を確かめてください", "Check how to write it with komagumi format"),
+        )
     }
 
     pub fn fix(mut self, edit: impl Into<Option<Edit>>) -> Self {
@@ -173,7 +178,8 @@ impl Diagnostic {
 
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} [{}] {}。{}", self.target, self.rule.name(), self.message, self.hint)
+        let Self { target, rule, message, hint, .. } = self;
+        f.write_str(&trf!("{target} [{}] {message}。{hint}", "{target} [{}] {message}. {hint}", rule.name()))
     }
 }
 

@@ -47,8 +47,9 @@ fn target(name: &str) -> Result<Target<'_>> {
         _ if name == "en" => Ok(Target::Edition),
         _ if name == "book" => Ok(Target::Book),
         _ if name == "page" => Ok(Target::Page),
-        _ => Err(error(format!(
-            "「{name}」は編集できません。target には book、page、styles.<名前>、英語版の en または en.styles.<名前> を指定してください"
+        _ => Err(error(trf!(
+            "「{name}」は編集できません。target には book、page、styles.<名前>、英語版の en または en.styles.<名前> を指定してください",
+            "\"{name}\" cannot be edited. Set target to book, page, styles.<name>, or, for the English edition, en or en.styles.<name>"
         ))),
     }
 }
@@ -57,21 +58,22 @@ fn target(name: &str) -> Result<Target<'_>> {
 pub fn apply_book(source: &str, edits: &[BookEdit]) -> Result<String> {
     let mut doc = parse_document(source)?;
     for (i, edit) in edits.iter().enumerate() {
-        apply_one(&mut doc, edit).map_err(|e| error(format!("{}番目の編集: {e}", i + 1)))?;
+        apply_one(&mut doc, edit).map_err(|e| error(trf!("{}番目の編集: {e}", "Edit {}: {e}", i + 1)))?;
     }
     Ok(doc.to_string())
 }
 
 fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
-    let not_table = |name: &str| error(format!("{name} が表ではありません"));
+    let not_table = |name: &str| error(trf!("{name} が表ではありません", "{name} is not a table"));
     match edit {
         BookEdit::Set { target: name, values } => match target(name)? {
             Target::Book => {
                 if let Some(key) =
                     values.keys().find(|k| !["title", "language", "authors", "cover"].contains(&k.as_str()))
                 {
-                    return Err(error(format!(
-                        "book で編集できるのは title、language、authors、cover のみです（{key} は指定できません）。判型などは page、スタイルは styles.<名前> を target に指定してください"
+                    return Err(error(trf!(
+                        "book で編集できるのは title、language、authors、cover のみです（{key} は指定できません）。判型などは page、スタイルは styles.<名前> を target に指定してください",
+                        "With book, only title, language, authors, and cover can be edited, not {key}. For the page size and similar settings, set target to page; for styles, use styles.<name>"
                     )));
                 }
                 set(doc.as_table_mut(), values)
@@ -83,8 +85,9 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
             Target::Style(style) => set_style(doc.as_table_mut(), style, values),
             Target::Edition => {
                 if let Some(key) = values.keys().find(|k| !["title", "authors", "cover"].contains(&k.as_str())) {
-                    return Err(error(format!(
-                        "en で編集できるのは title、authors、cover のみです（{key} は指定できません）。英語版のスタイルは en.styles.<名前> を target に指定してください。判型とコマ割りは日本語版と共通です"
+                    return Err(error(trf!(
+                        "en で編集できるのは title、authors、cover のみです（{key} は指定できません）。英語版のスタイルは en.styles.<名前> を target に指定してください。判型とコマ割りは日本語版と共通です",
+                        "With en, only title, authors, and cover can be edited, not {key}. For styles of the English edition, set target to en.styles.<name>. The page size and layout are shared with the Japanese edition"
                     )));
                 }
                 let en = doc.entry("en").or_insert_with(new_table);
@@ -105,23 +108,28 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
                 }
                 Target::EditionStyle(style) => (doc.get_mut("en").and_then(|en| en.get_mut("styles")), style),
                 Target::Edition => {
-                    return doc.remove("en").map(drop).ok_or_else(|| error("英語版の [en] がありません"));
+                    return doc.remove("en").map(drop).ok_or_else(|| {
+                        error(tr!("英語版の [en] がありません", "There is no [en] for the English edition"))
+                    });
                 }
                 _ => {
-                    return Err(error(format!(
-                        "{name} は削除できません。削除できるのは styles.<名前>、en、en.styles.<名前> です"
+                    return Err(error(trf!(
+                        "{name} は削除できません。削除できるのは styles.<名前>、en、en.styles.<名前> です",
+                        "{name} cannot be removed. Only styles.<name>, en, and en.styles.<name> can be removed"
                     )));
                 }
             };
             let removed = styles.and_then(Item::as_table_like_mut).and_then(|t| t.remove(style));
-            removed.map(drop).ok_or_else(|| error(format!("スタイル「{style}」がありません")))
+            removed
+                .map(drop)
+                .ok_or_else(|| error(trf!("スタイル「{style}」がありません", "Style \"{style}\" does not exist")))
         }
     }
 }
 
 /// `styles` の中の、1つのスタイルを書き換える。なければ作る
 fn set_style(parent: &mut dyn TableLike, style: &str, values: &Map<String, Json>) -> Result<()> {
-    let not_table = || error(format!("styles.{style} が表ではありません"));
+    let not_table = || error(trf!("styles.{style} が表ではありません", "styles.{style} is not a table"));
     let styles = parent.entry("styles").or_insert_with(|| {
         // [styles] の見出しは書かず、[styles.名前] だけにする
         let mut t = Table::new();
@@ -168,7 +176,7 @@ pub fn apply_book_request(
     if !dry_run && edited != source {
         let note = request.edits.iter().map(|e| match e {
             BookEdit::Set { target, values } => describe_set(target, values),
-            BookEdit::Remove { target } => format!("{target} を削除"),
+            BookEdit::Remove { target } => trf!("{target} を削除", "Delete {target}"),
         });
         history::save(root, Place::Book, &source, &edited, &summary(note))?;
     }
@@ -178,7 +186,9 @@ pub fn apply_book_request(
 /// 書き換えても、作品全体が今までどおり読めることを確かめる。
 /// `trusted` は、人が前に書いた中身へ戻すときに真にする。フォルダの外の書体も使える
 pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> Result<()> {
-    let broken = |e: Error| error(format!("編集すると作品が読めなくなります: {e}"));
+    let broken = |e: Error| {
+        error(trf!("編集すると作品が読めなくなります: {e}", "After this edit, the project can no longer be read: {e}"))
+    };
     let new = parse_book(edited, BOOK_FILE).map_err(broken)?;
     // 値の間違いで読めなくなっていたときも、編集で直せるようにする
     let old = parse_book(source, BOOK_FILE).ok();
@@ -186,8 +196,9 @@ pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> R
     let known = old.as_ref().map(fonts).unwrap_or_default();
     for font in fonts(&new).difference(&known) {
         if !trusted && !is_builtin(font) && !inside(Path::new(font)) {
-            return Err(error(format!(
-                "フォント「{font}」は作品フォルダの外にあります。フォルダ内にコピーするか、{BOOK_FILE} に直接記述してください"
+            return Err(error(trf!(
+                "フォント「{font}」は作品フォルダの外にあります。フォルダ内にコピーするか、{BOOK_FILE} に直接記述してください",
+                "Font \"{font}\" is outside the project folder. Copy it into the folder, or write it directly in {BOOK_FILE}"
             )));
         }
         Fonts::default().load(font, root).map_err(broken)?;
@@ -201,7 +212,10 @@ pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> R
             let Err(e) = new.page(n) else { continue };
             // もともと読めないページは、この編集のせいではない
             if old.is_some_and(|p| p.page(n).is_ok()) {
-                return Err(error(format!("編集すると{name}{n}ページが読めなくなります: {e}")));
+                return Err(error(trf!(
+                    "編集すると{name}{n}ページが読めなくなります: {e}",
+                    "After this edit, page {n}{name} can no longer be read: {e}"
+                )));
             }
         }
         Ok(())
@@ -209,7 +223,11 @@ pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> R
     readable(old.as_ref(), &new, "")?;
     if new.book.en.is_some() {
         let english = |p: &Project| p.edition(Language::En);
-        readable(old.as_ref().and_then(|p| english(p).ok()).as_ref(), &english(&new)?, "英語版の")?;
+        readable(
+            old.as_ref().and_then(|p| english(p).ok()).as_ref(),
+            &english(&new)?,
+            tr!("英語版の", " of the English edition"),
+        )?;
     }
     Ok(())
 }

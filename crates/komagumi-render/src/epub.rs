@@ -3,6 +3,7 @@
 //! 形は、電書連（デジタル出版者連盟）の「EPUB 3 制作ガイド」1.1.4 の、固定レイアウト型のひな形に合わせる。
 //! 表紙のほかは、左右のページが必ず対になる。Kindleだけが見る項目も入れる。
 
+use komagumi_core::{tr, trf};
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -71,6 +72,7 @@ struct Names {
 }
 
 fn names(language: Language) -> Names {
+    // 訳さない：本の中身なので、作品の言葉で決まる
     match language {
         Language::Ja => Names {
             cover: "表紙",
@@ -92,21 +94,28 @@ impl Epub {
         let book = &project.book;
         let title = book.title.trim().to_owned();
         if title.is_empty() {
-            let hint = "作品名が設定されていません。komagumi.toml に title = \"作品名\" を記述してください";
+            let hint = tr!(
+                "作品名が設定されていません。komagumi.toml に title = \"作品名\" を記述してください",
+                "The project has no title. Write title = \"Title\" in komagumi.toml"
+            );
             return Err(Error::Epub(hint.into()));
         }
         let authors: Vec<_> = book.authors.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
         let mut notes = vec![];
         if authors.is_empty() {
             notes.push(
-                "作者名が設定されていません。komagumi.toml に authors = [\"作者名\"] を記述すると電子書籍のメタデータに反映されます".into(),
+                tr!(
+                    "作者名が設定されていません。komagumi.toml に authors = [\"作者名\"] を記述すると電子書籍のメタデータに反映されます",
+                    "No author is set. Write authors = [\"Name\"] in komagumi.toml to add it to the metadata of the e-book"
+                ).into(),
             );
         }
         let cover = book.cover.as_ref().map(|path| {
             load(&project.root.join(path)).map_err(|e| {
                 let path = path.display();
-                Error::Epub(format!(
-                    "表紙画像 {path} を読み込めません（{e}）。komagumi.toml の cover を確認してください"
+                Error::Epub(trf!(
+                    "表紙画像 {path} を読み込めません（{e}）。komagumi.toml の cover を確認してください",
+                    "Cannot load the cover image {path} ({e}). Check cover in komagumi.toml"
                 ))
             })
         });
@@ -158,8 +167,9 @@ impl Epub {
             self.put(&name, Some(side), image)?;
         }
         if first && self.leaves[0].name != "cover" {
-            self.notes.push(format!(
-                "表紙画像が未設定のため、{page}ページをサムネイルに使用しました。表紙を設定するには komagumi.toml に cover = \"assets/cover.png\" などを記述してください"
+            self.notes.push(trf!(
+                "表紙画像が未設定のため、{page}ページをサムネイルに使用しました。表紙を設定するには komagumi.toml に cover = \"assets/cover.png\" などを記述してください",
+                "No cover image is set, so page {page} was used for the thumbnail. To set a cover, write a line such as cover = \"assets/cover.png\" in komagumi.toml"
             ));
         }
         if let Some(title) = chapter.map(str::trim).filter(|t| !t.is_empty()) {
@@ -170,7 +180,9 @@ impl Epub {
 
     /// 組み立て終えたファイルの中身と、知らせること
     pub fn finish(mut self) -> Result<(Vec<u8>, Vec<String>), Error> {
-        let Some(size) = self.size else { return Err(Error::Epub("ページがありません".into())) };
+        let Some(size) = self.size else {
+            return Err(Error::Epub(tr!("ページがありません", "There are no pages").into()));
+        };
         if self.next != start(self.rtl) {
             self.blank()?;
         }
@@ -235,13 +247,16 @@ impl Epub {
         let [inner_w, inner_h] = [(w, width), (h, height)].map(|(v, most)| ((v * scale).round() as u32).clamp(1, most));
         // 1%までの違いは、見ても分からない
         if inner_w * 100 < width * 99 || inner_h * 100 < height * 99 {
-            self.notes.push(format!(
-                "表紙画像の縦横比がページと異なるため、端に余白を追加しました。{width}×{height}px の画像なら余白なしで収まります"
+            self.notes.push(trf!(
+                "表紙画像の縦横比がページと異なるため、端に余白を追加しました。{width}×{height}px の画像なら余白なしで収まります",
+                "The cover image has different proportions from the pages, so blank space was added at the edges. An image of {width} x {height} px fits without it"
             ));
         }
         if scale > 1.1 {
-            self.notes
-                .push(format!("表紙画像が小さいため拡大しました。{width}×{height}px 以上の画像に差し替えてください"));
+            self.notes.push(trf!(
+                "表紙画像が小さいため拡大しました。{width}×{height}px 以上の画像に差し替えてください",
+                "The cover image is small and was enlarged. Replace it with one of at least {width} x {height} px"
+            ));
         }
         let small = imageops::resize(&flat, inner_w, inner_h, imageops::FilterType::Lanczos3);
         let mut whole = RgbImage::from_pixel(width, height, Rgb(paper));
@@ -382,7 +397,7 @@ impl Epub {
 <dc:identifier id="unique-id">urn:uuid:{id}</dc:identifier>
 <meta property="dcterms:modified">{modified}</meta>
 
-<!-- 固定レイアウト -->
+<!-- Fixed layout -->
 <meta property="rendition:layout">pre-paginated</meta>
 <meta property="rendition:spread">landscape</meta>
 <meta property="fixed-layout-jp:viewport">width={w}, height={h}</meta>
@@ -396,7 +411,7 @@ impl Epub {
 <meta name="book-type" content="comic"/>
 <meta name="primary-writing-mode" content="{writing}"/>
 
-<!-- 読み上げの手がかり。セリフも絵の中にある -->
+<!-- Accessibility: the dialogue is part of the images -->
 <meta property="schema:accessMode">visual</meta>
 <meta property="schema:accessModeSufficient">visual</meta>
 <meta property="schema:accessibilityFeature">tableOfContents</meta>
@@ -514,8 +529,15 @@ struct Zip {
 
 impl Zip {
     fn add(&mut self, name: &str, content: &[u8]) -> Result<(), Error> {
-        let too_large =
-            || Error::Epub("ファイルサイズが上限（4GB）を超えています。画像の解像度を下げるか分冊してください".into());
+        let too_large = || {
+            Error::Epub(
+                tr!(
+                    "ファイルサイズが上限（4GB）を超えています。画像の解像度を下げるか分冊してください",
+                    "The file is over the size limit (4 GB). Lower the image resolution or split the book"
+                )
+                .into(),
+            )
+        };
         let at = u32::try_from(self.data.len()).map_err(|_| too_large())?;
         let size = u32::try_from(content.len()).map_err(|_| too_large())?;
         self.count = self.count.checked_add(1).ok_or_else(too_large)?;
@@ -538,7 +560,8 @@ impl Zip {
     }
 
     fn finish(mut self) -> Result<Vec<u8>, Error> {
-        let at = u32::try_from(self.data.len()).map_err(|_| Error::Epub("大きすぎます（上限は4GB）".into()))?;
+        let at = u32::try_from(self.data.len())
+            .map_err(|_| Error::Epub(tr!("大きすぎます（上限は4GB）", "It is too large (the limit is 4 GB)").into()))?;
         let size = self.index.len() as u32;
         self.data.extend(&self.index);
         self.data.extend(b"PK\x05\x06\0\0\0\0");

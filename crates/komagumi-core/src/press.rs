@@ -44,7 +44,15 @@ pub fn compose_for(project: &Project, page: &Page, press: Press) -> Result<Scene
         match spine {
             Some(Edge::Left) => scene.edges[0] = 0.0,
             Some(Edge::Right) => scene.edges[2] = 0.0,
-            _ => return Err(Error::Edit("のど（綴じ側）が特定できないため、塗り足しを設定できません".into())),
+            _ => {
+                return Err(Error::Edit(
+                    tr!(
+                        "のど（綴じ側）が特定できないため、塗り足しを設定できません",
+                        "Cannot set the bleed area, because the spine side is unknown"
+                    )
+                    .into(),
+                ));
+            }
         }
     }
     if press.marks {

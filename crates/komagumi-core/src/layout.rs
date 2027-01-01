@@ -488,8 +488,12 @@ impl Builder<'_> {
                         Diagnostic::new(
                             Rule::BleedInner,
                             id,
-                            format!("「{}」はページ外周に面していないため、断ち切りにできません", e.name()),
-                            "bleed からこの辺を外してください",
+                            trf!(
+                                "「{}」はページ外周に面していないため、断ち切りにできません",
+                                "The {} edge is not on the outside of the page, so it cannot bleed",
+                                e.name()
+                            ),
+                            tr!("bleed からこの辺を外してください", "Remove this edge from bleed"),
                         )
                         .fix(Edit::Set { target: id.into(), values }),
                     );
@@ -505,8 +509,11 @@ impl Builder<'_> {
             self.plan.found.push(Diagnostic::new(
                 Rule::PanelCollapsed,
                 id,
-                "コマがつぶれています",
-                "段の高さ、幅、傾き（slant、lean）、コマ間隔（gutter、gap_below、gap_between）を見直してください",
+                tr!("コマがつぶれています", "The panel has collapsed"),
+                tr!(
+                    "段の高さ、幅、傾き（slant、lean）、コマ間隔（gutter、gap_below、gap_between）を見直してください",
+                    "Review the row height, the width, the slant (slant, lean), and the gutters (gutter, gap_below, gap_between)"
+                ),
             ));
         }
         self.plan.shapes.insert(id.into(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });

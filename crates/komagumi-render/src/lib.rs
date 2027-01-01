@@ -9,6 +9,7 @@ pub mod print;
 mod psd;
 pub mod tone;
 
+use komagumi_core::{tr, trf};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,19 +31,23 @@ use tone::Tone;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{panel}: 画像 {path} を読み込めません: {message}")]
+    #[error("{}", trf!("{}: 画像 {} を読み込めません: {}", "{}: cannot load the image {}: {}", .panel, .path, .message))]
     Image { panel: String, path: String, message: String },
-    #[error("このサイズでは描画できません（{width}×{height}px）。dpi を下げてください")]
+    #[error("{}", trf!(
+        "このサイズでは描画できません（{}×{}px）。dpi を下げてください",
+        "Cannot draw at this size ({} x {} px). Lower dpi",
+        .width, .height
+    ))]
     TooLarge { width: f32, height: f32 },
-    #[error("{path}: 保存できません: {message}")]
+    #[error("{}", trf!("{}: 保存できません: {}", "{}: cannot be saved: {}", .path, .message))]
     Save { path: String, message: String },
-    #[error("画像を生成できません: {0}")]
+    #[error("{}", trf!("画像を生成できません: {}", "Cannot make the image: {}", .0))]
     Encode(String),
-    #[error("PDF を生成できません: {0}")]
+    #[error("{}", trf!("PDF を生成できません: {}", "Cannot make the PDF: {}", .0))]
     Pdf(String),
-    #[error("EPUB を生成できません: {0}")]
+    #[error("{}", trf!("EPUB を生成できません: {}", "Cannot make the EPUB: {}", .0))]
     Epub(String),
-    #[error("PSD を生成できません: {0}")]
+    #[error("{}", trf!("PSD を生成できません: {}", "Cannot make the PSD: {}", .0))]
     Psd(String),
     #[error("{0}")]
     Export(String),
@@ -428,7 +433,13 @@ impl Rendered {
             }
             Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut data).encode(&self.rgb, w, h, Rgb8),
             Format::Psd | Format::PsdFlat => {
-                return Err(Error::Psd("合成済みの1枚画像からはレイヤーを分離できません".into()));
+                return Err(Error::Psd(
+                    tr!(
+                        "合成済みの1枚画像からはレイヤーを分離できません",
+                        "A flattened image cannot be split into layers"
+                    )
+                    .into(),
+                ));
             }
         };
         encoded.map_err(|e| Error::Encode(e.to_string()))?;
@@ -526,7 +537,9 @@ impl Part {
                 p[c] = p[c].min(p[3]);
             }
         }
-        IntSize::from_wh(tw, th).and_then(|size| Pixmap::from_vec(part.into_raw(), size)).ok_or("大きすぎます".into())
+        IntSize::from_wh(tw, th)
+            .and_then(|size| Pixmap::from_vec(part.into_raw(), size))
+            .ok_or(tr!("大きすぎます", "it is too large").into())
     }
 }
 

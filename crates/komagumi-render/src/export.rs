@@ -1,5 +1,6 @@
 //! 作品をファイルに書き出す。コマンド、MCP、編集画面のどれからも、これを使う。
 
+use komagumi_core::{tr, trf};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -66,9 +67,9 @@ impl Recipient {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::PrintMono => "印刷所入稿（モノクロ本文）",
-            Self::PrintColor => "印刷所入稿（カラー本文）",
-            Self::Kdp => "Amazon KDP ペーパーバック",
+            Self::PrintMono => tr!("印刷所入稿（モノクロ本文）", "Printer (black and white pages)"),
+            Self::PrintColor => tr!("印刷所入稿（カラー本文）", "Printer (color pages)"),
+            Self::Kdp => tr!("Amazon KDP ペーパーバック", "Amazon KDP paperback"),
         }
     }
 
@@ -76,13 +77,22 @@ impl Recipient {
     pub fn about(self) -> &'static str {
         match self {
             Self::PrintMono => {
-                "レイヤー統合済みPSD（600dpi・グレースケール・塗り足し・隠しノンブル付き）。ファイル名はノンブルと同じ番号になります"
+                tr!(
+                    "レイヤー統合済みPSD（600dpi・グレースケール・塗り足し・隠しノンブル付き）。ファイル名はノンブルと同じ番号になります",
+                    "Flattened PSD files (600 dpi, grayscale, with bleed area and hidden page numbers). Files are named after the page numbers"
+                )
             }
             Self::PrintColor => {
-                "レイヤー統合済みPSD（350dpi・RGB・塗り足し・隠しノンブル付き）。ファイル名はノンブルと同じ番号になります"
+                tr!(
+                    "レイヤー統合済みPSD（350dpi・RGB・塗り足し・隠しノンブル付き）。ファイル名はノンブルと同じ番号になります",
+                    "Flattened PSD files (350 dpi, RGB, with bleed area and hidden page numbers). Files are named after the page numbers"
+                )
             }
             Self::Kdp => {
-                "1冊のPDF（塗り足し3.2mm・のど側なし・トンボなし）。ページ数や余白がKDPの規定に足りないときは警告します"
+                tr!(
+                    "1冊のPDF（塗り足し3.2mm・のど側なし・トンボなし）。ページ数や余白がKDPの規定に足りないときは警告します",
+                    "One PDF (3.2 mm bleed area except on the spine side, no crop marks). Warns you if the page count or margins do not meet the KDP rules"
+                )
             }
         }
     }
@@ -154,21 +164,25 @@ impl Export {
         };
         let marked = self.press.marks || self.press.numbers;
         if matches!(self.kind, Kind::Epub { .. }) && (self.bleed || marked) {
-            return Some(
+            return Some(tr!(
                 "塗り足し・トンボ・隠しノンブルは印刷用オプションのため、電子書籍（EPUB）では指定できません。外して書き出してください",
-            );
+                "The bleed area, crop marks, and hidden page numbers are for printing and cannot be used for an e-book (EPUB). Export without them"
+            ));
         }
         match self.tone {
             Tone::Full => None,
-            _ if image.is_none() => {
-                Some("カラーモードを変更できるのは画像出力のみです。png または psd-flat を指定してください")
-            }
-            _ if image == Some(Format::Psd) => Some(
+            _ if image.is_none() => Some(tr!(
+                "カラーモードを変更できるのは画像出力のみです。png または psd-flat を指定してください",
+                "The color mode can only be changed for images. Use png or psd-flat"
+            )),
+            _ if image == Some(Format::Psd) => Some(tr!(
                 "レイヤー分けPSDのカラーモードは変更できません。レイヤー統合済みの psd-flat または png を指定してください",
-            ),
-            Tone::Bw if !matches!(image, Some(Format::Png | Format::PsdFlat)) => {
-                Some("モノクロ2値に対応しているのは png と psd-flat のみです（JPEGでは線がにじむため非対応です）")
-            }
+                "The color mode of a layered PSD cannot be changed. Use psd-flat (flattened) or png"
+            )),
+            Tone::Bw if !matches!(image, Some(Format::Png | Format::PsdFlat)) => Some(tr!(
+                "モノクロ2値に対応しているのは png と psd-flat のみです（JPEGでは線がにじむため非対応です）",
+                "Black and white (1-bit) is only available for png and psd-flat (not for JPEG, which blurs the lines)"
+            )),
             _ => None,
         }
     }
@@ -253,8 +267,9 @@ pub fn files(setup: &PageSetup, export: &Export, pages: &[u32]) -> Vec<PathBuf> 
 fn kdp(setup: &PageSetup, pages: &[u32]) -> Vec<String> {
     let (count, mut notes) = (pages.len(), vec![]);
     if count < KDP_PAGES || !count.is_multiple_of(2) {
-        notes.push(format!(
-            "KDPペーパーバックは{KDP_PAGES}ページ以上かつ偶数ページである必要があります（現在{count}ページ）"
+        notes.push(trf!(
+            "KDPペーパーバックは{KDP_PAGES}ページ以上かつ偶数ページである必要があります（現在{count}ページ）",
+            "A KDP paperback needs at least {KDP_PAGES} pages and an even number of pages (now {count})"
         ));
     }
     let m = setup.margin;
@@ -265,11 +280,15 @@ fn kdp(setup: &PageSetup, pages: &[u32]) -> Vec<String> {
     let most = KDP_SPINE[KDP_SPINE.len() - 1];
     let (_, need) = *KDP_SPINE.iter().find(|(to, _)| count <= *to).unwrap_or(&most);
     if inner < need {
-        notes.push(format!("KDPではこのページ数の本にのど側の余白が{need}mm以上必要です（現在{inner}mm）。[page] の margin を広げてください"));
+        notes.push(trf!(
+            "KDPではこのページ数の本にのど側の余白が{need}mm以上必要です（現在{inner}mm）。[page] の margin を広げてください",
+            "For a book with this many pages, KDP requires a margin of {need} mm or more on the spine side (now {inner} mm). Increase margin in [page]"
+        ));
     }
     if outer < KDP_MARGIN {
-        notes.push(format!(
-            "KDPでは上下・小口側の余白が{KDP_MARGIN}mm以上必要です（現在{outer}mm）。[page] の margin を広げてください"
+        notes.push(trf!(
+            "KDPでは上下・小口側の余白が{KDP_MARGIN}mm以上必要です（現在{outer}mm）。[page] の margin を広げてください",
+            "KDP requires top, bottom, and outside margins of {KDP_MARGIN} mm or more (now {outer} mm). Increase margin in [page]"
         ));
     }
     notes
@@ -283,7 +302,7 @@ pub fn export(
     mut step: impl FnMut(usize) -> bool,
 ) -> Result<Option<Exported>, Error> {
     if let Some(problem) = export.problem() {
-        return Err(Error::Export(format!("{problem}。何も書き出していません")));
+        return Err(Error::Export(trf!("{problem}。何も書き出していません", "{problem}. Nothing was exported")));
     }
     let root = &project.root;
     remember(root, pages);

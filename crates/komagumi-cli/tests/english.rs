@@ -4,7 +4,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// 英語化を終えたファイルかフォルダ。終えたら足す。ここにあるファイルに、日本語だけの文が増えると失敗する
-const FINISHED: [&str; 1] = ["komagumi-editor/src/"];
+const FINISHED: [&str; 3] = ["komagumi-core/src/", "komagumi-editor/src/", "komagumi-render/src/"];
+
+/// 表示する文がないので、調べないファイル。言葉を選ぶ仕組みと、日本語の文字そのものを扱うもの
+const SKIPPED: [&str; 4] = [
+    "komagumi-core/src/latin.rs",
+    "komagumi-core/src/locale.rs",
+    "komagumi-core/src/script.rs",
+    "komagumi-core/src/text.rs",
+];
 
 struct Text {
     line: usize,
@@ -109,8 +117,8 @@ fn finished_files_have_both_languages() {
     for path in files {
         let name = path.strip_prefix(crates).unwrap().to_str().unwrap().replace('\\', "/");
         let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-        // 言葉を選ぶ仕組みそのものと、テストだけで使うもの
-        if name.ends_with("locale.rs") || name.ends_with("testing.rs") {
+        // testing.rs は、テストだけで使う
+        if SKIPPED.contains(&name.as_str()) || name.ends_with("testing.rs") {
             continue;
         }
         let (mut left, mut before) = (vec![], String::new());

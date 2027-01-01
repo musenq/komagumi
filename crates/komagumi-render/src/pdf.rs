@@ -1,5 +1,6 @@
 //! シーンを1冊のPDFに書き出す。文字は輪郭にせず、フォントを埋め込む。
 
+use komagumi_core::{tr, trf};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -90,8 +91,9 @@ impl Pdf {
         for font in &scene.fonts.list {
             if !self.fonts.contains_key(&font.name) {
                 let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(font.data.clone());
-                let loaded = Font::new(data.into(), 0)
-                    .ok_or_else(|| Error::Pdf(format!("フォント「{}」を埋め込めません", font.name)))?;
+                let loaded = Font::new(data.into(), 0).ok_or_else(|| {
+                    Error::Pdf(trf!("フォント「{}」を埋め込めません", "The font \"{}\" cannot be embedded", font.name))
+                })?;
                 self.fonts.insert(font.name.clone(), loaded);
             }
         }
@@ -104,7 +106,7 @@ impl Pdf {
         let size = [scene.size[0] + l + r, scene.size[1] + t + b].map(|v| v * PT);
         let bled = Rect::from_xywh((left - l) * PT, (top - t) * PT, size[0], size[1]);
         let settings = PageSettings::from_wh(width, height)
-            .ok_or_else(|| Error::Pdf("ページの寸法が正しくありません".into()))?
+            .ok_or_else(|| Error::Pdf(tr!("ページの寸法が正しくありません", "The page size is not valid").into()))?
             .with_trim_box(trim)
             .with_bleed_box(bled);
         let mut page = self.document.start_page_with(settings);

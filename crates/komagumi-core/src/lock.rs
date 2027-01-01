@@ -10,7 +10,6 @@ use crate::font::Fonts;
 use crate::{Error, Result};
 
 pub const LOCK_FILE: &str = "fonts.lock";
-const HEADER: &str = "# 使用フォントの記録（komagumi が自動生成するため手動編集しないでください）\n";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,8 +38,8 @@ pub fn check(root: &Path, fonts: &Fonts) -> Vec<Diagnostic> {
             return vec![Diagnostic::new(
                 Rule::FontChanged,
                 target("*"),
-                format!("{LOCK_FILE} を読めません: {e}"),
-                "komagumi lock で作り直してください",
+                trf!("{LOCK_FILE} を読めません: {e}", "Cannot read {LOCK_FILE}: {e}"),
+                tr!("komagumi lock で作り直してください", "Make it again with komagumi lock"),
             )];
         }
     };
@@ -53,11 +52,15 @@ pub fn check(root: &Path, fonts: &Fonts) -> Vec<Diagnostic> {
             Diagnostic::new(
                 Rule::FontChanged,
                 target(&f.name),
-                format!(
+                trf!(
                     "フォント「{}」の内容が {LOCK_FILE} の記録と異なります。字形や配置が変わるおそれがあります",
+                    "The content of font \"{}\" differs from the record in {LOCK_FILE}. Letter shapes and positions may change",
                     f.name
                 ),
-                "元のフォントに戻すか、現在のフォントで問題なければ komagumi lock で記録を更新してください",
+                tr!(
+                    "元のフォントに戻すか、現在のフォントで問題なければ komagumi lock で記録を更新してください",
+                    "Restore the original font, or if the current font is fine, update the record with komagumi lock"
+                ),
             )
         })
         .collect()
@@ -78,6 +81,10 @@ pub fn update<'a>(root: &Path, used: impl IntoIterator<Item = (&'a str, &'a str)
     let name = path.display().to_string();
     let body =
         toml::to_string(&Lock { fonts }).map_err(|e| Error::Invalid { path: name.clone(), message: e.to_string() })?;
-    std::fs::write(&path, format!("{HEADER}{body}")).map_err(|cause| Error::Io { path: name, cause })?;
+    let header = tr!(
+        "使用フォントの記録（komagumi が自動生成するため手動編集しないでください）",
+        "Record of the fonts in use (made by komagumi; do not edit by hand)"
+    );
+    std::fs::write(&path, format!("# {header}\n{body}")).map_err(|cause| Error::Io { path: name, cause })?;
     Ok(true)
 }

@@ -2,6 +2,7 @@
 //!
 //! 文字も絵として入れる。下から、紙、コマの絵、枠線、飛び出す絵、フキダシと文字、ページ番号の順に重ねると、PNGと同じ見た目になる。
 
+use komagumi_core::{tr, trf};
 use std::ops::Range;
 
 use komagumi_core::Scene;
@@ -35,7 +36,10 @@ pub fn encode(scene: &Scene, options: Options) -> Result<([u32; 2], Vec<u8>), Er
     let flat = render(scene, options)?;
     let size = [flat.width, flat.height];
     if size.iter().any(|v| *v > LONGEST) {
-        return Err(Error::Psd(format!("1辺が{LONGEST}pxを超えます。dpiを下げてください")));
+        return Err(Error::Psd(trf!(
+            "1辺が{LONGEST}pxを超えます。dpiを下げてください",
+            "One side is longer than {LONGEST} px. Lower dpi"
+        )));
     }
     let layers = layers(scene, options)?;
 
@@ -74,7 +78,10 @@ pub fn encode(scene: &Scene, options: Options) -> Result<([u32; 2], Vec<u8>), Er
 pub fn flat(image: &Rendered, scene: &Scene, options: Options, tone: Tone) -> Result<Vec<u8>, Error> {
     let size = [image.width, image.height];
     if size.iter().any(|v| *v > LONGEST) {
-        return Err(Error::Psd(format!("1辺が{LONGEST}pxを超えます。dpiを下げてください")));
+        return Err(Error::Psd(trf!(
+            "1辺が{LONGEST}pxを超えます。dpiを下げてください",
+            "One side is longer than {LONGEST} px. Lower dpi"
+        )));
     }
     /// 色の種類を表す番号
     const BITMAP: u16 = 0;
@@ -140,7 +147,8 @@ fn resources(out: &mut Vec<u8>, scene: &Scene, options: Options) -> Result<(), E
 }
 
 fn layer_info(out: &mut Vec<u8>, layers: &[Layer]) -> Result<(), Error> {
-    let count = i16::try_from(layers.len()).map_err(|_| Error::Psd("レイヤーが多すぎます".into()))?;
+    let count = i16::try_from(layers.len())
+        .map_err(|_| Error::Psd(tr!("レイヤーが多すぎます", "There are too many layers").into()))?;
     out.extend(count.to_be_bytes());
     /// 中身のないチャンネル。圧縮なしの印だけを書く
     const EMPTY: [u8; 2] = [0, 0];
@@ -218,23 +226,25 @@ impl Kind<'_> {
     /// まとめるフォルダの名前
     fn folder(&self) -> Option<&'static str> {
         match self {
-            Self::Image(_) => Some("コマ画像"),
-            Self::Cutout(_) => Some("飛び出し画像"),
-            Self::Shape(Part::Balloon(_)) | Self::Text(Part::Balloon(_)) => Some("フキダシ・文字"),
+            Self::Image(_) => Some(tr!("コマ画像", "Panel images")),
+            Self::Cutout(_) => Some(tr!("飛び出し画像", "Breakout images")),
+            Self::Shape(Part::Balloon(_)) | Self::Text(Part::Balloon(_)) => {
+                Some(tr!("フキダシ・文字", "Balloons and text"))
+            }
             _ => None,
         }
     }
 
     fn name(&self) -> String {
         match self {
-            Self::Image(id) => format!("{id} 画像"),
-            Self::Cutout(id) => format!("{id} 飛び出し"),
-            Self::Shape(Part::Balloon(id)) => format!("{id} フキダシ"),
-            Self::Text(Part::Balloon(id)) => format!("{id} 文字"),
-            Self::Shape(Part::Border) | Self::Text(Part::Border) => "枠線".into(),
-            Self::Shape(Part::Number) | Self::Text(Part::Number) => "ページ番号".into(),
-            Self::Shape(Part::Marks) | Self::Text(Part::Marks) => "トンボ".into(),
-            Self::Shape(Part::Guide) | Self::Text(Part::Guide) => "ガイド表示".into(),
+            Self::Image(id) => trf!("{id} 画像", "{id} image"),
+            Self::Cutout(id) => trf!("{id} 飛び出し", "{id} breakout"),
+            Self::Shape(Part::Balloon(id)) => trf!("{id} フキダシ", "{id} balloon"),
+            Self::Text(Part::Balloon(id)) => trf!("{id} 文字", "{id} text"),
+            Self::Shape(Part::Border) | Self::Text(Part::Border) => tr!("枠線", "Frames").into(),
+            Self::Shape(Part::Number) | Self::Text(Part::Number) => tr!("ページ番号", "Page number").into(),
+            Self::Shape(Part::Marks) | Self::Text(Part::Marks) => tr!("トンボ", "Crop marks").into(),
+            Self::Shape(Part::Guide) | Self::Text(Part::Guide) => tr!("ガイド表示", "Guides").into(),
         }
     }
 }
@@ -252,7 +262,7 @@ fn layers(scene: &Scene, options: Options) -> Result<Vec<Layer>, Error> {
     let (mut pixmap, to_px) = sheet(scene, options)?;
     let Color([r, g, b]) = scene.background;
     pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
-    let mut out = vec![Layer::Picture(cut("紙".into(), &pixmap))];
+    let mut out = vec![Layer::Picture(cut(tr!("紙", "Paper").into(), &pixmap))];
     let mut open = None;
     let mut scaled = |source: Source, part: crate::Part| part.scale(&source.load()?).map(std::sync::Arc::new);
     for items in scene.items.chunk_by(|a, b| kind(a) == kind(b)) {
@@ -330,7 +340,8 @@ fn pack(plane: &[u8], width: u32, lengths: &mut Vec<u8>, data: &mut Vec<u8>) {
 }
 
 fn long(out: &mut Vec<u8>, value: usize) -> Result<(), Error> {
-    let value = u32::try_from(value).map_err(|_| Error::Psd("大きすぎます。dpiを下げてください".into()))?;
+    let value = u32::try_from(value)
+        .map_err(|_| Error::Psd(tr!("大きすぎます。dpiを下げてください", "It is too large. Lower dpi").into()))?;
     out.extend(value.to_be_bytes());
     Ok(())
 }

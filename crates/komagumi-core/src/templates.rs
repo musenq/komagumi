@@ -5,97 +5,131 @@ use serde_json::{Map, Value, json};
 use crate::adjust::each_id;
 use crate::edit::{Edit, apply};
 use crate::layout::{Polygon, plan};
+use crate::locale::english;
 use crate::manuscript::{PageSetup, Panel, Row, SCHEMA};
 use crate::{Page, Result};
 
-/// 名前と段。コマは、読む順の番号で書く
-const ALL: [(&str, &str); 28] = [
-    ("1枚絵", r#"{ height = 1, panels = ["1"] }"#),
-    ("上下2分割", r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
-    ("上大＋下1コマ", r#"{ height = 2, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
-    ("左右2分割（縦長）", r#"{ height = 1, panels = ["1", "2"] }"#),
-    ("3段", r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }"#),
-    ("上大＋下2コマ", r#"{ height = 3, panels = ["1"], slant = 8 }, { height = 2, panels = ["2", "3"] }"#),
-    ("上2コマ＋下大", r#"{ height = 2, panels = ["1", "2"], slant = 8 }, { height = 3, panels = ["3"] }"#),
+/// 日本語と英語の名前と、段。コマは、読む順の番号で書く
+// 訳さない：英語の名前と並べて書いてある
+const ALL: [(&str, &str, &str); 28] = [
+    ("1枚絵", "Splash page", r#"{ height = 1, panels = ["1"] }"#),
+    ("上下2分割", "2 rows", r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
+    ("上大＋下1コマ", "Large top + 1", r#"{ height = 2, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
+    ("左右2分割（縦長）", "2 tall panels", r#"{ height = 1, panels = ["1", "2"] }"#),
+    (
+        "3段",
+        "3 rows",
+        r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }"#,
+    ),
+    (
+        "上大＋下2コマ",
+        "Large top + 2",
+        r#"{ height = 3, panels = ["1"], slant = 8 }, { height = 2, panels = ["2", "3"] }"#,
+    ),
+    (
+        "上2コマ＋下大",
+        "2 + large bottom",
+        r#"{ height = 2, panels = ["1", "2"], slant = 8 }, { height = 3, panels = ["3"] }"#,
+    ),
     (
         "縦長＋2段",
+        "Tall + 2 rows",
         r#"{ height = 1, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }] }"#,
     ),
     (
         "2段＋縦長",
+        "2 rows + tall",
         r#"{ height = 1, panels = [{ rows = [{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }] }, "3"] }"#,
     ),
-    ("2×2（4コマ）", r#"{ height = 1, panels = ["1", "2"] }, { height = 1, panels = ["3", "4"] }"#),
+    ("2×2（4コマ）", "2 x 2 (4 panels)", r#"{ height = 1, panels = ["1", "2"] }, { height = 1, panels = ["3", "4"] }"#),
     (
         "1-2-1（中段2コマ）",
+        "1-2-1 (2 in the middle)",
         r#"{ height = 2, panels = ["1"] }, { height = 2, panels = ["2", "3"], widths = [3, 2] }, { height = 2, panels = ["4"] }"#,
     ),
     (
         "斜め4コマ",
+        "4 slanted panels",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2], lean = [12], slant = 14 }, { height = 1, panels = ["3", "4"], widths = [2, 3], lean = [12] }"#,
     ),
     (
         "縦長＋3段",
+        "Tall + 3 rows",
         r#"{ height = 1, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }, { height = 1, panels = ["4"] }] }] }"#,
     ),
     (
         "上（縦長＋2段）＋下大",
+        "(Tall + 2 rows) + large bottom",
         r#"{ height = 3, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }], widths = [2, 3] }, { height = 2, panels = ["4"] }"#,
     ),
     (
         "上大＋下（2段＋縦長）",
+        "Large top + (2 rows + tall)",
         r#"{ height = 2, panels = ["1"] }, { height = 3, panels = [{ rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }, "4"], widths = [3, 2] }"#,
     ),
     (
         "縦4コマ",
+        "4 rows",
         r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }, { height = 1, panels = ["4"] }"#,
     ),
     (
+        "2-1-2",
         "2-1-2",
         r#"{ height = 2, panels = ["1", "2"], widths = [3, 2] }, { height = 2, panels = ["3"] }, { height = 2, panels = ["4", "5"], widths = [2, 3] }"#,
     ),
     (
         "上大＋下2×2",
+        "Large top + 2 x 2",
         r#"{ height = 3, panels = ["1"], slant = 8 }, { height = 2, panels = ["2", "3"], widths = [2, 3] }, { height = 2, panels = ["4", "5"], widths = [3, 2] }"#,
     ),
     (
         "上2×2＋下大",
+        "2 x 2 + large bottom",
         r#"{ height = 2, panels = ["1", "2"], widths = [3, 2] }, { height = 2, panels = ["3", "4"], widths = [2, 3], slant = 8 }, { height = 3, panels = ["5"] }"#,
     ),
     (
         "上（縦長＋2段）＋下2コマ",
+        "(Tall + 2 rows) + 2",
         r#"{ height = 3, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }], widths = [2, 3] }, { height = 2, panels = ["4", "5"], widths = [3, 2] }"#,
     ),
     (
         "上2コマ＋下（2段＋縦長）",
+        "2 + (2 rows + tall)",
         r#"{ height = 2, panels = ["1", "2"], widths = [2, 3] }, { height = 3, panels = [{ rows = [{ height = 1, panels = ["3"] }, { height = 1, panels = ["4"] }] }, "5"], widths = [3, 2] }"#,
     ),
     (
         "2×3（6コマ）",
+        "2 x 3 (6 panels)",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2] }, { height = 1, panels = ["3", "4"], widths = [2, 3] }, { height = 1, panels = ["5", "6"], widths = [3, 2] }"#,
     ),
     (
+        "1-2-3",
         "1-2-3",
         r#"{ height = 3, panels = ["1"] }, { height = 2, panels = ["2", "3"], widths = [3, 2] }, { height = 2, panels = ["4", "5", "6"] }"#,
     ),
     (
         "2-3-1",
+        "2-3-1",
         r#"{ height = 2, panels = ["1", "2"], widths = [2, 3] }, { height = 2, panels = ["3", "4", "5"] }, { height = 3, panels = ["6"] }"#,
     ),
     (
         "上（縦長＋2段）＋下3コマ",
+        "(Tall + 2 rows) + 3",
         r#"{ height = 3, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }], widths = [2, 3] }, { height = 2, panels = ["4", "5", "6"] }"#,
     ),
     (
+        "2-3-2",
         "2-3-2",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2] }, { height = 1, panels = ["3", "4", "5"] }, { height = 1, panels = ["6", "7"], widths = [2, 3] }"#,
     ),
     (
         "上2＋中（縦長＋2段）＋下2",
+        "2 + (tall + 2 rows) + 2",
         r#"{ height = 2, panels = ["1", "2"], widths = [3, 2] }, { height = 3, panels = ["3", { rows = [{ height = 1, panels = ["4"] }, { height = 1, panels = ["5"] }] }], widths = [2, 3] }, { height = 2, panels = ["6", "7"], widths = [3, 2] }"#,
     ),
     (
         "2×4（8コマ）",
+        "2 x 4 (8 panels)",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2] }, { height = 1, panels = ["3", "4"], widths = [2, 3] }, { height = 1, panels = ["5", "6"], widths = [3, 2] }, { height = 1, panels = ["7", "8"], widths = [2, 3] }"#,
     ),
 ];
@@ -103,6 +137,8 @@ const ALL: [(&str, &str); 28] = [
 /// コマ割りのひな形
 #[derive(Debug, Clone)]
 pub struct Template {
+    /// 言葉によらない名前
+    key: &'static str,
     pub name: &'static str,
     /// コマの数
     pub count: usize,
@@ -112,11 +148,11 @@ pub struct Template {
 /// 全部のひな形。コマの少ないものから並べる
 pub fn all() -> Vec<Template> {
     ALL.iter()
-        .filter_map(|(name, rows)| {
+        .filter_map(|&(key, en, rows)| {
             let page: Value = toml::from_str(&format!("rows = [{rows}]")).ok()?;
             let rows = page["rows"].clone();
             let count = parse(&rows)?.iter().flat_map(Row::ids).count();
-            Some(Template { name, count, rows })
+            Some(Template { key, name: if english() { en } else { key }, count, rows })
         })
         .collect()
 }
@@ -124,12 +160,13 @@ pub fn all() -> Vec<Template> {
 /// `count` 個のコマのある、新しいページの原稿
 pub fn new_page(count: usize) -> Result<String> {
     /// コマの数ごとに、どの場面にも合わせやすいもの
+    // 訳さない：ひな形を探すための名前
     const PLAIN: [&str; 8] =
         ["1枚絵", "上下2分割", "上大＋下2コマ", "1-2-1（中段2コマ）", "2-1-2", "2×3（6コマ）", "2-3-2", "2×4（8コマ）"];
     let count = count.max(1);
     let ids: Vec<_> = (1..=count).map(|n| format!("p{n}")).collect();
     let name = PLAIN.get(count - 1);
-    let rows = match all().iter().find(|t| Some(&t.name) == name) {
+    let rows = match all().iter().find(|t| Some(&t.key) == name) {
         Some(template) => template.rows(&ids),
         None => ids.chunks(2).map(|two| json!({ "height": 1, "panels": two })).collect(),
     };

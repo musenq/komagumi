@@ -453,8 +453,11 @@ fn unreadable(panel: &str, relative: &Path, reason: &str) -> Diagnostic {
     Diagnostic::new(
         Rule::ImageUnreadable,
         panel,
-        format!("画像 {} を読み込めません（{reason}）", relative.display()),
-        "作品フォルダからの相対パスと画像形式（PNG・JPEG・WebP）を確認してください",
+        trf!("画像 {} を読み込めません（{reason}）", "Cannot load the image {} ({reason})", relative.display()),
+        tr!(
+            "作品フォルダからの相対パスと画像形式（PNG・JPEG・WebP）を確認してください",
+            "Check the path relative to the project folder and the image format (PNG, JPEG, or WebP)"
+        ),
     )
 }
 
@@ -469,8 +472,15 @@ fn find_image(
         return Err(Box::new(Diagnostic::new(
             Rule::ImageUnreadable,
             panel,
-            format!("画像 {} は作品フォルダの外にあります", relative.display()),
-            "画像を作品フォルダ内にコピーし、そこからの相対パスを指定してください",
+            trf!(
+                "画像 {} は作品フォルダの外にあります",
+                "The image {} is outside the project folder",
+                relative.display()
+            ),
+            tr!(
+                "画像を作品フォルダ内にコピーし、そこからの相対パスを指定してください",
+                "Copy the image into the project folder and write its path relative to that folder"
+            ),
         )));
     }
     let path = project.root.join(relative);
