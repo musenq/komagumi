@@ -141,6 +141,10 @@ impl Work {
             return;
         };
         let base = base.clone();
+        if self.edition.is_some() && edition::refuses(&act, &base) {
+            self.notice = Some(edition::refusal());
+            return;
+        }
         let (mut told, mut several) = (None, vec![]);
         let (edits, added) = match &act {
             Act::Set(id, values) => {
@@ -268,6 +272,11 @@ impl Work {
                 self.picked = act_target(&act).map(|id| (page, id.to_owned()));
             }
             self.told = told;
+            if matches!(&act, Act::Set(_, values) if values[0].0 == "only") {
+                // 見ている版から消えることがある
+                self.editing = None;
+                self.picked = None;
+            }
             if matches!(act, Act::Many(_, Many::Remove)) {
                 self.editing = None;
                 self.group.1.clear();
@@ -768,6 +777,10 @@ impl Work {
     pub(super) fn take_images(&mut self, ctx: &egui::Context, files: &[PathBuf]) {
         self.notice = None;
         self.told = None;
+        if self.edition.is_some() {
+            self.notice = Some(edition::refusal());
+            return;
+        }
         let (mut added, mut copied) = (vec![], vec![]);
         for file in files {
             match making::add_image(&self.root, file) {

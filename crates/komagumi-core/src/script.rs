@@ -329,7 +329,7 @@ pub fn assign(lines: &[Line], pages: &[&Page], replace: bool) -> Vec<Option<Spot
     let mut used: Vec<(u32, &str)> = vec![];
     let usable = |b: &&Balloon| {
         // 題名と描き文字は、セリフで書き換えない
-        (is_blank(&b.text) || replace && b.shape != Shape::None)
+        (is_blank(b.words()) || replace && b.shape != Shape::None)
             && pages.iter().any(|p| p.panels.iter().any(|p| p.id == b.panel))
     };
     let page_of = |line: &Line| match line.page {

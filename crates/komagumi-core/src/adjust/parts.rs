@@ -30,8 +30,12 @@ pub struct Added {
 impl Sheet {
     /// まだ使っていないID
     pub(super) fn new_id(&self, prefix: &str) -> String {
-        let used = |id: &str| self.panel(id).is_some() || self.balloon(id).is_some();
-        (1..).map(|n| format!("{prefix}{n}")).find(|id| !used(id)).unwrap_or_default()
+        (1..).map(|n| format!("{prefix}{n}")).find(|id| !self.used(id)).unwrap_or_default()
+    }
+
+    /// もう使っているIDか。この言葉の版には出していないフキダシも数える
+    pub(super) fn used(&self, id: &str) -> bool {
+        self.panel(id).is_some() || self.balloon(id).is_some() || self.page.unseen.iter().any(|b| b.id == id)
     }
 
     /// 段の中の、コマのある所

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -45,6 +46,45 @@ pub struct Book {
     /// 書体スタイル。フキダシの `style` で名前を指定する。`normal` は、書かなくても使える
     #[serde(default)]
     pub styles: BTreeMap<String, Style>,
+    /// 日本語の作品の英語版。題名と書体など、日本語版と違う所だけを書く。セリフは、ページのフキダシの `en` に書く
+    pub en: Option<BookEdition>,
+    /// 英語版として開いているときの、もとの作品
+    #[serde(skip)]
+    pub original: Option<Arc<Book>>,
+}
+
+/// 英語版の、作品全体の設定。省略した項目は、日本語版と同じ
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BookEdition {
+    /// 英語版の作品名
+    pub title: Option<String>,
+    /// 英語版の作者の名前
+    pub authors: Option<Vec<String>>,
+    /// 英語版の電子書籍の表紙の絵
+    pub cover: Option<PathBuf>,
+    /// 英語版の文字。`[en.styles.normal]` のように、日本語版のスタイルの名前で書く。色や線は日本語版と同じになる
+    #[serde(default)]
+    pub styles: BTreeMap<String, StyleEdition>,
+}
+
+/// 英語版の書体スタイル。省略すると、日本語版のスタイルから決める
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StyleEdition {
+    /// 書体。省略すると、日本語版が gothic なら bangers、ほかは comic
+    pub font: Option<String>,
+    /// 文字の大きさ（級）。省略すると、日本語版の0.7倍。12級より小さくはしない
+    pub size: Option<f32>,
+    /// 行送り。省略すると1.15
+    pub line_height: Option<f32>,
+    /// 字間に足す長さ（文字の大きさに対する割合）。省略すると0
+    #[schemars(range(min = -0.5, max = 3.0))]
+    pub letter_spacing: Option<f32>,
+    /// 英字を全部大文字で出す。省略すると `true`
+    pub uppercase: Option<bool>,
+    /// `**言葉**` と書いて強調した所の書体や大きさ。省略すると斜体
+    pub emphasis: Option<FacePart>,
 }
 
 /// 作品の言葉
@@ -375,7 +415,7 @@ impl From<Color> for TextColor {
 }
 
 /// 一部の文字だけに使う書体
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FacePart {
     /// 省略するとスタイルの `font`
@@ -425,6 +465,9 @@ pub struct Page {
     /// `pages/` のファイル名の番号。ページ番号を入れるのに使う。分からなければ0
     #[serde(skip)]
     pub number: u32,
+    /// この言葉の版には出さないフキダシ
+    #[serde(skip)]
+    pub unseen: Vec<Balloon>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -446,6 +489,16 @@ pub struct Layout {
     pub page_number: bool,
     /// このページから始まる話や章の名前。電子書籍の目次に入る
     pub chapter: Option<String>,
+    /// 英語版だけの違い
+    pub en: Option<LayoutEdition>,
+}
+
+/// 英語版の、ページごとの設定。コマ割りは日本語版と同じ
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutEdition {
+    /// 英語版の、話や章の名前
+    pub chapter: Option<String>,
 }
 
 impl Default for Layout {
@@ -457,6 +510,7 @@ impl Default for Layout {
             gutter: PageGutter::default(),
             page_number: true,
             chapter: None,
+            en: None,
         }
     }
 }
@@ -740,6 +794,52 @@ pub struct Balloon {
     pub angle: f32,
     /// セリフ。改行した所で行が変わる。ルビは `｜漢字《かんじ》`、強調は `**言葉**`
     pub text: String,
+    /// この言葉の版だけに出す。省略すると、日本語版と英語版の両方に出す
+    pub only: Option<Language>,
+    /// 英語版のセリフと、日本語版と違う所
+    pub en: Option<BalloonEdition>,
+    /// 英語版で開いているときの、もとのセリフ。英語版だけのフキダシにはない
+    #[serde(skip)]
+    pub original: Option<String>,
+    /// 英語版で開いているのに、英語のセリフがまだない。もとの言葉のまま組む
+    #[serde(skip)]
+    pub untranslated: bool,
+}
+
+/// 英語版のフキダシ。省略した項目は、日本語版と同じ
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BalloonEdition {
+    /// 英語のセリフ
+    pub text: Option<String>,
+    /// 中心の位置。基準にするコマは日本語版と同じ
+    pub at: Option<[f32; 2]>,
+    /// 大きさ [幅, 高さ]（mm）。省略すると、日本語版に `size` があっても、英語のセリフの量から決める
+    pub size: Option<[f32; 2]>,
+    /// 位置の基準にするコマのID
+    pub panel: Option<String>,
+    /// フキダシの形
+    pub shape: Option<Shape>,
+    /// 書体スタイルの名前
+    pub style: Option<String>,
+    /// しっぽの先。`""` と書くと、日本語版にしっぽがあっても付けない
+    pub tail_to: Option<TailTo>,
+    /// しっぽの先と `keepout` の間（mm）
+    #[schemars(range(min = 0.0, max = 30.0))]
+    pub tail_gap: Option<f32>,
+    /// つなぐ相手のフキダシのID。`""` と書くと、日本語版でつないでいてもつながない
+    pub connect_to: Option<String>,
+    /// コマの枠の中だけに描く
+    pub clip: Option<bool>,
+    /// 文字の倍率
+    pub font_scale: Option<f32>,
+    /// 1行の文字数の上限。0で自動の改行をやめる。省略すると、フキダシの形に合わせて折る
+    pub wrap: Option<u32>,
+    /// 横書きにする。省略すると横書き
+    pub horizontal: Option<bool>,
+    /// 文字を回す角度（度）。`shape = "none"` のときだけ使える
+    #[schemars(range(min = -180.0, max = 180.0))]
+    pub angle: Option<f32>,
 }
 
 /// しっぽの先の書き方
@@ -824,6 +924,21 @@ impl Project {
         }
         let book = parse_book(&read(&path)?, &path.display().to_string())?;
         Ok(Self { root, book })
+    }
+
+    /// 作品を、`edition` の言葉の版として開く。省略すると、もとの作品のまま
+    pub fn open_as(root: impl Into<PathBuf>, edition: Option<Language>) -> Result<Self> {
+        let project = Self::open(root)?;
+        match edition {
+            Some(language) => Ok(Self { book: project.book.edition(language)?, ..project }),
+            None => Ok(project),
+        }
+    }
+
+    /// 書き出し先のフォルダ。英語版は `out/en` に分け、日本語版の絵を置き換えない
+    pub fn out(&self) -> PathBuf {
+        let out = self.root.join("out");
+        self.book.edited().map_or(out.clone(), |language| out.join(language.code()))
     }
 
     pub fn page_path(&self, number: u32) -> PathBuf {
@@ -934,7 +1049,8 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     let english = book.language == Language::En;
     let usual = if english { Direction::Ltr } else { Direction::Rtl };
     book.page.direction = book.page.written_direction.unwrap_or(usual);
-    if let Some(cover) = book.cover.as_ref().filter(|c| !inside(c)) {
+    let covers = book.cover.iter().chain(book.en.iter().filter_map(|en| en.cover.as_ref()));
+    if let Some(cover) = covers.into_iter().find(|c| !inside(c)) {
         let cover = cover.display();
         return Err(invalid(
             path,
@@ -952,6 +1068,35 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     if p.size.iter().any(|v| *v > 1200.0) {
         return Err(invalid(path, "page.size が大きすぎます（単位はmm、上限1200）"));
     }
+    check_styles(&book, path)?;
+    book.styles.entry("normal".into()).or_insert_with(|| match book.language {
+        Language::Ja => Style::plain("antique", 20.0),
+        Language::En => Style { line_height: 1.15, uppercase: true, ..Style::plain("comic", 14.0) },
+    });
+    if let Some(style) = book.page.page_number.as_ref().and_then(PageNumber::setup).and_then(|n| n.style)
+        && !book.styles.contains_key(&style)
+    {
+        return Err(invalid(
+            path,
+            format!("page.page_number: スタイル「{style}」がありません（{}）", known_styles(&book)),
+        ));
+    }
+    if let Some(en) = &book.en {
+        if book.language == Language::En {
+            return Err(invalid(path, "作品の言葉が英語なので、英語版の [en] は要りません。[en] を消してください"));
+        }
+        if let Some(name) = en.styles.keys().find(|name| !book.styles.contains_key(*name)) {
+            return Err(invalid(
+                path,
+                format!("en.styles.{name}: スタイル「{name}」がありません（{}）", known_styles(&book)),
+            ));
+        }
+        check_styles(&book.edition(Language::En)?, &format!("{path} の [en]"))?;
+    }
+    Ok(book)
+}
+
+fn check_styles(book: &Book, path: &str) -> Result<()> {
     for (name, s) in &book.styles {
         if !(s.size.is_finite() && s.size > 0.0 && s.line_height.is_finite() && s.line_height > 0.0) {
             return Err(invalid(path, format!("styles.{name}: size と line_height は正の数にしてください")));
@@ -999,19 +1144,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         }
         taken.push((shape, name));
     }
-    book.styles.entry("normal".into()).or_insert_with(|| match book.language {
-        Language::Ja => Style::plain("antique", 20.0),
-        Language::En => Style { line_height: 1.15, uppercase: true, ..Style::plain("comic", 14.0) },
-    });
-    if let Some(style) = book.page.page_number.as_ref().and_then(PageNumber::setup).and_then(|n| n.style)
-        && !book.styles.contains_key(&style)
-    {
-        return Err(invalid(
-            path,
-            format!("page.page_number: スタイル「{style}」がありません（{}）", known_styles(&book)),
-        ));
-    }
-    Ok(book)
+    Ok(())
 }
 
 fn known_styles(book: &Book) -> String {
@@ -1143,11 +1276,12 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     })?;
     check_schema(page.schema, path)?;
 
+    crate::edition::translate(&mut page, book);
     for b in page.balloons.iter_mut().filter(|b| b.style.is_empty()) {
         (b.style, b.style_by_shape) = (book.style_for(b.shape).into(), true);
     }
     for b in &mut page.balloons {
-        b.horizontal = b.written_horizontal.unwrap_or(book.language == Language::En);
+        b.horizontal = b.written_horizontal.unwrap_or(book.of(b).language == Language::En);
     }
 
     let mut ids = HashSet::new();
@@ -1297,6 +1431,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             return Err(invalid(path, format!("フキダシ「{}」: size と font_scale は正の数にしてください", b.id)));
         }
     }
+    crate::edition::hide(&mut page, book);
     Ok(page)
 }
 

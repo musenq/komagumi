@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{Edit, apply_to_page};
-use komagumi_core::manuscript::parse_book;
+use komagumi_core::manuscript::{Language, parse_book};
 use komagumi_core::scene::Item;
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Project, Scene, arrange, compose};
@@ -847,4 +847,32 @@ fn a_cutout_made_from_the_same_picture_lies_exactly_on_it() {
         let (a, b) = (image.to_page(at), cutout.fit.to_page(at));
         assert!((a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01, "{a:?} {b:?}");
     }
+}
+
+#[test]
+fn a_line_without_english_is_reported_in_the_edition() {
+    let work = Work::new("untranslated");
+    let source = page("", &balloon("b1", [0.5, 0.3], "text = \"はい\""));
+    assert_eq!(work.check(&source), [], "日本語版には出さない");
+    let english = work.project().edition(Language::En).unwrap();
+    let check = |source: &str| arrange(&english, &english.parse_page(1, source).unwrap()).unwrap().diagnostics;
+    let found = check(&source);
+    assert_eq!(found.iter().map(|d| (d.rule, d.target.as_str())).collect::<Vec<_>>(), [(Rule::Untranslated, "p1/b1")]);
+    // 示した直し方のどちらでも直り、日本語版は変わらない
+    for (key, value) in [("text", "Yes."), ("only", "ja")] {
+        assert!(found[0].hint.contains(key), "{}", found[0].hint);
+        let edit = Edit::Set { target: "b1".into(), values: [(key.to_owned(), value.into())].into_iter().collect() };
+        let edited = apply_to_page(&english, 1, &source, &[edit]).unwrap();
+        assert_eq!(check(&edited), [], "{edited}");
+        assert_eq!(work.project().parse_page(1, &edited).unwrap().balloons[0].text, "はい");
+    }
+
+    // 位置の直し方も、英語版だけを動かす
+    let source = page("", &balloon("b1", [0.5, 0.3], "text = \"はい\"\nen = { text = \"Yes.\", at = [-0.08, 0.3] }"));
+    assert_eq!(work.check(&source), []);
+    let found = check(&source);
+    assert!(!found.is_empty() && !found[0].fixes.is_empty(), "{found:#?}");
+    let edited = apply_to_page(&english, 1, &source, &found[0].fixes[..1]).unwrap();
+    assert!(check(&edited).len() < found.len(), "{edited}");
+    assert_eq!(work.project().parse_page(1, &edited).unwrap().balloons[0].at, [0.5, 0.3]);
 }

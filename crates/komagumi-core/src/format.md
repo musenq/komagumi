@@ -8,7 +8,7 @@ my-manga/
 ├── fonts.lock        使ったフォントの記録（書き出すと自動でできる）
 ├── pages/001.toml    1ページ1ファイル
 ├── assets/           イラスト（PNG、JPEG、WebP）
-└── out/              書き出し先
+└── out/              書き出し先（英語版は out/en/）
 ```
 
 ## komagumi.toml
@@ -236,6 +236,52 @@ shapes = ["burst", "none"]
 - `wrap` は、語を数えずに、空白も入れた文字数で書く
 - 先に話す人を左に置く。`at` の横の値が小さいほうを先に読む
 
+### 日本語の作品の英語版
+
+日本語の作品は、絵とコマ割りをそのままにして、英語版も作れる。`komagumi.toml` に `[en]`、フキダシに `en` を足し、**英語版で違う所だけ**を書く。日本語版は変わらない。
+
+```toml
+[en]                     # komagumi.toml。英語の作品（language = "en"）には書けない
+title = "Melon Bread"    # authors、cover も書ける。省略した項目は日本語版と同じ
+
+[en.styles.normal]       # 日本語版のスタイルの名前で書く。省略できる
+size = 15
+```
+
+```toml
+[[balloon]]              # pages/001.toml
+id = "b1"
+panel = "p1"
+at = [0.78, 0.40]
+text = "やっと買えた〜!"
+en = { text = "I **finally** got one!", at = [0.80, 0.35] }
+
+[[balloon]]
+id = "b2"
+panel = "p1"
+at = [0.20, 0.80]
+shape = "none"
+text = "コソ…"
+only = "ja"              # 日本語版だけに出す。"en" なら英語版だけに出す
+```
+
+- `en` に書けるのは `text`、`at`、`size`、`panel`、`shape`、`style`、`tail_to`、`tail_gap`、`connect_to`、`clip`、`font_scale`、`wrap`、`horizontal`、`angle`。省略した項目は日本語版と同じになる。ただし `size`、`wrap`、`horizontal` は日本語のセリフに合わせた値なので使わず、自動で決め直す
+- 英語版だけ、しっぽやつなぎをなくすときは、`tail_to = ""`、`connect_to = ""` と書く
+- `en` に `text` がないフキダシは、日本語のまま出て、`untranslated` の注意になる
+- 読む向きは日本語版のまま（縦書きの本なら、英語版も右から左へ読む）。コマ割り、絵、紙、読む順も共通
+- 書体は、日本語版のスタイルから自動で決まる。`gothic` は `bangers`、ほかは `comic`。大きさは0.7倍（12級より小さくはしない）、行送りは1.15、英字は大文字。色と線は日本語版と同じ。変えるときだけ、`[en.styles.名前]` に `font`、`size`、`line_height`、`letter_spacing`、`uppercase`、`emphasis` を書く
+- 話の名前は、ページの `[layout]` に `en = { chapter = "Chapter 1" }` と書く
+- セリフの書き方は、上の「英語の作品」と同じ
+
+読む、直す、調べる、書き出すコマンドは、`--edition en` を付けると英語版を扱う（MCPでは、各ツールの `edition: "en"`）。**英語版として編集すると、ふつうの編集命令が自動で `en` に書かれる**ので、`en` を自分で書かなくてよい。
+
+1. `komagumi --edition en lines` で、もとのセリフ（`original`）と、まだ訳していないもの（`text` が空）を読む
+2. `komagumi --edition en show 1 --json` で版を読み、`{ "op": "set", "target": "b1", "text": "I **finally** got one!" }` のような編集を `komagumi --edition en apply 1 edits.json` で適用する
+3. `komagumi --edition en check` と `komagumi --edition en render` で、英語版の仕上がりを確かめる。位置を直すときも `--edition en` を付けると、日本語版は動かない
+4. `komagumi --edition en export` で書き出す。`out/en/` に入るので、日本語版の絵は置き換わらない
+
+英語版として足したフキダシは `only = "en"`、消したフキダシは `only = "ja"` になる。コマと絵と `[layout]`（`chapter` のほか）は共通なので、英語版としては変えられない。読む順を変えると、日本語版の順番も変わる。
+
 ## pages/001.toml
 
 ```toml
@@ -317,6 +363,7 @@ rows = [
 | `background_color` | このページだけの紙の色。回想のページを `"#1e242c"` にするなど | `komagumi.toml` の値 |
 | `chapter` | このページから始まる話や章の名前。電子書籍の目次に入る。続きのページには書かない | なし |
 | `page_number` | `false` で、このページの番号を消す | `true` |
+| `en` | 英語版の `chapter`。`{ chapter = "Chapter 1" }` | 日本語版と同じ |
 
 ### [[panel]]
 
@@ -413,6 +460,8 @@ cutout = { image = "assets/boy.png", edges = ["top"], at = [0.3, 0.5], height = 
 | `font_scale` | 文字の倍率 | `1` |
 | `wrap` | 1行の字数の上限。`0` で自動の改行をやめる | 自動 |
 | `horizontal` | `true` で横書きにする。行は中央にそろう | `false`。英語の作品では `true` |
+| `en` | 英語版のセリフと、英語版だけで変える項目（上の「日本語の作品の英語版」を参照） | 日本語のまま出す |
+| `only` | `"ja"` か `"en"` で、その版だけに出す | 両方の版に出す |
 | `angle` | 文字を回す角度（度）。正の値で時計回り。`shape = "none"` のときだけ使える | `0` |
 
 ### 位置の決め方
@@ -600,6 +649,7 @@ text = "駅前に新しいお店ができたの"
 | `keepout-fold` | 見開きの絵で、谷間から5mm以内にある `keepout`。本では綴じ目に入って見えにくい | 印刷用の注意 |
 | `text-in-margin` | 余白にはみ出したセリフ。裁ち落としや綴じ目に近い | 印刷用の注意 |
 | `page-count` | 4の倍数でないページ数 | 印刷用の注意 |
+| `untranslated` | 英語版として調べたとき、英語のセリフがまだないフキダシ | 注意 |
 | `font-changed` | `fonts.lock` の記録と違うフォント。このままでよければ `komagumi lock` | 注意 |
 
 ## 編集命令
@@ -674,12 +724,15 @@ text = "駅前に新しいお店ができたの"
     { "op": "set", "target": "book", "title": "作品名", "authors": ["作者の名前"], "cover": "assets/cover.png" },
     { "op": "set", "target": "page", "size": [128, 182], "bleed": null },
     { "op": "set", "target": "styles.sfx", "font": "gothic", "size": 44, "outline": 0.8 },
+    { "op": "set", "target": "en", "title": "My Comic" },
+    { "op": "set", "target": "en.styles.normal", "size": 15 },
     { "op": "remove", "target": "styles.old" }
   ]
 }
 ```
 
 - ない書体スタイルを `set` すると、新しく作る
+- `en` は英語版の題名などで、`en.styles.名前` は英語版の書体。`remove` で `en.styles.名前` を消すと、自動で決めた値に戻る
 - 使っているスタイルを消すなど、どれかのページが読めなくなる編集は拒否する
 - 作品フォルダの外の書体は、編集命令では指定できない。使うときは人が `komagumi.toml` に直接書く
 - 全ページに効くので、適用したら `komagumi check` で全ページを検査する

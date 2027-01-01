@@ -275,7 +275,7 @@ impl Work {
             Form::Pdf => Kind::Pdf { lossless: c.lossless },
             Form::Epub => Kind::Epub { height: c.height, lossless: c.lossless },
         };
-        let out = self.root.join("out");
+        let out = self.out();
         let mut how = match c.recipient {
             Some(to) => Export::to(to, &out),
             None => Export::new(kind, if c.numbers && c.form != Form::Epub { out.join("print") } else { out }),
@@ -311,14 +311,14 @@ impl Work {
         let (sender, news) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         self.exporting = Some(Progress::Working { done: 0, total: pages.len(), news, stop: stop.clone() });
-        let (root, ctx) = (self.root.clone(), ctx.clone());
+        let (root, edition, ctx) = (self.root.clone(), self.edition, ctx.clone());
         std::thread::spawn(move || {
             let tell = |news| {
                 // 作品を閉じていれば、受け取る相手がいない
                 let _ = sender.send(news);
                 ctx.request_repaint();
             };
-            let done = Project::open(root).map_err(|e| e.to_string()).and_then(|project| {
+            let done = Project::open_as(root, edition).map_err(|e| e.to_string()).and_then(|project| {
                 let step = |done| {
                     tell(News::Step(done));
                     !stop.load(Ordering::Relaxed)
@@ -357,7 +357,8 @@ impl Work {
         let (mut start, mut close) = (false, false);
         let shown = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
             ui.set_width(460.0);
-            ui.label(RichText::new("作品を書き出す").strong().size(18.0));
+            let name = if self.edition.is_some() { "英語版を書き出す" } else { "作品を書き出す" };
+            ui.label(RichText::new(name).strong().size(18.0));
             ui.add_space(8.0);
             match &self.exporting {
                 Some(Progress::Working { done, total, stop, .. }) => {

@@ -125,8 +125,7 @@ impl Sheet {
         let mut names: Vec<(String, String)> = vec![];
         for b in &copied.balloons {
             let old = text(b, "id")?;
-            let used =
-                |id: &str| self.panel(id).is_some() || self.balloon(id).is_some() || names.iter().any(|n| n.1 == id);
+            let used = |id: &str| self.used(id) || names.iter().any(|n| n.1 == id);
             // ほかのページへ貼るときは、できるだけ同じ名前にする
             let new = if used(&old) { (1..).map(|n| format!("b{n}")).find(|id| !used(id))? } else { old.clone() };
             names.push((old, new));
@@ -140,6 +139,10 @@ impl Sheet {
             values.insert("id".into(), json!(id));
             values.insert("panel".into(), json!(home));
             values.insert("at".into(), pair(frame.ratio(center)));
+            // 英語版だけの位置や相手は、もとのコマに合わせたもの
+            if let Some(en) = values.get_mut("en").and_then(Value::as_object_mut) {
+                ["at", "panel", "tail_to", "connect_to"].iter().for_each(|key| _ = en.remove(*key));
+            }
             if let Some(to) = b.get("connect_to").and_then(Value::as_str) {
                 // 相手も一緒にコピーしたときだけ、つないだままにする
                 match names.iter().find(|n| n.0 == to) {

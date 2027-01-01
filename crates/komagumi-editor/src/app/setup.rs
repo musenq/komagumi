@@ -16,6 +16,7 @@ use crate::look::{self, SHAPES, section, tool};
 use crate::setting::{self, Setting, style_target};
 
 const NORMAL: &str = "normal";
+const CAPITAL: &str = "英語のコミックの書き方です。原稿は、ふつうに大文字と小文字で書けます";
 
 /// よく使う紙の大きさ（縦に使うとき）
 const PAPERS: [(&str, [f32; 2]); 9] = [
@@ -44,7 +45,7 @@ pub(super) struct Settings {
     faces: bool,
     /// 直している書体スタイル
     style: String,
-    /// 書きかけの作品名
+    /// 書きかけの作品名。英語版を見ているときは、英語版の名前
     title: Option<String>,
     /// 書きかけの作者。「、」で区切る
     authors: Option<String>,
@@ -85,16 +86,28 @@ impl Settings {
 
 /// 紙とコマの欄で、決まったこと
 #[derive(Default)]
-struct Paper {
+pub(super) struct Paper {
     /// 作品名か作者を書き終えた
-    named: bool,
+    pub named: bool,
     /// 表紙を選ぶなら `true`、使わなくするなら `false`
-    cover: Option<bool>,
+    pub cover: Option<bool>,
+    /// 英語版を作る
+    pub edition: bool,
 }
 
-/// `komagumi.toml` の一番上の項目を変える
-fn book_change(setting: &Setting, path: &'static str, value: Value) -> setting::Change {
-    setting::Change::Set { target: "book".into(), path, was: setting.value("book", path), value }
+/// 作品名や作者の項目を変える。英語版を見ているときは、英語版のもの
+fn book_change(setting: &Setting, edition: Option<Language>, path: &'static str, value: Value) -> setting::Change {
+    let target = edition.map_or("book", |l| l.code()).to_owned();
+    setting::Change::Set { was: setting.value(&target, path), target, path, value }
+}
+
+/// 今の作品名と作者。英語版で決めていなければ空
+pub(super) fn names(setting: &Setting, edition: Option<Language>) -> (String, Vec<String>) {
+    match (edition, &setting.book.en) {
+        (None, _) => (setting.book.title.clone(), setting.book.authors.clone()),
+        (Some(_), Some(en)) => (en.title.clone().unwrap_or_default(), en.authors.clone().unwrap_or_default()),
+        (Some(_), None) => Default::default(),
+    }
 }
 
 /// 「、」などで区切った名前
@@ -103,9 +116,9 @@ fn names_in(text: &str) -> Vec<String> {
 }
 
 /// 1つの表の項目を並べる欄
-struct Form<'a> {
-    setting: &'a Setting,
-    target: String,
+pub(super) struct Form<'a> {
+    pub setting: &'a Setting,
+    pub target: String,
     held: &'a mut Option<Held>,
     /// 書体のファイルを選ぶ項目
     choose: Option<&'static str>,
@@ -131,7 +144,7 @@ impl Form<'_> {
         self.held.as_ref().filter(|h| h.target == self.target && h.path == path).map(|h| &h.value)
     }
 
-    fn hold(&mut self, path: &'static str, value: Value) {
+    pub(super) fn hold(&mut self, path: &'static str, value: Value) {
         // 動かし始めたときの値と比べて、その間のAIの変更に気づけるようにする
         let was = match &self.held {
             Some(h) if h.target == self.target && h.path == path => h.was.clone(),
@@ -153,7 +166,7 @@ impl Form<'_> {
     }
 
     /// 名前と数の1行
-    fn number(
+    pub(super) fn number(
         &mut self,
         ui: &mut egui::Ui,
         path: &'static str,
@@ -171,7 +184,14 @@ impl Form<'_> {
     }
 
     /// 割合を%で決める1行
-    fn percent(&mut self, ui: &mut egui::Ui, path: &'static str, name: &str, now: f32, [from, to]: [f32; 2]) {
+    pub(super) fn percent(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &'static str,
+        name: &str,
+        now: f32,
+        [from, to]: [f32; 2],
+    ) {
         let mut value = self.held(path).and_then(Value::as_f64).map_or(now, |v| v as f32) * 100.0;
         ui.label(name);
         if self.drag(ui, &mut value, from * 100.0..=to * 100.0, 1.0, "%") {
@@ -285,7 +305,14 @@ impl Form<'_> {
     }
 
     /// 書体を選ぶ1行。`same` は、書かないときの名前
-    fn face(&mut self, ui: &mut egui::Ui, path: &'static str, name: &str, now: Option<&str>, same: Option<&str>) {
+    pub(super) fn face(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &'static str,
+        name: &str,
+        now: Option<&str>,
+        same: Option<&str>,
+    ) {
         ui.label(name);
         let called = |spec: &str| {
             let builtin = BUILTIN.iter().find(|b| b.0 == spec).map(|b| b.1.to_owned());
@@ -303,8 +330,10 @@ impl Form<'_> {
             {
                 self.hold(path, Value::Null);
             }
-            let others = self.setting.book.styles.values().map(|s| s.font.as_str()).filter(|f| !font::is_builtin(f));
-            let mut others: Vec<_> = others.collect();
+            let book = &self.setting.book;
+            let english = book.en.iter().flat_map(|en| en.styles.values()).filter_map(|s| s.font.as_deref());
+            let used = book.styles.values().map(|s| s.font.as_str()).chain(english);
+            let mut others: Vec<_> = used.filter(|f| !font::is_builtin(f)).collect();
             others.sort_unstable();
             others.dedup();
             for spec in BUILTIN.iter().map(|b| b.0).chain(others) {
@@ -329,7 +358,7 @@ pub(super) fn swatch(ui: &mut egui::Ui, color: &mut [u8; 3]) -> egui::Response {
     response
 }
 
-fn grid(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn grid(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(name).num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, add);
 }
 
@@ -355,12 +384,16 @@ impl Work {
         let (title, authors) = (state.title.take(), state.authors.take());
         let Some(setting) = self.book.as_ref().and_then(|b| b.setting.as_ref()) else { return };
         let mut changes = vec![];
-        if let Some(title) = title.as_deref().map(str::trim).filter(|t| *t != setting.book.title) {
-            changes.push(book_change(setting, "title", json!(title)));
+        let now = names(setting, self.edition);
+        if let Some(title) = title.as_deref().map(str::trim).filter(|t| *t != now.0) {
+            // 英語版の名前を消すと、日本語版と同じになる
+            let same = title.is_empty() && self.edition.is_some();
+            changes.push(book_change(setting, self.edition, "title", if same { Value::Null } else { json!(title) }));
         }
-        if let Some(authors) = authors.map(|a| names_in(&a)).filter(|a| *a != setting.book.authors) {
+        if let Some(authors) = authors.map(|a| names_in(&a)).filter(|a| *a != now.1) {
             changes.push(book_change(
                 setting,
+                self.edition,
                 "authors",
                 if authors.is_empty() { Value::Null } else { json!(authors) },
             ));
@@ -371,17 +404,18 @@ impl Work {
     }
 
     /// 保存し、全部のページを描き直す
-    fn change_setting(&mut self, change: &setting::Change) -> bool {
+    pub(super) fn change_setting(&mut self, change: &setting::Change) -> bool {
         self.told = None;
         let done = setting::save(&self.root, change);
         self.notice = done.as_ref().err().cloned();
         let saved = done.is_ok();
         // 断られたのがAIの変更のためなら、今の値を出す
         if let (Some(book), Ok(now)) = (&mut self.book, done.or_else(|_| Setting::read(&self.root))) {
-            book.title.clone_from(&now.book.title);
+            if let Ok(seen) = self.edition.map_or(Ok(now.book.clone()), |l| now.book.edition(l)) {
+                (book.title, book.language) = (seen.title, seen.language);
+            }
             book.rtl = now.book.page.direction == Direction::Rtl;
             book.styles = now.book.styles.keys().cloned().collect();
-            book.language = now.book.language;
             book.setting = Some(now);
         }
         if saved {
@@ -406,7 +440,8 @@ impl Work {
         let mut close = false;
         ui.horizontal(|ui| {
             ui.label(icon(icons::GEAR).color(PICKED));
-            ui.label(RichText::new("作品の設定").strong());
+            let name = if self.edition.is_some() { "英語版の設定" } else { "作品の設定" };
+            ui.label(RichText::new(name).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = tool(ui, icons::X, "設定を閉じる", true).clicked();
             });
@@ -415,6 +450,7 @@ impl Work {
             self.close_settings();
             return;
         }
+        let made = self.has_edition();
         let Some(mut state) = self.settings.take() else { return };
         // 描いている間に書き換えないよう、借りておいて、あとで戻す
         let Some(setting) = self.book.as_mut().and_then(|b| b.setting.take()) else {
@@ -422,8 +458,9 @@ impl Work {
             self.settings = Some(state);
             return;
         };
+        let paper = if self.edition.is_some() { "作品" } else { "紙とコマ" };
         ui.horizontal(|ui| {
-            for (faces, code, name) in [(false, icons::FILE, "紙とコマ"), (true, icons::TEXT_AA, "書体")] {
+            for (faces, code, name) in [(false, icons::FILE, paper), (true, icons::TEXT_AA, "書体")] {
                 if ui.add(egui::Button::selectable(state.faces == faces, (icon(code), name))).clicked() {
                     state.faces = faces;
                 }
@@ -436,10 +473,16 @@ impl Work {
             if !setting.book.styles.contains_key(&state.style) {
                 state.style = NORMAL.into();
             }
-            change = self.style_list(ui, &mut state, &setting, ime);
-            choose = Self::style_form(&self.root, ui, &mut state, &setting);
+            if let Some(language) = self.edition {
+                (change, choose) = Self::edition_style_form(&self.root, ui, &mut state, &setting, language);
+            } else {
+                change = self.style_list(ui, &mut state, &setting, ime);
+                choose = Self::style_form(&self.root, ui, &mut state, &setting);
+            }
+        } else if let Some(language) = self.edition {
+            done = Self::edition_form(ui, &mut state, &setting, language, ime);
         } else {
-            done = Self::paper_form(ui, &mut state, &setting, ime);
+            done = Self::paper_form(ui, &mut state, &setting, made, ime);
         }
         // つまみを離したら保存する
         if !ui.input(|i| i.pointer.any_down())
@@ -447,15 +490,19 @@ impl Work {
         {
             change = Some(setting::Change::Set { target, path, was, value });
         }
-        let target = style_target(&state.style);
+        let target = style_target(&state.style, self.edition);
         let was = choose.map(|path| (path, setting.value(&target, path)));
-        let cover = done.cover.map(|choose| (choose, book_change(&setting, "cover", Value::Null)));
+        let cover = done.cover.map(|choose| (choose, book_change(&setting, self.edition, "cover", Value::Null)));
         self.settings = Some(state);
         if let Some(book) = &mut self.book {
             book.setting = Some(setting);
         }
         if done.named {
             self.save_title();
+        }
+        if done.edition {
+            self.add_edition(ui.ctx());
+            return;
         }
         let mut copied = false;
         match cover {
@@ -490,7 +537,10 @@ impl Work {
                     state.style = name;
                     state.naming = None;
                 }
-                setting::Change::RemoveStyle { .. } => state.style = NORMAL.into(),
+                // 英語版で決めた値をやめても、スタイルは残る
+                setting::Change::Remove { .. } if self.edition.is_some() => {}
+                setting::Change::Remove { .. } => state.style = NORMAL.into(),
+                setting::Change::AddEdition => {}
                 setting::Change::Set { value, .. } => {
                     self.told = value.as_str().filter(|_| copied).map(|path| kept(&[path.to_owned()]));
                 }
@@ -512,30 +562,14 @@ impl Work {
     }
 
     /// 紙とコマの設定
-    fn paper_form(ui: &mut egui::Ui, state: &mut Settings, setting: &Setting, ime: &mut Ime) -> Paper {
+    fn paper_form(ui: &mut egui::Ui, state: &mut Settings, setting: &Setting, made: bool, ime: &mut Ime) -> Paper {
         let page = &setting.book.page;
         section(ui, icons::BOOK_OPEN, "作品");
         ui.label("作品の名前").on_hover_text("PDFと電子書籍の題名になります。作品のフォルダの名前は変わりません");
-        let id = egui::Id::unique("title of the work");
-        let mut title = state.title.clone().unwrap_or_else(|| setting.book.title.clone());
-        let field = egui::TextEdit::singleline(&mut title).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
-        let field = ui.add(field);
-        if field.changed() {
-            state.title = Some(title);
-        }
-        ime.keep_undo(ui.ctx(), id);
-        let mut done = Paper { named: field.lost_focus(), cover: None };
-
+        let (title, authors) = names(setting, None);
+        let mut done = Paper { named: line(ui, "title", &mut state.title, &title, "", ime), ..Default::default() };
         ui.label("作者").on_hover_text("PDFと電子書籍に入ります。何人もいるときは「、」で区切ります");
-        let id = egui::Id::unique("authors of the work");
-        let mut authors = state.authors.clone().unwrap_or_else(|| setting.book.authors.join("、"));
-        let field = egui::TextEdit::singleline(&mut authors).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
-        let field = ui.add(field.hint_text("名前、名前"));
-        if field.changed() {
-            state.authors = Some(authors);
-        }
-        done.named |= field.lost_focus();
-        ime.keep_undo(ui.ctx(), id);
+        done.named |= line(ui, "authors", &mut state.authors, &authors.join("、"), "名前、名前", ime);
 
         let mut book = Form { setting, target: "book".into(), held: &mut state.held, choose: None };
         grid(ui, "book", |ui| {
@@ -556,6 +590,9 @@ impl Work {
         });
         if let Some(cover) = &setting.book.cover {
             ui.add(egui::Label::new(RichText::new(cover.display().to_string()).weak()).truncate());
+        }
+        if setting.book.language == Language::Ja {
+            done.edition = edition::offer(ui, made);
         }
 
         let mut form = Form { setting, target: "page".into(), held: &mut state.held, choose: None };
@@ -668,8 +705,9 @@ impl Work {
                 None => "この書体スタイルを消します".to_owned(),
             };
             if tool(ui, icons::TRASH, &why, state.style != NORMAL && used.is_none()).clicked() {
-                let was = setting.table(&style_target(&state.style)).clone();
-                change = Some(setting::Change::RemoveStyle { name: state.style.clone(), was });
+                let target = style_target(&state.style, None);
+                let was = setting.table(&target).clone();
+                change = Some(setting::Change::Remove { target, was });
             }
         });
         let mut cancel = false;
@@ -687,7 +725,7 @@ impl Work {
             ui.horizontal(|ui| {
                 let make = ui.add_enabled(!name.is_empty(), primary(icons::CHECK_CIRCLE, "作る")).clicked();
                 if make || (entered && !name.is_empty()) {
-                    let mut written = setting.table(&style_target(&state.style)).as_object().cloned();
+                    let mut written = setting.table(&style_target(&state.style, None)).as_object().cloned();
                     // 1つの形に使えるスタイルは、1つだけ
                     _ = written.as_mut().map(|w| w.remove("shapes"));
                     change = Some(setting::Change::AddStyle {
@@ -718,6 +756,92 @@ impl Work {
         (number.as_deref() == Some(style)).then(|| "ページ番号".into())
     }
 
+    /// 英語版の作品名、作者、表紙
+    fn edition_form(
+        ui: &mut egui::Ui,
+        state: &mut Settings,
+        setting: &Setting,
+        language: Language,
+        ime: &mut Ime,
+    ) -> Paper {
+        let (title, authors) = names(setting, Some(language));
+        let base = &setting.book;
+        section(ui, icons::BOOK_OPEN, "英語版の作品");
+        ui.label("英語の題名")
+            .on_hover_text("英語版のPDFと電子書籍の題名になります。書かないと、日本語版と同じになります");
+        let mut done =
+            Paper { named: line(ui, "title", &mut state.title, &title, &base.title, ime), ..Default::default() };
+        ui.label("作者").on_hover_text("ローマ字の名前を使うときに書きます。書かないと、日本語版と同じになります");
+        done.named |= line(ui, "authors", &mut state.authors, &authors.join("、"), &base.authors.join("、"), ime);
+        ui.horizontal(|ui| {
+            ui.label("電子書籍の表紙").on_hover_text("英語の題名を入れた絵があれば選びます");
+            done.cover = ui.button("絵を選ぶ…").clicked().then_some(true);
+            if base.en.as_ref().is_some_and(|en| en.cover.is_some()) && ui.button("日本語版と同じ").clicked() {
+                done.cover = Some(false);
+            }
+        });
+        let own = base.en.as_ref().and_then(|en| en.cover.as_ref());
+        if let Some(cover) = own.or(base.cover.as_ref()) {
+            ui.add(egui::Label::new(RichText::new(cover.display().to_string()).weak()).truncate());
+        }
+        ui.add_space(8.0);
+        ui.weak("紙の大きさ、余白、コマの空白、ページ番号は、日本語版と共通です。上の帯で「日本語」に切り替えると変えられます");
+        done
+    }
+
+    /// 英語版の書体スタイル。決めていない項目は、日本語版のスタイルから決まる
+    fn edition_style_form(
+        root: &Path,
+        ui: &mut egui::Ui,
+        state: &mut Settings,
+        setting: &Setting,
+        language: Language,
+    ) -> (Option<setting::Change>, Option<&'static str>) {
+        ui.add_space(4.0);
+        egui::ComboBox::from_id_salt("edited style").selected_text(&state.style).show_ui(ui, |ui| {
+            for name in setting.book.styles.keys() {
+                ui.selectable_value(&mut state.style, name.clone(), name);
+            }
+        });
+        let trial = state.held.as_ref().and_then(|h| setting.trial(&h.target, h.path, h.value.clone()));
+        let Ok(book) = trial.as_ref().unwrap_or(&setting.book).edition(language) else { return (None, None) };
+        let style = &book.styles[&state.style];
+        sample(ui, &mut state.sample, root, &book, &state.style);
+        let target = style_target(&state.style, Some(language));
+        let mut form = Form { setting, target: target.clone(), held: &mut state.held, choose: None };
+        section(ui, icons::TEXT_AA, "文字");
+        grid(ui, "letters", |ui| {
+            form.face(ui, "font", "書体", Some(&style.font), None);
+            form.number(ui, "size", "大きさ", style.size, 4.0..=400.0, (0.5, "級"));
+            form.number(ui, "line_height", "行の間隔", style.line_height, 0.5..=4.0, (0.02, "倍"));
+            form.percent(ui, "letter_spacing", "字の間に足す幅", style.letter_spacing, [-0.5, 3.0]);
+            ui.label("英字");
+            let mut capital = style.uppercase;
+            if ui.checkbox(&mut capital, "全部大文字にする").on_hover_text(CAPITAL).changed() {
+                form.hold("uppercase", json!(capital));
+            }
+            ui.end_row();
+            let strong = style.emphasis.as_ref().and_then(|e| e.font.as_deref());
+            form.face(ui, "emphasis.font", "強調の書体", strong, Some("自動（斜体）"));
+        });
+        ui.add_space(4.0);
+        let choose = form.choose;
+        let was = setting.table(&target);
+        let mut change = None;
+        if was.is_null() {
+            ui.weak("日本語版の書体と大きさから、自動で決めています。変えると、変えた所だけが英語版のものになります");
+        } else if ui
+            .button("自動で決めた値に戻す")
+            .on_hover_text("この書体スタイルを、日本語版から決め直します")
+            .clicked()
+        {
+            change = Some(setting::Change::Remove { target, was: was.clone() });
+        }
+        ui.add_space(8.0);
+        ui.weak("文字の色とフチ、フキダシの色と線は、日本語版と共通です");
+        (change, choose)
+    }
+
     /// 選んだ書体スタイルの設定。フォントのファイルを選ぶなら、その項目を返す
     fn style_form(root: &Path, ui: &mut egui::Ui, state: &mut Settings, setting: &Setting) -> Option<&'static str> {
         // つまみを動かしている途中の値も、見本に出す
@@ -725,7 +849,7 @@ impl Work {
         let book = trial.as_ref().unwrap_or(&setting.book);
         let style = &book.styles[&state.style];
         sample(ui, &mut state.sample, root, book, &state.style);
-        let mut form = Form { setting, target: style_target(&state.style), held: &mut state.held, choose: None };
+        let mut form = Form { setting, target: style_target(&state.style, None), held: &mut state.held, choose: None };
         let mm = (0.05, "mm");
         section(ui, icons::TEXT_AA, "文字");
         grid(ui, "letters", |ui| {
@@ -735,8 +859,7 @@ impl Work {
             form.percent(ui, "letter_spacing", "字の間に足す幅", style.letter_spacing, [-0.5, 3.0]);
             let mut capital = style.uppercase;
             ui.label("英字");
-            let about = "英語のコミックの書き方です。原稿は、ふつうに大文字と小文字で書けます";
-            if ui.checkbox(&mut capital, "全部大文字にする").on_hover_text(about).changed() {
+            if ui.checkbox(&mut capital, "全部大文字にする").on_hover_text(CAPITAL).changed() {
                 // `normal` を書いていない英語の作品では、大文字が初めの値
                 form.hold("uppercase", json!(capital));
             }
@@ -858,6 +981,26 @@ impl Work {
     }
 }
 
+/// 名前を書く1行。書き終えたら `true`
+pub(super) fn line(
+    ui: &mut egui::Ui,
+    name: &str,
+    typed: &mut Option<String>,
+    now: &str,
+    hint: &str,
+    ime: &mut Ime,
+) -> bool {
+    let id = egui::Id::unique(("name of the work", name));
+    let mut text = typed.clone().unwrap_or_else(|| now.to_owned());
+    let field = egui::TextEdit::singleline(&mut text).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
+    let field = ui.add(field.hint_text(hint));
+    if field.changed() {
+        *typed = Some(text);
+    }
+    ime.keep_undo(ui.ctx(), id);
+    field.lost_focus()
+}
+
 /// `komagumi.toml` に書いていない `normal` を写すときの中身
 fn usual_style(language: Language) -> Map<String, Value> {
     let written = match language {
@@ -893,7 +1036,8 @@ fn draw_sample(root: &Path, book: &manuscript::Book, name: &str) -> Option<Rende
     const SIZE: [f32; 2] = [72.0, 34.0];
     const USUAL: f32 = 20.0;
     const DPI: f32 = 200.0;
-    let mut book = book.clone();
+    // 見本の文字は訳さないので、初めからその言葉の作品として描く
+    let mut book = manuscript::Book { original: None, ..book.clone() };
     // 大きい文字では、紙も大きくして縮める
     let k = (book.styles[name].size / USUAL).max(1.0);
     book.page = manuscript::PageSetup {

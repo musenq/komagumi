@@ -144,6 +144,9 @@ impl Work {
         }
         section(ui, icons::LIST_NUMBERS, "読む順");
         ui.weak("上から順に読みます。下のものほど、重なったときに手前に出ます。ドラッグで並べ替えられます");
+        if self.edition.is_some() {
+            ui.weak("順番は共通なので、変えると日本語版も変わります");
+        }
         let (mut act, mut clicked) = (None, None);
         if let Some(at) = now.and_then(|id| list.iter().position(|l| l.0 == id)) {
             ui.horizontal(|ui| {
@@ -240,7 +243,8 @@ impl Work {
     pub(super) fn place_form(&mut self, ui: &mut egui::Ui, b: &Balloon) -> Option<Act> {
         section(ui, icons::LAYOUT, "入れる所");
         let home = self.home_form(ui, b);
-        self.order_list(ui, Some(&b.id)).or(home)
+        let only = self.only_form(ui, b);
+        self.order_list(ui, Some(&b.id)).or(only).or(home)
     }
 
     /// 角をつかんで大きさを変えられるフキダシの、角の位置

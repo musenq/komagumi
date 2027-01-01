@@ -46,6 +46,14 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
         cutout(a, placed, panel, &mut keepouts, &mut out);
     }
     for (i, (placed, source)) in a.balloons.iter().zip(&page.balloons).enumerate() {
+        if source.untranslated {
+            out.push(Diagnostic::new(
+                Rule::Untranslated,
+                placed.target(),
+                "英語のセリフがまだないので、日本語のまま出しています",
+                "英語版として text を書いてください。英語版に出さないなら only = \"ja\" と書きます",
+            ));
+        }
         text(a, placed, source, &mut out);
         near_edge(a, placed, &mut out);
         across_panel(a, i, source, &keepouts, &mut out);

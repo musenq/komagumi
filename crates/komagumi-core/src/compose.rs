@@ -373,7 +373,7 @@ pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> R
         }) else {
             continue;
         };
-        let style = &project.book.styles[&b.style];
+        let style = &project.book.of(b).styles[&b.style];
         let Fitted { form, size, text, radius } = fit(project, &mut fonts, b)?;
         let center = base.frame.at(b.at);
         // つないだものは1つの形になるので、先に書いたほうに合わせる
@@ -538,7 +538,7 @@ fn number(
             ..Style::plain(&styles["normal"].font, NUMBER_SIZE)
         },
     };
-    let [base, kanji, kana, strong] = faces(&style, project, fonts, false)?;
+    let [base, kanji, kana, strong] = faces(&style, (&project.root, project.book.language), fonts, false)?;
     let text = typeset(
         &Setting {
             fonts: &fonts.list,
@@ -597,9 +597,9 @@ struct Fitted {
 }
 
 fn fit(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Result<Fitted> {
-    let style = &project.book.styles[&b.style];
-    let faces = faces(style, project, fonts, has_emphasis(&b.text))?;
-    let language = project.book.language;
+    let book = project.book.of(b);
+    let (style, language) = (&book.styles[&b.style], book.language);
+    let faces = faces(style, (&project.root, language), fonts, has_emphasis(&b.text))?;
     let size = style.size * Q * b.font_scale;
     let set = |wrap| {
         let [base, kanji, kana, strong] = faces;
@@ -665,9 +665,9 @@ pub(crate) fn measure(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Resu
 const SLANT: f32 = 0.21;
 
 /// 英数字、漢字、かな、強調した所の書体。`strong` が偽なら、強調の書体は読まない
-fn faces(style: &Style, project: &Project, fonts: &mut Fonts, strong: bool) -> Result<[Face; 4]> {
-    let mut base = Face::plain(fonts.load(&style.font, &project.root)?);
-    let english = project.book.language == Language::En;
+fn faces(style: &Style, (root, language): (&Path, Language), fonts: &mut Fonts, strong: bool) -> Result<[Face; 4]> {
+    let mut base = Face::plain(fonts.load(&style.font, root)?);
+    let english = language == Language::En;
     if english {
         // 大文字の高さの真ん中を、行の真ん中に合わせる
         (base.latin, base.baseline) = (true, fonts.list[base.font].cap_height / 2.0);
@@ -675,7 +675,7 @@ fn faces(style: &Style, project: &Project, fonts: &mut Fonts, strong: bool) -> R
     let mut part = |p: &Option<FacePart>| -> Result<Face> {
         let Some(p) = p else { return Ok(base) };
         let font = match &p.font {
-            Some(name) => fonts.load(name, &project.root)?,
+            Some(name) => fonts.load(name, root)?,
             None => base.font,
         };
         Ok(Face { font, scale: p.scale, shift: p.shift, ..base })
@@ -686,8 +686,8 @@ fn faces(style: &Style, project: &Project, fonts: &mut Fonts, strong: bool) -> R
     }
     if style.emphasis.as_ref().is_none_or(|e| e.font.is_none()) {
         match (english, style.font.as_str()) {
-            (true, "comic") => heavy.font = fonts.load("comic-italic", &project.root)?,
-            (false, font) if font != "gothic" => heavy.font = fonts.load("gothic", &project.root)?,
+            (true, "comic") => heavy.font = fonts.load("comic-italic", root)?,
+            (false, font) if font != "gothic" => heavy.font = fonts.load("gothic", root)?,
             _ => heavy.slant = SLANT,
         }
     }

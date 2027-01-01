@@ -23,6 +23,8 @@ pub(super) struct Lines {
     to: String,
     /// 書きかけのセリフ
     drafts: BTreeMap<(u32, String), Editing>,
+    /// まだ訳していないものだけを出す
+    rest: bool,
     /// 探す欄を選んだ
     ready: bool,
     /// 保存できないまま閉じようとした
@@ -43,6 +45,8 @@ struct Row {
     /// `p1/b1` の形
     target: String,
     text: String,
+    /// 英語版で、もとの日本語のセリフ
+    original: Option<String>,
     about: String,
     /// 編集ロック中のページなので、読むだけ
     locked: bool,
@@ -115,7 +119,7 @@ impl Work {
         if !draft.dirty() && draft.problem.is_none() {
             return true;
         }
-        let saved = draft.save(&self.root).is_ok();
+        let saved = draft.save(&self.root, self.edition).is_ok();
         if saved {
             self.rescan(page);
         }
@@ -131,19 +135,24 @@ impl Work {
                 return true;
             }
             let now = state.placed.as_ref().and_then(|p| p.1.balloons.iter().find(|b| b.id == *id));
-            draft.sync(now.map(|b| b.text.as_str()));
+            draft.sync(now.map(|b| b.words()));
             draft.dirty() || draft.problem.is_some() || ctx.memory(|m| m.has_focus(field_of(*page, id)))
         });
     }
 
     /// 窓に並べるセリフ。探す言葉があれば、それを含むものと、書きかけのもの
-    fn rows(&self, query: &str, drafts: &BTreeMap<(u32, String), Editing>) -> Vec<Row> {
+    fn rows(&self, Lines { find: query, drafts, rest, .. }: &Lines) -> Vec<Row> {
         let mut rows = vec![];
         for (page, state) in &self.pages {
             let Some((_, written)) = &state.placed else { continue };
             for b in &written.balloons {
                 let draft = drafts.contains_key(&(*page, b.id.clone()));
-                if !query.is_empty() && !draft && find(&b.text, query).is_empty() {
+                // 英語版では、もとのセリフの言葉でも探せる
+                let has = |text: &str| !find(text, query).is_empty();
+                if !query.is_empty() && !draft && !has(b.words()) && !b.original.as_deref().is_some_and(has) {
+                    continue;
+                }
+                if *rest && !draft && !b.untranslated {
                     continue;
                 }
                 let shape = SHAPES.iter().find(|s| s.0 == b.shape).map_or("", |s| s.1);
@@ -156,7 +165,8 @@ impl Work {
                     page: *page,
                     id: b.id.clone(),
                     target: format!("{}/{}", b.panel, b.id),
-                    text: b.text.clone(),
+                    text: b.words().to_owned(),
+                    original: b.original.clone(),
                     about: format!("{home}　{shape}"),
                     locked: written.locked,
                 });
@@ -172,7 +182,8 @@ impl Work {
         }
         self.sync_lines(ctx);
         let Some(mut lines) = self.lines.take() else { return };
-        let rows = self.rows(&lines.find, &lines.drafts);
+        let rows = self.rows(&lines);
+        let translated = self.edition.map(|_| self.translated());
         let (mut chosen, mut left, mut dropped) = (None, vec![], vec![]);
         let screen = ctx.content_rect().size();
         let ready = self.pages.values().all(PageState::fresh);
@@ -219,6 +230,12 @@ impl Work {
                     }
                 }
             });
+            if let Some([done, all]) = translated {
+                ui.horizontal(|ui| {
+                    ui.label(format!("訳したセリフ {done}/{all}"));
+                    ui.checkbox(&mut lines.rest, "まだ訳していないものだけを出す");
+                });
+            }
             if let Some(batch) = &self.batch {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(icon(icons::CHECK_CIRCLE).color(DONE));
@@ -237,14 +254,16 @@ impl Work {
             }
             ui.separator();
             if rows.is_empty() {
-                ui.weak(if lines.find.is_empty() {
+                ui.weak(if lines.find.is_empty() && lines.rest {
+                    "全部訳してあります"
+                } else if lines.find.is_empty() {
                     "まだセリフがありません"
                 } else {
                     "この言葉を含むセリフはありません"
                 });
             }
             // お知らせが出ても、窓の大きさを変えない
-            let told = [self.batch.is_some(), self.notice.is_some(), lines.leaving];
+            let told = [self.batch.is_some(), self.notice.is_some(), lines.leaving, translated.is_some()];
             let told = told.into_iter().filter(|t| *t).count() as f32 * 32.0;
             let height = (screen.y - 210.0 - told).max(160.0);
             let list = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height);
@@ -290,6 +309,9 @@ impl Work {
                                     let side = if hit { 104.0 } else { 0.0 };
                                     ui.vertical(|ui| {
                                         ui.set_width(ui.available_width() - side - 16.0);
+                                        if let Some(original) = &row.original {
+                                            ui.label(original);
+                                        }
                                         let id = field_of(row.page, &row.id);
                                         let query = lines.find.clone();
                                         let mut layout = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {

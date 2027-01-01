@@ -6,15 +6,15 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 use crate::edit::{ApplyError, Request, describe_set, error, parse_document, set, stale_unless, summary};
 use crate::font::{Fonts, is_builtin};
 use crate::history::{self, Target as Place};
-use crate::manuscript::{BOOK_FILE, Book, Project, inside, parse_book, read};
+use crate::manuscript::{BOOK_FILE, Book, Language, Project, inside, parse_book, read};
 use crate::{Error, Result};
 
-/// `komagumi.toml` の編集命令。`target` は `book`（作品名）、`page`、`styles.名前` のどれか
+/// `komagumi.toml` の編集命令。`target` は `book`（作品名）、`page`、`styles.名前` か、英語版の `en`、`en.styles.名前`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum BookEdit {
@@ -24,7 +24,7 @@ pub enum BookEdit {
         #[serde(flatten)]
         values: Map<String, Json>,
     },
-    /// 書体スタイルを消す。使っているフキダシがあると失敗する
+    /// 書体スタイルを消す。使っているフキダシがあると失敗する。`en` なら、英語版の設定を消す（訳したセリフは残る）
     Remove { target: String },
 }
 
@@ -32,16 +32,24 @@ enum Target<'a> {
     Book,
     Page,
     Style(&'a str),
+    /// 英語版の題名など
+    Edition,
+    /// 英語版のスタイル
+    EditionStyle(&'a str),
 }
 
 fn target(name: &str) -> Result<Target<'_>> {
+    if let Some(style) = name.strip_prefix("en.styles.").filter(|s| !s.is_empty()) {
+        return Ok(Target::EditionStyle(style));
+    }
     match name.strip_prefix("styles.") {
         Some(style) if !style.is_empty() => Ok(Target::Style(style)),
+        _ if name == "en" => Ok(Target::Edition),
         _ if name == "book" => Ok(Target::Book),
         _ if name == "page" => Ok(Target::Page),
-        _ => {
-            Err(error(format!("「{name}」は編集できません。target は book、page、styles.名前 のどれかにしてください")))
-        }
+        _ => Err(error(format!(
+            "「{name}」は編集できません。target は book、page、styles.名前、英語版の en と en.styles.名前 のどれかにしてください"
+        ))),
     }
 }
 
@@ -72,29 +80,57 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
                 let page = doc.entry("page").or_insert_with(new_table);
                 set(page.as_table_like_mut().ok_or_else(|| not_table("page"))?, values)
             }
-            Target::Style(style) => {
-                let styles = doc.entry("styles").or_insert_with(|| {
-                    // [styles] の見出しは書かず、[styles.名前] だけにする
-                    let mut t = Table::new();
-                    t.set_implicit(true);
-                    Item::Table(t)
-                });
-                let styles = styles.as_table_like_mut().ok_or_else(|| not_table("styles"))?;
-                if !styles.contains_key(style) {
-                    styles.insert(style, new_table());
+            Target::Style(style) => set_style(doc.as_table_mut(), style, values),
+            Target::Edition => {
+                if let Some(key) = values.keys().find(|k| !["title", "authors", "cover"].contains(&k.as_str())) {
+                    return Err(error(format!(
+                        "en で編集できるのは title、authors、cover だけです（{key} は書けません）。英語版の書体は en.styles.名前 を target にしてください。判型とコマ割りは日本語版と共通です"
+                    )));
                 }
-                let table = styles.get_mut(style).and_then(Item::as_table_like_mut);
-                set(table.ok_or_else(|| not_table(name))?, values)
+                let en = doc.entry("en").or_insert_with(new_table);
+                set(en.as_table_like_mut().ok_or_else(|| not_table("en"))?, values)
+            }
+            Target::EditionStyle(style) => {
+                let en = doc.entry("en").or_insert_with(new_table);
+                set_style(en.as_table_like_mut().ok_or_else(|| not_table("en"))?, style, values)
             }
         },
         BookEdit::Remove { target: name } => {
-            let Target::Style(style) = target(name)? else {
-                return Err(error(format!("{name} は消せません。消せるのは styles.名前 だけです")));
+            let (styles, style) = match target(name)? {
+                Target::Style(style) => {
+                    // 英語版の違いだけが残ると、読めなくなる
+                    let en = doc.get_mut("en").and_then(|en| en.get_mut("styles"));
+                    _ = en.and_then(Item::as_table_like_mut).and_then(|t| t.remove(style));
+                    (doc.get_mut("styles"), style)
+                }
+                Target::EditionStyle(style) => (doc.get_mut("en").and_then(|en| en.get_mut("styles")), style),
+                Target::Edition => {
+                    return doc.remove("en").map(drop).ok_or_else(|| error("英語版の [en] がありません"));
+                }
+                _ => {
+                    return Err(error(format!("{name} は消せません。消せるのは styles.名前、en、en.styles.名前 です")));
+                }
             };
-            let removed = doc.get_mut("styles").and_then(Item::as_table_like_mut).and_then(|t| t.remove(style));
+            let removed = styles.and_then(Item::as_table_like_mut).and_then(|t| t.remove(style));
             removed.map(drop).ok_or_else(|| error(format!("スタイル「{style}」がありません")))
         }
     }
+}
+
+/// `styles` の中の、1つのスタイルを書き換える。なければ作る
+fn set_style(parent: &mut dyn TableLike, style: &str, values: &Map<String, Json>) -> Result<()> {
+    let not_table = || error(format!("styles.{style} が表ではありません"));
+    let styles = parent.entry("styles").or_insert_with(|| {
+        // [styles] の見出しは書かず、[styles.名前] だけにする
+        let mut t = Table::new();
+        t.set_implicit(true);
+        Item::Table(t)
+    });
+    let styles = styles.as_table_like_mut().ok_or_else(not_table)?;
+    if !styles.contains_key(style) {
+        styles.insert(style, new_table());
+    }
+    set(styles.get_mut(style).and_then(Item::as_table_like_mut).ok_or_else(not_table)?, values)
 }
 
 fn new_table() -> Item {
@@ -105,13 +141,15 @@ fn new_table() -> Item {
 
 /// 使っている書体の指定
 fn fonts(book: &Book) -> BTreeSet<&str> {
-    book.styles
-        .values()
-        .flat_map(|s| {
-            let part = [&s.kanji, &s.kana, &s.emphasis].into_iter().flatten().filter_map(|f| f.font.as_deref());
-            std::iter::once(s.font.as_str()).chain(part)
-        })
-        .collect()
+    let own = book.styles.values().flat_map(|s| {
+        let part = [&s.kanji, &s.kana, &s.emphasis].into_iter().flatten().filter_map(|f| f.font.as_deref());
+        std::iter::once(s.font.as_str()).chain(part)
+    });
+    let en = book.en.iter().flat_map(|en| en.styles.values()).flat_map(|s| {
+        let strong = s.emphasis.as_ref().and_then(|f| f.font.as_deref());
+        s.font.as_deref().into_iter().chain(strong)
+    });
+    own.chain(en).collect()
 }
 
 /// `komagumi.toml` を編集して保存し、新しい中身を返す。失敗したときはファイルに触らない
@@ -155,12 +193,21 @@ pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> R
 
     let project = |book| Project { root: root.into(), book };
     let (old, new) = (old.map(project), project(new));
-    for n in new.page_numbers()? {
-        let Err(e) = new.page(n) else { continue };
-        // もともと読めないページは、この編集のせいではない
-        if old.as_ref().is_some_and(|p| p.page(n).is_ok()) {
-            return Err(error(format!("編集すると{n}ページが読めなくなります: {e}")));
+    let numbers = new.page_numbers()?;
+    let readable = |old: Option<&Project>, new: &Project, name: &str| {
+        for &n in &numbers {
+            let Err(e) = new.page(n) else { continue };
+            // もともと読めないページは、この編集のせいではない
+            if old.is_some_and(|p| p.page(n).is_ok()) {
+                return Err(error(format!("編集すると{name}{n}ページが読めなくなります: {e}")));
+            }
         }
+        Ok(())
+    };
+    readable(old.as_ref(), &new, "")?;
+    if new.book.en.is_some() {
+        let english = |p: &Project| p.edition(Language::En);
+        readable(old.as_ref().and_then(|p| english(p).ok()).as_ref(), &english(&new)?, "英語版の")?;
     }
     Ok(())
 }

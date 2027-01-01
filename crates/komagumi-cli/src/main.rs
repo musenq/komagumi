@@ -23,7 +23,7 @@ use komagumi_render::{Format, save};
 use serde::de::DeserializeOwned;
 
 use komagumi_render::export::record_fonts as record;
-use work::{Drawing, Kind, UsedFonts};
+use work::{At, Drawing, Kind, UsedFonts};
 
 /// AIと人が同じ原稿を扱えるマンガ組版ツール
 #[derive(Parser)]
@@ -32,6 +32,9 @@ struct Cli {
     /// 作品フォルダ
     #[arg(short, long, global = true, default_value = ".")]
     project: PathBuf,
+    /// 英語版（en）を読む、直す、描く、書き出す。省略すると、もとの作品
+    #[arg(long, global = true, value_parser = ["ja", "en"])]
+    edition: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -329,12 +332,13 @@ fn dpi(s: &str) -> Result<f32, String> {
 fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     let root = &cli.project;
+    let at = At { root, edition: cli.edition.as_deref().map(language) };
     let ok = match cli.command {
         Command::New { dir, language } => new(&dir, &language).map(|()| true),
-        Command::Render(args) => render_pages(root, args),
-        Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
-        Command::Export(args) => export(root, args),
-        Command::Check { pages, print, json } => check(root, pages, print, json),
+        Command::Render(args) => render_pages(at, args),
+        Command::Overview { pages, output, dpi, first_side } => overview(at, pages, output, dpi, first_side),
+        Command::Export(args) => export(at, args),
+        Command::Check { pages, print, json } => check(at, pages, print, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Move { page, to } => {
             Ok(rearranged(&move_page(&Project::open(root)?, page, to, None)?, &format!("{page}ページを動かしました")))
@@ -348,10 +352,10 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Show { page: Target::Pages, .. } | Command::Apply { page: Target::Pages, .. } => {
             bail!("ページ番号か book を指定してください。並びを変えるなら komagumi move と komagumi remove を使います")
         }
-        Command::Show { page: Target::Page(n), json } => show_page(root, n, json),
-        Command::Lines { pages, find, json } => show_lines(root, pages, find.as_deref(), json),
-        Command::Replace { from, to, pages, dry_run } => replace_lines(root, &from, &to, pages, dry_run),
-        Command::Apply { page, edits, json, dry_run } => apply(root, page, &edits, json, dry_run),
+        Command::Show { page: Target::Page(n), json } => show_page(at, n, json),
+        Command::Lines { pages, find, json } => show_lines(at, pages, find.as_deref(), json),
+        Command::Replace { from, to, pages, dry_run } => replace_lines(at, &from, &to, pages, dry_run),
+        Command::Apply { page, edits, json, dry_run } => apply(at, page, &edits, json, dry_run),
         Command::Undo { page, to } => {
             let target = page.or_else(|| history::last_edited(root)).context("元に戻せる編集がありません")?;
             travel(root, target, to.as_deref().map_or(Step::Undo, Step::To))
@@ -389,7 +393,8 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
     }
 }
 
-fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
+fn render_pages(at: At, args: RenderArgs) -> anyhow::Result<bool> {
+    let root = at.root;
     let RenderArgs { pages, output, format, dpi, bleed, panel, ids, grid, safe } = args;
     let format = match format {
         Some(ImageFormat::Png) => Format::Png,
@@ -399,7 +404,7 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
         None => output.as_deref().and_then(Format::of).unwrap_or(Format::Png),
     };
     let dpi = dpi.unwrap_or(format.usual_dpi());
-    let (project, pages) = work::open(root, pages)?;
+    let (project, pages) = work::open(at, pages)?;
     work::remember(root, &pages);
     if pages.len() > 1 && (output.is_some() || panel.is_some()) {
         bail!("--output と --panel は1ページだけ書き出すときに使えます");
@@ -414,7 +419,7 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
             let panel = how.panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
             let guides = [(ids, "-ids"), (grid, "-grid"), (safe, "-safe")];
             let guides = guides.map(|(on, name)| if on { name } else { "" }).concat();
-            root.join("out").join(format!("{n:03}{panel}{guides}.{}", format.extension()))
+            project.out().join(format!("{n:03}{panel}{guides}.{}", format.extension()))
         });
         work::create_parent(&path)?;
         let [width, height] = save(&scene, options, &path, format)?;
@@ -427,7 +432,7 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
 }
 
 fn overview(
-    root: &Path,
+    at: At,
     pages: Vec<u32>,
     output: Option<PathBuf>,
     dpi: f32,
@@ -437,8 +442,11 @@ fn overview(
         FirstSide::Left => Side::Left,
         FirstSide::Right => Side::Right,
     });
-    let result = work::overview(root, pages, first_side, |_| dpi)?;
-    let path = output.unwrap_or_else(|| root.join("out").join("overview.png"));
+    let result = work::overview(at, pages, first_side, |_| dpi)?;
+    let path = match output {
+        Some(path) => path,
+        None => at.project()?.out().join("overview.png"),
+    };
     work::create_parent(&path)?;
     result.image.save_png(&path)?;
     // 流れを見るためのものなので、絵が欠けたことだけを知らせる。ほかは check で調べる
@@ -452,10 +460,10 @@ fn overview(
     Ok(ok)
 }
 
-fn export(root: &Path, args: ExportArgs) -> anyhow::Result<bool> {
+fn export(at: At, args: ExportArgs) -> anyhow::Result<bool> {
     let ExportArgs { pages, recipient, format, output, bleed, marks, hidden_numbers, color, dpi, lossless, height } =
         args;
-    let out = root.join("out");
+    let out = at.project()?.out();
     let mut how = if let Some(to) = recipient {
         let to = match to {
             To::PrintMono => Recipient::PrintMono,
@@ -484,7 +492,7 @@ fn export(root: &Path, args: ExportArgs) -> anyhow::Result<bool> {
         bail!("--output は、1冊にまとめる形式（pdf と epub）だけで使えます");
     }
     how.file = output;
-    let result = work::export(root, pages, how)?;
+    let result = work::export(at, pages, how)?;
     for p in &result.pages {
         print_diagnostics(p.page, &p.diagnostics);
     }
@@ -496,8 +504,8 @@ fn export(root: &Path, args: ExportArgs) -> anyhow::Result<bool> {
     Ok(result.complete())
 }
 
-fn check(root: &Path, pages: Vec<u32>, print: bool, as_json: bool) -> anyhow::Result<bool> {
-    let report = work::check(root, pages, print)?;
+fn check(at: At, pages: Vec<u32>, print: bool, as_json: bool) -> anyhow::Result<bool> {
+    let report = work::check(at, pages, print)?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -524,8 +532,8 @@ fn protect(root: &Path, pages: &[u32], on: bool) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn show_page(root: &Path, page: u32, as_json: bool) -> anyhow::Result<bool> {
-    let project = Project::open(root)?;
+fn show_page(at: At, page: u32, as_json: bool) -> anyhow::Result<bool> {
+    let project = at.project()?;
     let view = show(&project, page, &project.page_source(page)?)?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&view)?);
@@ -551,8 +559,8 @@ fn one_line(text: &str) -> String {
     text.trim().replace('\n', "／")
 }
 
-fn show_lines(root: &Path, pages: Vec<u32>, find: Option<&str>, as_json: bool) -> anyhow::Result<bool> {
-    let (project, pages) = work::open(root, pages)?;
+fn show_lines(at: At, pages: Vec<u32>, find: Option<&str>, as_json: bool) -> anyhow::Result<bool> {
+    let (project, pages) = work::open(at, pages)?;
     let found = lines::lines(&project, &pages, find)?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&found)?);
@@ -560,15 +568,22 @@ fn show_lines(root: &Path, pages: Vec<u32>, find: Option<&str>, as_json: bool) -
     }
     for page in found.iter().filter(|p| !p.lines.is_empty()) {
         println!("{}ページ", page.page);
-        page.lines.iter().for_each(|l| println!("  {} {}", l.target, one_line(&l.text)));
+        for l in &page.lines {
+            println!(
+                "  {} {}",
+                l.target,
+                if l.text.is_empty() { "（まだ訳していません）".into() } else { one_line(&l.text) }
+            );
+            l.original.iter().for_each(|o| println!("    もと: {}", one_line(o)));
+        }
     }
     let count: usize = found.iter().map(|p| p.lines.len()).sum();
     println!("セリフ{count}個（{}ページ）", found.iter().filter(|p| !p.lines.is_empty()).count());
     Ok(true)
 }
 
-fn replace_lines(root: &Path, from: &str, to: &str, pages: Vec<u32>, dry_run: bool) -> anyhow::Result<bool> {
-    let (project, pages) = work::open(root, pages)?;
+fn replace_lines(at: At, from: &str, to: &str, pages: Vec<u32>, dry_run: bool) -> anyhow::Result<bool> {
+    let (project, pages) = work::open(at, pages)?;
     let done = lines::replace(&project, &pages, from, to, dry_run)?;
     for (page, c) in done.pages.iter().flat_map(|r| r.changes.iter().map(move |c| (r.page, c))) {
         println!("{page}ページ {}\n  {}\n  → {}", c.target, one_line(&c.before), one_line(&c.after));
@@ -644,7 +659,8 @@ fn print_balloon(b: &BalloonView) {
 fn print_view(v: &PageView) {
     let facing = v.facing.map(|n| format!("、向かいは{n}ページ")).unwrap_or_default();
     let locked = if v.locked { "、編集ロック中" } else { "" };
-    println!("{}ページ {}×{}mm{facing}{locked}（版 {}）", v.page, v.size[0], v.size[1], v.version);
+    let edition = if v.edition.is_some() { "の英語版" } else { "" };
+    println!("{}ページ{edition} {}×{}mm{facing}{locked}（版 {}）", v.page, v.size[0], v.size[1], v.version);
     for p in &v.panels {
         let [l, t, r, b] = p.frame;
         print!("コマ {} [{l:.1}, {t:.1}]〜[{r:.1}, {b:.1}]", p.id);
@@ -670,9 +686,9 @@ fn print_view(v: &PageView) {
     print_diagnostics(v.page, &v.diagnostics);
 }
 
-fn apply(root: &Path, target: Target, edits: &Path, as_json: bool, dry_run: bool) -> anyhow::Result<bool> {
+fn apply(at: At, target: Target, edits: &Path, as_json: bool, dry_run: bool) -> anyhow::Result<bool> {
     let body = read_input(edits)?;
-    let project = || Project::open(root);
+    let (root, project) = (at.root, || at.project());
     let (result, path) = match target {
         Target::Book => (request(&body).and_then(|r| apply_book_request(root, &r, dry_run)), root.join(BOOK_FILE)),
         Target::Page(n) => {
@@ -751,16 +767,20 @@ fn show_history(root: &Path, target: Option<Target>, as_json: bool) -> anyhow::R
 }
 
 fn record_fonts(root: &Path) -> anyhow::Result<bool> {
-    let (project, _) = work::open(root, vec![])?;
+    let (project, _) = work::open(At { root, edition: None }, vec![])?;
     let changed = record(&project)?;
     let path = root.join(lock::LOCK_FILE);
     println!("{} {}", path.display(), if changed { "を書き直しました" } else { "は変わっていません" });
     Ok(true)
 }
 
+/// `ja` か `en`
+fn language(code: &str) -> Language {
+    Language::ALL.into_iter().find(|l| l.code() == code).unwrap_or_default()
+}
+
 fn new(dir: &Path, language: &str) -> anyhow::Result<()> {
-    let language = Language::ALL.into_iter().find(|l| l.code() == language).unwrap_or_default();
-    starter::create(dir, None, language)?;
+    starter::create(dir, None, self::language(language))?;
     println!("{} に作品を作りました", dir.display());
     // 空白のある名前でも、そのまま貼って動くようにする
     let dir = dir.display().to_string();

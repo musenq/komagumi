@@ -116,7 +116,7 @@ pub struct Mark {
     pub target: String,
     /// ページ上のmmで [左, 上, 右, 下]
     pub rect: [f32; 4],
-    /// ファイルにあるセリフ。フキダシだけにある
+    /// ファイルにあるセリフ。フキダシだけにある。英語版で、まだ訳していなければ空
     pub text: Option<String>,
     /// 見た目が変わると変わる値
     look: u64,
@@ -158,6 +158,8 @@ struct Known {
 
 pub struct Loader {
     root: PathBuf,
+    /// 英語版として読むか
+    edition: Option<Language>,
     project: Option<Project>,
     book_stamp: Option<u64>,
     known: BTreeMap<u32, Known>,
@@ -186,6 +188,7 @@ impl Loader {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            edition: None,
             project: None,
             book_stamp: None,
             known: BTreeMap::new(),
@@ -231,6 +234,11 @@ impl Loader {
         self.book_stamp = None;
         self.neighbors = None;
         self.draft = None;
+    }
+
+    /// どの言葉の版として読むか。変えたら `restart` も呼ぶ
+    pub fn set_edition(&mut self, edition: Option<Language>) {
+        self.edition = edition;
     }
 
     /// まだ保存していない変更を絵に入れる。`None` で、ファイルのとおりに戻す
@@ -314,7 +322,7 @@ impl Loader {
     }
 
     fn open(&mut self) -> Book {
-        let opened = Project::open(&self.root).and_then(|p| p.page_numbers().map(|n| (p, n)));
+        let opened = Project::open_as(&self.root, self.edition).and_then(|p| p.page_numbers().map(|n| (p, n)));
         let error = match opened {
             Ok((project, numbers)) => {
                 // ページ数の注意は最後のページに出すので、最後だったページも調べ直す
@@ -404,12 +412,12 @@ fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) ->
     let setup = &project.book.page;
     // 向かいのページで絵を動かしている間は、その途中のものに続ける
     let other = draft.filter(|d| facing(setup, number) == Some(d.page)).and_then(|d| {
-        let edited = edit::apply(&project.page_source(d.page).ok()?, &d.edits).ok()?;
+        let edited = edit::apply_as(&project.page_source(d.page).ok()?, &d.edits, project.book.edited()).ok()?;
         project.parse_page(d.page, &edited).ok()
     });
     let arrange = |page: &Page| arrange_beside(project, page, other.as_ref());
     let drafted = draft.filter(|d| d.page == number).and_then(|d| {
-        let edited = edit::apply(source, &d.edits).ok()?;
+        let edited = edit::apply_as(source, &d.edits, project.book.edited()).ok()?;
         // 書きかけで読めなくなるときは、ファイルのとおりに描く
         let page = project.parse_page(number, &edited).ok()?;
         let arrangement = arrange(&page).ok()?;
@@ -529,7 +537,7 @@ fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
         Mark {
             target: b.target(),
             rect: b.rect(),
-            text: page.balloons.iter().find(|p| p.id == b.id).map(|p| p.text.clone()),
+            text: page.balloons.iter().find(|p| p.id == b.id).map(|p| p.words().to_owned()),
             look: hash(&format!(
                 "{:?}",
                 (b.form, b.center, b.radius, b.tip, &b.connect_to, &b.ink, b.skin, &b.clip, glyphs)

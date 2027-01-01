@@ -1,0 +1,269 @@
+//! 日本語の作品の英語版。作る、切り替える、訳の進み具合、片方の版だけに出すフキダシ。
+
+use komagumi_core::manuscript::Balloon;
+use serde_json::{Value, json};
+
+use super::parts::Act;
+use super::sheet::chapter_field;
+use super::*;
+use crate::look::{button, section};
+use crate::setting;
+
+pub(super) const SHARED: &str = "絵とコマ割りは、日本語版と英語版で共通です。英語版で変えられるのは、セリフ、フキダシの位置、大きさ、形、しっぽです";
+
+/// 版の名前
+fn name(edition: Option<Language>) -> &'static str {
+    if edition.is_some() { "英語版" } else { "日本語" }
+}
+
+/// 作品の設定に出す、英語版を作る所。作るなら `true`
+pub(super) fn offer(ui: &mut egui::Ui, made: bool) -> bool {
+    section(ui, icons::TRANSLATE, "英語版");
+    if made {
+        ui.weak("英語版があります。上の帯の「日本語」「英語版」で切り替えます。題名と書体は、切り替えてから「作品の設定」で決めます");
+        return false;
+    }
+    ui.weak("絵とコマ割りはそのままで、セリフだけを英語にした版を、同じ作品の中に作れます");
+    let make = button(ui, icons::TRANSLATE, "英語版を作る");
+    make.on_hover_text("日本語のセリフは残ります。「元に戻す」でやめられます").clicked()
+}
+
+/// 何をつかむと、両方の版が変わるか
+pub(super) fn is_shared(grip: &Grip) -> bool {
+    !matches!(grip, Grip::Balloon(_) | Grip::Group(_) | Grip::Tail(_) | Grip::Size(..))
+}
+
+/// 訳したセリフの数と、全部の数。片方の版だけのフキダシと、セリフのないものは数えない
+fn progress<'a>(pages: impl Iterator<Item = &'a Page>) -> [usize; 2] {
+    let to_translate = |b: &&Balloon| b.original.as_ref().is_some_and(|t| !t.trim().is_empty());
+    pages
+        .flat_map(|p| &p.balloons)
+        .filter(to_translate)
+        .fold([0, 0], |[done, all], b| [done + usize::from(!b.untranslated), all + 1])
+}
+
+impl Work {
+    /// 今見ている版として、作品を開く
+    pub(super) fn project(&self) -> komagumi_core::Result<Project> {
+        Project::open_as(&self.root, self.edition)
+    }
+
+    /// 今見ている版の、書き出し先
+    pub(super) fn out(&self) -> PathBuf {
+        let out = self.root.join("out");
+        self.edition.map_or(out.clone(), |language| out.join(language.code()))
+    }
+
+    /// 英語版を作ってあるか。設定に書いていなくても、AIが訳したセリフがあれば `true`
+    pub(super) fn has_edition(&self) -> bool {
+        let setting = self.book.as_ref().and_then(|b| b.setting.as_ref());
+        let pages = || self.pages.values().filter_map(|s| Some(&s.placed.as_ref()?.1));
+        let split = |b: &Balloon| b.en.is_some() || b.only.is_some();
+        self.edition.is_some()
+            || setting.is_some_and(|s| s.book.en.is_some())
+            || pages().any(|p| p.balloons.iter().chain(&p.unseen).any(split))
+    }
+
+    /// どの版を見るかを変える。選んでいるものは、そのまま選び直す
+    pub(super) fn switch(&mut self, ctx: &egui::Context, edition: Option<Language>) -> bool {
+        if self.edition == edition {
+            return true;
+        }
+        let held = self.picked_id().map(str::to_owned);
+        if !self.leave(ctx) {
+            return false;
+        }
+        self.close_settings();
+        (self.notice, self.told) = (None, None);
+        (self.moving, self.pending, self.fixing) = (None, None, None);
+        self.edition = edition;
+        self.worker.tell(Request::Edition(edition));
+        self.reread_book();
+        self.select_all = false;
+        self.pick_later = held.map(|id| (self.selected, vec![id]));
+        true
+    }
+
+    /// 英語版を作り、その設定を出す
+    pub(super) fn add_edition(&mut self, ctx: &egui::Context) {
+        if self.change_setting(&setting::Change::AddEdition) && self.switch(ctx, Some(Language::En)) {
+            self.open_settings(ctx, None);
+            self.told = Some(
+                "英語版を作りました。右の欄に英語の題名を書き、フキダシか「セリフの一覧」で英語のセリフを書きます。上の帯で、いつでも日本語に切り替えられます"
+                    .into(),
+            );
+        }
+    }
+
+    /// 上の帯の、版の切り替え。英語版のある作品だけに出す
+    pub(super) fn edition_buttons(&mut self, ui: &mut egui::Ui) {
+        if !self.has_edition() {
+            return;
+        }
+        let mut to = self.edition;
+        for (edition, about) in [
+            (None, "日本語版を見て、直します。絵とコマ割りを変えると、英語版も変わります"),
+            (Some(Language::En), "英語版を見て、直します。日本語のセリフは変わりません"),
+        ] {
+            let on = self.edition == edition;
+            if ui.add(egui::Button::selectable(on, name(edition))).on_hover_text(about).clicked() {
+                to = edition;
+            }
+        }
+        ui.separator();
+        self.switch(ui.ctx(), to);
+    }
+
+    /// 全部のページの、訳の進み具合
+    pub(super) fn translated(&self) -> [usize; 2] {
+        progress(self.pages.values().filter_map(|s| Some(&s.placed.as_ref()?.1)))
+    }
+
+    /// 英語版で、フキダシを選んでいないときの欄
+    pub(super) fn edition_sheet(&mut self, ui: &mut egui::Ui, ime: &mut Ime) {
+        if self.chapter.as_ref().is_some_and(|c| c.0 != self.selected) {
+            self.save_chapter();
+        }
+        let Some(page) = self.written().cloned() else { return };
+        ui.horizontal(|ui| {
+            ui.label(icon(icons::TRANSLATE).color(PICKED));
+            ui.label(RichText::new(format!("{}ページ", self.selected)).strong());
+            ui.label("英語版");
+        });
+        ui.add_space(4.0);
+        let ([here, count], [done, all]) = (progress(std::iter::once(&page)), self.translated());
+        ui.label(format!("訳したセリフ：このページ {here}/{count}、全部で {done}/{all}"));
+        let about = "全ページのセリフを、日本語と並べて訳せます";
+        if button(ui, icons::CHATS, "一覧で訳す").on_hover_text(about).clicked() {
+            self.open_lines(ui.ctx());
+            return;
+        }
+        ui.add_space(4.0);
+        if self.picked_id().is_some() || self.edge.is_some() {
+            ui.weak(SHARED);
+            let about = "日本語版に切り替えて、選んだものを直します。英語版も変わります";
+            if button(ui, icons::LAYOUT, "日本語に切り替えて直す").on_hover_text(about).clicked() {
+                self.switch(ui.ctx(), None);
+                return;
+            }
+        }
+        if let Some(chapter) = &page.layout.chapter {
+            ui.add_space(4.0);
+            ui.label("話の名前").on_hover_text("英語版の電子書籍の目次に入ります。消すと、日本語版と同じになります");
+            let typed = self.chapter.as_ref().filter(|c| c.0 == self.selected).map(|c| c.1.as_str());
+            let typed = chapter_field(ui, self.selected, typed.unwrap_or(chapter), ime);
+            self.take_chapter(typed);
+        }
+        self.unseen_form(ui, &page);
+        let act = self.order_list(ui, None);
+        self.lock_form(ui);
+        if let Some(act) = act {
+            self.act(ui.ctx(), act);
+        }
+        section(ui, icons::CURSOR_CLICK, "使い方");
+        for (code, text) in [
+            (icons::CHAT_CIRCLE_TEXT, "フキダシをクリックすると、もとのセリフを見ながら訳せます"),
+            (icons::ARROWS_OUT_CARDINAL, "フキダシとしっぽは、英語版だけを動かせます。日本語版の位置は変わりません"),
+            (icons::CHAT_CIRCLE, "足したフキダシは、英語版だけに出ます"),
+            (icons::LAYOUT, SHARED),
+        ] {
+            ui.horizontal_top(|ui| {
+                ui.label(icon(code).color(PICKED));
+                ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+            });
+        }
+    }
+
+    /// 選んだフキダシの、もとのセリフ
+    pub(super) fn original(&self, ui: &mut egui::Ui) {
+        let Some(editing) = self.editing.as_ref().filter(|_| self.edition.is_some()) else { return };
+        let page = self.pages.get(&editing.page).and_then(|s| s.placed.as_ref()).map(|p| &p.1);
+        let Some(b) = page.and_then(|p| p.balloons.iter().find(|b| b.id == editing.id)) else { return };
+        match &b.original {
+            Some(text) => {
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(text).size(16.0));
+                });
+            }
+            None => _ = ui.weak("英語版だけに出しているフキダシです"),
+        }
+    }
+
+    /// どの版に出すか
+    pub(super) fn only_form(&self, ui: &mut egui::Ui, b: &Balloon) -> Option<Act> {
+        if !self.has_edition() {
+            return None;
+        }
+        let mut act = None;
+        let choices = [(None, "両方の版"), (Some(Language::Ja), "日本語版だけ"), (Some(Language::En), "英語版だけ")];
+        let now = choices.iter().find(|c| c.0 == b.only).map_or("", |c| c.1);
+        let menu = egui::ComboBox::from_id_salt("only").selected_text(format!("出す版：{now}"));
+        let menu = menu.show_ui(ui, |ui| {
+            for (only, name) in choices {
+                if ui.selectable_label(only == b.only, name).clicked() && only != b.only {
+                    act = Some(shown_in(b, only));
+                }
+            }
+        });
+        menu.response.on_hover_text("描き文字や注釈など、片方の版だけに要るものに使います。出していないものは、何も選んでいないときの右の欄で、出すように戻せます");
+        act
+    }
+
+    /// この版に出していないフキダシの一覧。出すように戻せる
+    pub(super) fn unseen_form(&mut self, ui: &mut egui::Ui, page: &Page) {
+        if page.unseen.is_empty() {
+            return;
+        }
+        let other = if self.edition.is_some() { "日本語版" } else { "英語版" };
+        section(ui, icons::EYE_SLASH, &format!("{other}だけに出しているフキダシ"));
+        let mut act = None;
+        for b in &page.unseen {
+            ui.horizontal(|ui| {
+                if ui.button("両方に出す").clicked() {
+                    act = Some(shown_in(b, None));
+                }
+                let text = b.text.trim().lines().next().unwrap_or_default();
+                ui.add(egui::Label::new(format!("{}　{text}", b.id)).truncate());
+            });
+        }
+        if let Some(act) = act {
+            self.act(ui.ctx(), act);
+        }
+    }
+}
+
+/// 出す版を変える編集。英語版だけだったセリフは、訳したものとして残す
+fn shown_in(b: &Balloon, only: Option<Language>) -> Act {
+    let mut values = vec![("only", only.map_or(Value::Null, |l| json!(l.code())))];
+    if b.only == Some(Language::En) {
+        values.push(("en", json!({ "text": b.text })));
+    }
+    Act::Set(b.id.clone(), values)
+}
+
+/// 英語版で足すものに、絵とコマを含めない
+pub(super) fn refuses(act: &Act, page: &Page) -> bool {
+    let panel = |id: &str| page.panels.iter().any(|p| p.id == id);
+    match act {
+        Act::Set(id, _) | Act::Remove(id) | Act::Rename(id, _) => id == "layout" || panel(id),
+        Act::AddPanel(..)
+        | Act::RemoveFace(..)
+        | Act::Straighten(_)
+        | Act::UsualGap(_)
+        | Act::FreePanels
+        | Act::IntoRow(_)
+        | Act::Shape(..)
+        | Act::AddFreePanel(_)
+        | Act::Stack(..)
+        | Act::Swap(..)
+        | Act::Cut(..)
+        | Act::Template(_)
+        | Act::Join(..) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn refusal() -> String {
+    format!("{SHARED}。上の帯で「日本語」に切り替えると、変えられます")
+}

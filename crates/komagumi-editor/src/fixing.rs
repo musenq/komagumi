@@ -4,6 +4,7 @@ use std::path::Path;
 
 use komagumi_core::Project;
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request};
+use komagumi_core::manuscript::Language;
 use serde_json::Value;
 
 /// ボタンに出す言葉。何がどう変わるかを、原稿の書き方を知らなくても分かるように書く
@@ -61,8 +62,8 @@ fn sides(edges: &[Value]) -> String {
 }
 
 /// `version` のときに出た候補を使う。そのあとで原稿が変わっていたら断る
-pub fn apply(root: &Path, page: u32, version: &str, edit: &Edit) -> Result<(), String> {
-    let project = Project::open(root).map_err(|e| e.to_string())?;
+pub fn apply((root, edition): (&Path, Option<Language>), page: u32, version: &str, edit: &Edit) -> Result<(), String> {
+    let project = Project::open_as(root, edition).map_err(|e| e.to_string())?;
     let request = Request { version: version.to_owned(), edits: vec![edit.clone()] };
     match apply_request(&project, page, &request, false) {
         Ok(_) => Ok(()),

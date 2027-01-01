@@ -4,6 +4,7 @@ mod balloons;
 mod borders;
 mod chase;
 mod cutting;
+mod edition;
 mod faces;
 mod facing;
 mod group;
@@ -103,6 +104,8 @@ struct Making {
 /// 開いている作品
 struct Work {
     root: PathBuf,
+    /// 見ている版。もとの作品なら空
+    edition: Option<Language>,
     worker: Worker,
     book: Option<Book>,
     pages: BTreeMap<u32, PageState>,
@@ -267,6 +270,7 @@ impl App {
         let worker = Worker::new(root.clone(), move || ctx.request_repaint());
         self.work = Some(Work {
             root,
+            edition: None,
             worker,
             book: None,
             pages: BTreeMap::new(),
@@ -482,6 +486,7 @@ impl App {
             "spread" => work.open_spread(ctx),
             "templates" => work.choosing = true,
             "facing" => work.pair(true),
+            "english" => _ = work.switch(ctx, Some(Language::En)),
             "source" => work.open_source(ctx),
             "lines" => work.open_lines(ctx),
             "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true, safe: true }, true),
@@ -732,7 +737,7 @@ impl Work {
         if !editing.dirty() && editing.problem.is_none() {
             return true;
         }
-        if editing.save(&self.root).is_err() {
+        if editing.save(&self.root, self.edition).is_err() {
             return false;
         }
         self.closing = false;
@@ -765,7 +770,7 @@ impl Work {
 
     /// 画面で決めた変更を保存する。`base` は、決めたときに見えていた原稿
     fn put(&mut self, page: u32, base: &Page, edits: Vec<Edit>) -> bool {
-        let done = moving::save(&self.root, page, base, &edits);
+        let done = moving::save((&self.root, self.edition), page, base, &edits);
         // 自分で変えたものを、変わった場所として強調しないようにする
         self.worker.tell(Request::Draft(Some(Draft { page, edits })));
         self.rescan(page);
@@ -832,6 +837,9 @@ impl Work {
             Grip::Balloon(id) if group.contains(&id) => Grip::Group(group),
             grip => grip,
         };
+        if self.edition.is_some() && edition::is_shared(&grip) {
+            return;
+        }
         self.stuck.clear();
         self.grabbed = true;
         self.moving =
@@ -977,7 +985,7 @@ impl Work {
         let page = *page;
         let Some(state) = self.pages.get(&page).filter(|s| s.fresh()) else { return };
         let done = if state.diagnostics.iter().any(|d| d.fixes.contains(edit)) {
-            fixing::apply(&self.root, page, &state.version, edit)
+            fixing::apply((&self.root, self.edition), page, &state.version, edit)
         } else {
             Err(fixing::CHANGED.into())
         };
@@ -1323,6 +1331,8 @@ impl Work {
             let group = self.group();
             if !group.is_empty() {
                 self.group_form(ui, &group);
+            } else if self.edition.is_some() {
+                self.edition_sheet(ui, ime);
             } else if let Some(id) = self.picked_id().map(str::to_owned) {
                 self.panel(ui, &id, ime, window);
             } else if let Some(border) = self.border() {
@@ -1334,15 +1344,25 @@ impl Work {
             return;
         };
         let (mut remove, mut rename) = (false, false);
+        // 両方の版で使う名前は、日本語版で変える
+        let (edition, named) = (self.edition, self.edition.is_none());
         ui.horizontal(|ui| {
             ui.label(icon(icons::CHAT_CIRCLE_TEXT).color(PICKED));
             ui.label(RichText::new("セリフ").strong());
             ui.label(format!("{}ページ {}", editing.page, editing.id));
-            rename = tool(ui, icons::TAG, "ID（AIに場所を伝えるときの名前）を変えます", true).clicked();
+            if named {
+                rename = tool(ui, icons::TAG, "ID（AIに場所を伝えるときの名前）を変えます", true).clicked();
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                remove = button(ui, icons::TRASH, "消す").on_hover_text("「元に戻す」で戻せます").clicked();
+                let (name, about) = match edition {
+                    Some(_) => ("英語版から消す", "日本語版には残ります。「元に戻す」で戻せます"),
+                    None => ("消す", "「元に戻す」で戻せます"),
+                };
+                remove = button(ui, icons::TRASH, name).on_hover_text(about).clicked();
             });
         });
+        self.original(ui);
+        let Some(editing) = &mut self.editing else { return };
         let id = field(editing);
         let text = egui::TextEdit::multiline(&mut editing.text)
             .id(id)
@@ -1375,6 +1395,9 @@ impl Work {
                         .clicked();
                     undo_all = ui.button("書きかけを捨てる").clicked();
                 });
+            }
+            None if edition.is_some() && editing.text.trim().is_empty() => {
+                ui.colored_label(WARNING, "まだ訳していません。英語で書くと、日本語の代わりに出ます");
             }
             None if english => _ = ui.weak("保存してあります　強調は **word**"),
             None => _ = ui.weak("保存してあります　ルビは ｜漢字《かんじ》　強調は **言葉**"),
@@ -1418,8 +1441,8 @@ impl Work {
         let (outline, knobs) = (self.outline(), self.size_knobs());
         let (group, band) = (self.group(), self.band(ui));
         let stuck = self.stuck.clone();
-        let locked = self.locked(self.selected);
-        let (faces, outline) = if locked { (vec![], None) } else { (faces, outline) };
+        let (locked, english) = (self.locked(self.selected), self.edition.is_some());
+        let (faces, outline) = if locked || english { (vec![], None) } else { (faces, outline) };
         let numbers = if self.numbered { self.order_marks() } else { vec![] };
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
@@ -1618,6 +1641,7 @@ impl Work {
                     })
                 }
                 grip = sheet.grab(p, REACH * px, id.as_deref(), place.as_ref()).filter(|_| !state.stale && !locked);
+                grip = grip.take().filter(|g| !english || !edition::is_shared(g));
                 if let Some((n, by, other)) = beside.filter(|b| facing::inside([w, h], b.1, p)) {
                     grip = grip.take().filter(facing::is_handle);
                     let placed = other.and_then(|s| Some((s, &s.placed.as_ref()?.0)));
@@ -1702,6 +1726,9 @@ impl Work {
         {
             // 選んだものは右に出ているので、重ねて隠さない
             let text = match &mark.text {
+                Some(text) if text.is_empty() && english => {
+                    format!("{page}ページ {}\nまだ訳していません", mark.target)
+                }
                 Some(text) => format!("{page}ページ {}\n{text}", mark.target),
                 None => format!("{page}ページ {}", mark.target),
             };
@@ -4136,6 +4163,146 @@ text = "うう"
         s.reread_all();
         assert_eq!(file(2), before);
         assert!(s.texts_of(3).is_empty());
+    }
+
+    #[test]
+    fn an_english_edition_is_made_and_translated() {
+        let work = testing::Work::new("edition");
+        let book = || std::fs::read_to_string(work.0.join(BOOK_FILE)).unwrap();
+        let japanese = |n: u32| Project::open(&work.0).unwrap().page(n).unwrap();
+        let before = japanese(1);
+        let mut s = Screen::new(&work);
+        assert!(s.find("英語版").is_none(), "作るまでは、切り替えを出さない");
+        s.push("作品の設定");
+        s.push("英語版を作る");
+        s.reread_all();
+        assert!(book().contains("[en]") && s.work().edition == Some(Language::En));
+        // 題名を書いて、ほかの所を押すと保存する。初めは日本語の題名を薄く出しておく
+        s.send(vec![]);
+        s.click(s.texts.iter().rfind(|t| t.0 == "試し").unwrap().1.center());
+        s.write("A Try");
+        s.edit(1, "p1/b1");
+        assert!(book().contains("title = \"A Try\"") && book().contains("title = \"試し\""), "{}", book());
+        s.reread_all();
+
+        // もとのセリフを見ながら訳す
+        s.send(vec![]);
+        assert!(s.find("おはよう").is_some() && s.editing().text.is_empty());
+        s.write("Good morning");
+        s.key(Key::Escape);
+        s.app.work.as_mut().unwrap().leave(&s.ctx);
+        s.reread(1);
+        assert_eq!(s.texts_of(1), ["Good morning", ""]);
+        // 動かしても、日本語版の位置は変わらない
+        let from = s.center("p1/b1");
+        s.drag(from, [0.0, 20.0]);
+        s.reread(1);
+        assert!(s.center("p1/b1")[1] > from[1] + 15.0);
+        assert!(file(&work, 1).contains("en = { text = \"Good morning\", at ="), "{}", file(&work, 1));
+        let mut now = japanese(1);
+        now.balloons[0].en = None;
+        assert_eq!(format!("{:?}", now.balloons), format!("{:?}", before.balloons));
+
+        // 絵とコマ割りは、英語版からは動かない
+        let source = file(&work, 1);
+        let gap = on_sheet(page(&s.app, 1).rect_of("p2").unwrap()).left_center() - vec2(1.5, 0.0);
+        s.app.work.as_mut().unwrap().leave(&s.ctx);
+        s.drag(gap.into(), [10.0, 0.0]);
+        s.send(vec![]);
+        assert_eq!(file(&work, 1), source);
+        // コマを選ぶと、日本語に切り替えて直せる
+        s.app.work.as_mut().unwrap().pick(&s.ctx, Some("p1".into()));
+        s.push("日本語に切り替えて直す");
+        s.reread_all();
+        assert_eq!((s.work().edition, s.work().picked_id()), (None, Some("p1")));
+        assert_eq!(s.texts_of(1), ["おはよう", "こんにちは"]);
+    }
+
+    #[test]
+    fn balloons_are_shown_in_one_edition_or_both() {
+        let work = testing::Work::new("only");
+        work.write(BOOK_FILE, "schema = 1\ntitle = \"試し\"\n[en]\n");
+        let mut s = Screen::new(&work);
+        s.push("英語版");
+        s.reread_all();
+        s.edit(1, "p1/b1");
+        s.push("英語版から消す");
+        s.reread(1);
+        assert!(file(&work, 1).contains("only = \"ja\""), "{}", file(&work, 1));
+        assert_eq!(page(&s.app, 1).marks.iter().filter(|m| m.balloon().is_some()).count(), 1);
+        // 消したものは、一覧から戻せる
+        s.send(vec![]);
+        s.push("両方に出す");
+        s.reread(1);
+        assert_eq!(file(&work, 1), PAGE);
+
+        // 英語版で足したものは、英語版だけに出る
+        s.app.work.as_mut().unwrap().pick(&s.ctx, None);
+        s.push("フキダシ");
+        s.added();
+        let id = s.editing().id.clone();
+        assert!(file(&work, 1).contains("only = \"en\""), "{}", file(&work, 1));
+        s.push("日本語");
+        s.reread_all();
+        assert!(!page(&s.app, 1).marks.iter().any(|m| m.balloon() == Some(&id)));
+        s.push("両方に出す");
+        s.reread(1);
+        assert!(page(&s.app, 1).marks.iter().any(|m| m.balloon() == Some(&id)));
+        assert!(!file(&work, 1).contains("only") && file(&work, 1).contains("en = { text ="), "{}", file(&work, 1));
+    }
+
+    #[test]
+    fn lines_are_translated_in_the_list() {
+        let work = testing::Work::new("translate");
+        work.write(BOOK_FILE, "schema = 1\ntitle = \"試し\"\n[en]\n");
+        let mut s = Screen::new(&work);
+        s.push("英語版");
+        s.reread_all();
+        s.key_with(Key::F, Modifiers::COMMAND);
+        (0..3).for_each(|_| s.send(vec![]));
+        assert!(s.find("訳したセリフ 0/4").is_some() && s.find("おはよう").is_some(), "{:?}", s.texts);
+        // もとのセリフのすぐ下の欄に書く
+        let original = s.find("おはよう").unwrap();
+        s.click(original.left_bottom() + vec2(20.0, 16.0));
+        s.write("Hello");
+        s.click(s.find("セリフの一覧").unwrap().center());
+        s.reread_all();
+        (0..3).for_each(|_| s.send(vec![]));
+        assert!(s.find("訳したセリフ 1/4").is_some(), "{:?}", s.texts);
+        assert!(file(&work, 1).contains("en = { text = \"Hello\" }"), "{}", file(&work, 1));
+        s.click(s.find("まだ訳していないものだけを出す").unwrap().center());
+        (0..3).for_each(|_| s.send(vec![]));
+        assert!(s.find("Hello").is_none());
+        // 台本を流し込むと、訳していないものに入る
+        s.click(s.find("台本を流し込む…").unwrap().center());
+        let text = "PAGE ONE\nPanel 2\nMIA: Good evening!";
+        s.app.work.as_mut().unwrap().lines.as_mut().unwrap().pour.as_mut().unwrap().set_text(text);
+        (0..4).for_each(|_| s.send(vec![]));
+        s.click(s.find("1個のセリフを流し込む").unwrap().center());
+        s.reread_all();
+        assert_eq!(s.texts_of(1), ["Hello", "Good evening!"]);
+        assert!(file(&work, 1).contains("こんにちは"), "{}", file(&work, 1));
+    }
+
+    #[test]
+    fn styles_of_the_english_edition_are_changed_alone() {
+        let work = testing::Work::new("edition-style");
+        work.write(BOOK_FILE, "schema = 1\ntitle = \"試し\"\n[en]\n[styles.normal]\nfont = \"antique\"\nsize = 20\n");
+        let book = || std::fs::read_to_string(work.0.join(BOOK_FILE)).unwrap();
+        let first = book();
+        let mut s = Screen::new(&work);
+        s.push("英語版");
+        s.reread_all();
+        s.push("作品の設定");
+        s.push("書体");
+        s.until(|a| a.work.as_ref().unwrap().settings.as_ref().unwrap().drawn());
+        s.push("全部大文字にする");
+        s.reread_all();
+        assert!(book().contains("[en.styles.normal]\nuppercase = false"), "{}", book());
+        s.push("自動で決めた値に戻す");
+        s.reread_all();
+        assert!(!book().contains("uppercase"), "{}", book());
+        assert!(book().contains(&first[first.find("[styles.normal]").unwrap()..]), "{}", book());
     }
 
     #[test]

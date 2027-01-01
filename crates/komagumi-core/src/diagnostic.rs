@@ -75,6 +75,8 @@ pub enum Rule {
     TextInMargin,
     /// 本にしにくいページ数。印刷するときだけ調べる
     PageCount,
+    /// 英語版のセリフがまだない
+    Untranslated,
     /// フォントが記録と違う
     FontChanged,
 }
@@ -133,6 +135,7 @@ impl Rule {
             Self::BleedBinding => "bleed-binding",
             Self::TextInMargin => "text-in-margin",
             Self::PageCount => "page-count",
+            Self::Untranslated => "untranslated",
             Self::FontChanged => "font-changed",
         }
     }
@@ -187,6 +190,7 @@ mod tests {
             Rule::TailCrossesBalloon,
             Rule::BalloonNearEdge,
             Rule::FontChanged,
+            Rule::Untranslated,
             Rule::CutoutOpaque,
             Rule::CutoutCut,
             Rule::ManyPanels,

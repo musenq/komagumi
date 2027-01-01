@@ -2,6 +2,7 @@
 
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 
+use super::edition::SHARED;
 use super::*;
 use crate::look::{button, icon, icons, primary, tool};
 
@@ -74,8 +75,10 @@ impl Work {
             }
             ui.separator();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                self.edition_buttons(ui);
+                let about = format!("{title}\n{}", self.root.display());
                 let title = egui::Label::new(RichText::new(title).strong()).truncate();
-                ui.add(title).on_hover_text(self.root.display().to_string());
+                ui.add(title).on_hover_text(about);
                 if let Some(activity) = &self.activity {
                     ui.spinner();
                     let page = activity.page.map(|n| format!("（{n}ページ）")).unwrap_or_default();
@@ -110,7 +113,7 @@ impl Work {
         let known = self.book.as_ref().is_some_and(|b| b.pages.contains(&self.selected));
         let (mut turn, mut act, mut images, mut cut, mut pair) = (None, None, false, false, false);
         let panel = self.chosen_panel();
-        let locked = self.locked(self.selected);
+        let (locked, english) = (self.locked(self.selected), self.edition.is_some());
         let ready = !locked && self.written().is_some_and(|p| !p.panels.is_empty());
         let middle: [f32; 2] = self.visible.center().into();
         ui.horizontal_wrapped(|ui| {
@@ -141,7 +144,8 @@ impl Work {
                     act = Some(Act::AddTitle);
                 }
             });
-            ui.add_enabled_ui(known && !locked, |ui| {
+            // 絵とコマ割りは、日本語版で変える
+            ui.add_enabled_ui(known && !locked && !english, |ui| {
                 let menu = ui.menu_button((icon(icons::LAYOUT), "コマ"), |ui| {
                     if panel.is_some() {
                         ui.weak("選んだコマの、どちら側に足しますか");
@@ -164,14 +168,17 @@ impl Work {
                         ui.close();
                     }
                 });
-                menu.response.on_hover_text("コマを足すか、コマ割りを決め直します");
+                let about = "コマを足すか、コマ割りを決め直します";
+                menu.response.on_hover_text(about).on_disabled_hover_text(SHARED);
             });
             let about = "絵のファイルを、作品の assets フォルダにコピーします。コマを選んでいれば、そのコマに入れます";
-            images = button(ui, icons::IMAGE, "絵…").on_hover_text(about).clicked();
+            let picture = ui.add_enabled(!english, egui::Button::new((icon(icons::IMAGE), "絵…")));
+            images = picture.on_hover_text(about).on_disabled_hover_text(SHARED).clicked();
             ui.separator();
             let knife = egui::Button::new((icon(icons::KNIFE), "切る")).selected(self.cutting.is_some());
             let about = "ページの上で線を引いて、コマを2つに切ります。縦にも横にも、斜めにも切れます";
-            cut = ui.add_enabled(ready, knife).on_hover_text(about).clicked();
+            let knife = ui.add_enabled(ready && !english, knife).on_hover_text(about);
+            cut = knife.on_disabled_hover_text(SHARED).clicked();
             let about = "向かい合うページを、並べて見ます。押したほうのページを直せます";
             let both = egui::Button::new((icon(icons::BOOK_OPEN), "見開き")).selected(self.paired);
             pair = ui.add_enabled(known, both).on_hover_text(about).clicked();
@@ -241,6 +248,7 @@ impl Work {
         } else {
             self.paste_button(ui, at);
         }
+        let shared = self.edition.is_some();
         let Some(page) = self.written() else { return };
         let balloon = id.as_ref().and_then(|id| page.balloons.iter().find(|b| b.id == *id)).cloned();
         let panel = id.as_ref().and_then(|id| page.panels.iter().find(|p| p.id == *id)).cloned();
@@ -269,7 +277,8 @@ impl Work {
                 }
             }
             act = balloons::order_menu(ui, page, &id).or(act);
-            if button(ui, icons::TRASH, "このフキダシを消す").clicked() {
+            let name = if shared { "英語版から消す" } else { "このフキダシを消す" };
+            if button(ui, icons::TRASH, name).clicked() {
                 act = Some(Act::Remove(id));
             }
         } else if let Some(panel) = panel {
@@ -277,39 +286,41 @@ impl Work {
             if button(ui, icons::CHAT_CIRCLE, "ここにフキダシを足す").clicked() {
                 act = Some(Act::AddBalloonAt(id.clone(), at));
             }
-            for (code, name, upright) in [
-                (icons::SQUARE_SPLIT_HORIZONTAL, "ここで左右に切る", true),
-                (icons::SQUARE_SPLIT_VERTICAL, "ここで上下に切る", false),
-            ] {
-                if button(ui, code, name).clicked() {
-                    act = Some(Act::Cut(id.clone(), cutting::straight(at, upright)));
-                }
-            }
-            if button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
-                act = Some(Act::AddFreePanel(at));
-            }
             if button(ui, icons::MAGNIFYING_GLASS_PLUS, "このコマを大きく見る").clicked() {
                 closer = Some(id.clone());
             }
-            if button(ui, icons::IMAGE, "このコマの絵を選ぶ…").clicked() {
-                choose = Some(false);
-            }
-            if button(ui, icons::PERSON_ARMS_SPREAD, "枠から飛び出す人物を選ぶ…").clicked() {
-                choose = Some(true);
-            }
-            ui.separator();
-            if ui
-                .add_enabled(!last, egui::Button::new((icon(icons::TRASH), "このコマを消す")))
-                .on_hover_text("中のフキダシも一緒に消します。「元に戻す」で戻せます")
-                .clicked()
-            {
-                act = Some(Act::Remove(id));
+            if !shared {
+                for (code, name, upright) in [
+                    (icons::SQUARE_SPLIT_HORIZONTAL, "ここで左右に切る", true),
+                    (icons::SQUARE_SPLIT_VERTICAL, "ここで上下に切る", false),
+                ] {
+                    if button(ui, code, name).clicked() {
+                        act = Some(Act::Cut(id.clone(), cutting::straight(at, upright)));
+                    }
+                }
+                if button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
+                    act = Some(Act::AddFreePanel(at));
+                }
+                if button(ui, icons::IMAGE, "このコマの絵を選ぶ…").clicked() {
+                    choose = Some(false);
+                }
+                if button(ui, icons::PERSON_ARMS_SPREAD, "枠から飛び出す人物を選ぶ…").clicked() {
+                    choose = Some(true);
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(!last, egui::Button::new((icon(icons::TRASH), "このコマを消す")))
+                    .on_hover_text("中のフキダシも一緒に消します。「元に戻す」で戻せます")
+                    .clicked()
+                {
+                    act = Some(Act::Remove(id));
+                }
             }
         } else {
             if button(ui, icons::TEXT_T, "題名の文字を足す").clicked() {
                 act = Some(Act::AddTitle);
             }
-            if button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
+            if !shared && button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
                 act = Some(Act::AddFreePanel(at));
             }
             if button(ui, icons::FRAME_CORNERS, "ページ全体を見る").clicked() {

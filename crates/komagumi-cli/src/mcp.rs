@@ -31,7 +31,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::work::{self, Kind, PageReport};
+use crate::work::{self, At, Kind, PageReport};
 
 const INSTRUCTIONS: &str = "\
 マンガの原稿（TOML）を組版するツール。開いている作品フォルダ1つだけを扱う。
@@ -46,6 +46,9 @@ const INSTRUCTIONS: &str = "\
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
 判型、書体スタイル、色、フキダシの塗りと線と余白、影、ページ番号を変えるときは get_book と apply_book_edits を使う。
 locked が true のページは、人が仕上がったと決めて編集ロックをかけたもので、編集も、消すことも断られる。直す必要があれば、理由を人に伝えて、外してもらう。自分で外したり、ファイルを直接書き換えたりしない。
+日本語の作品を英語版にもするときは、get_lines に edition を \"en\" と渡して、もとのセリフ（original）と、まだ訳していない所を読み、\
+ページごとに apply_edits（edition は \"en\"）で text を訳文にする。check と render_page も edition を \"en\" にして確かめる。この編集は英語版だけに入り、日本語版は変わらない。\
+コマ割りと絵は共通なので、edition を付けずに直す。英語版の題名と文字の大きさは get_format の book にある。
 仕上がりは export で書き出す。1冊のPDFのほか、format で電子書籍（epub）、1ページずつの画像、レイヤーの分かれたPSDにもできる。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
@@ -81,6 +84,9 @@ struct Server {
 struct PageArgs {
     /// ページ番号
     page: u32,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -92,6 +98,9 @@ struct CheckArgs {
     /// 印刷して本にするときだけ困ることも調べるか（とじる側の断ち切り、余白のセリフ、ページ数、白黒の絵の粗さ）
     #[serde(default)]
     print: bool,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -104,6 +113,9 @@ struct OverviewArgs {
     /// 省略すると、作品の設定（komagumi.toml の first_side）
     #[serde(default)]
     first_side: Option<Side>,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -118,6 +130,9 @@ struct ApplyArgs {
     /// 真なら、確かめるだけで原稿を書き換えない
     #[serde(default)]
     dry_run: bool,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -143,6 +158,9 @@ struct LinesArgs {
     /// この文を含むセリフだけを返す。ルビの読みと改行は無視して探す
     #[serde(default)]
     find: Option<String>,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -158,6 +176,9 @@ struct ReplaceTextArgs {
     /// 真なら、確かめるだけで原稿を書き換えない
     #[serde(default)]
     dry_run: bool,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 /// 書き方の説明の、どこを読むか
@@ -255,6 +276,9 @@ struct RenderArgs {
     /// 真なら、印刷や製本で切れない、安全な範囲の線を重ねる。仕上がりから5mm、とじる側は10mm内側
     #[serde(default)]
     safe: bool,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 /// 書き出す形式
@@ -339,6 +363,9 @@ struct ExportArgs {
     /// 電子書籍だけで使う、ページの絵の高さ（px）。省略すると2560
     #[serde(default)]
     height: Option<u32>,
+    /// 英語版を扱うときは en。省略すると、もとの作品
+    #[serde(default)]
+    edition: Option<Language>,
 }
 
 /// 履歴の対象。ページ番号は、数で渡しても読めるようにする
@@ -567,7 +594,7 @@ impl Server {
                     let pages = view["all_pages"].as_array().is_some_and(|p| !p.is_empty());
                     // 書き換えていないときの検査は、前の設定の結果になってしまう
                     if pages && !dry_run {
-                        view["check"] = serde_json::to_value(work::check(root, vec![], false)?)?;
+                        view["check"] = serde_json::to_value(work::check(At { root, edition: None }, vec![], false)?)?;
                     }
                     text(&view)
                 }
@@ -581,9 +608,9 @@ impl Server {
         description = "ページの原稿（source）と版（version）、コマとフキダシの計算後の位置（mm）、検査結果を返す",
         annotations(title = "ページを読む", read_only_hint = true, open_world_hint = false)
     )]
-    async fn get_page(&self, Parameters(PageArgs { page }): Parameters<PageArgs>) -> CallToolResult {
+    async fn get_page(&self, Parameters(PageArgs { page, edition }): Parameters<PageArgs>) -> CallToolResult {
         self.run(move |root| {
-            let project = Project::open(root)?;
+            let project = Project::open_as(root, edition)?;
             let source = project.page_source(page)?;
             // 書き間違いで組めないときも、直せるように原稿は返す
             let mut result = match show(&project, page, &source) {
@@ -610,8 +637,8 @@ impl Server {
     )]
     async fn apply_edits(&self, Parameters(args): Parameters<ApplyArgs>) -> CallToolResult {
         self.run(move |root| {
-            let ApplyArgs { page, version, edits, dry_run } = args;
-            let project = Project::open(root)?;
+            let ApplyArgs { page, version, edits, dry_run, edition } = args;
+            let project = Project::open_as(root, edition)?;
             Ok(match apply_request(&project, page, &Request { version, edits }, dry_run) {
                 Ok(source) => text(&serde_json::to_value(show(&project, page, &source)?)?),
                 Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
@@ -648,9 +675,9 @@ impl Server {
             find に文を渡すと、それを含むものだけを返す",
         annotations(title = "セリフを読む", read_only_hint = true, open_world_hint = false)
     )]
-    async fn get_lines(&self, Parameters(LinesArgs { pages, find }): Parameters<LinesArgs>) -> CallToolResult {
+    async fn get_lines(&self, Parameters(LinesArgs { pages, find, edition }): Parameters<LinesArgs>) -> CallToolResult {
         self.run(move |root| {
-            let (project, pages) = work::open(root, pages)?;
+            let (project, pages) = work::open(At { root, edition }, pages)?;
             Ok(text(&json!({ "pages": lines::lines(&project, &pages, find.as_deref())? })))
         })
         .await
@@ -670,8 +697,8 @@ impl Server {
     )]
     async fn replace_text(&self, Parameters(args): Parameters<ReplaceTextArgs>) -> CallToolResult {
         self.run(move |root| {
-            let ReplaceTextArgs { find, replace, pages, dry_run } = args;
-            let (project, pages) = work::open(root, pages)?;
+            let ReplaceTextArgs { find, replace, pages, dry_run, edition } = args;
+            let (project, pages) = work::open(At { root, edition }, pages)?;
             Ok(text(&serde_json::to_value(lines::replace(&project, &pages, &find, &replace, dry_run)?)?))
         })
         .await
@@ -719,7 +746,8 @@ impl Server {
                     result["undone"] = json!(done.notes);
                     result["previous_version"] = done.from.into();
                     if target == Target::Book {
-                        result["check"] = serde_json::to_value(work::check(root, vec![], false)?)?;
+                        result["check"] =
+                            serde_json::to_value(work::check(At { root, edition: None }, vec![], false)?)?;
                     }
                     text(&result)
                 }
@@ -733,8 +761,8 @@ impl Server {
         description = "原稿を検査し、エラーと注意を、対象のIDと直し方の候補（fixes）を付けて返す",
         annotations(title = "検査する", read_only_hint = true, open_world_hint = false)
     )]
-    async fn check(&self, Parameters(CheckArgs { pages, print }): Parameters<CheckArgs>) -> CallToolResult {
-        self.run(move |root| Ok(text(&serde_json::to_value(work::check(root, pages, print)?)?))).await
+    async fn check(&self, Parameters(CheckArgs { pages, print, edition }): Parameters<CheckArgs>) -> CallToolResult {
+        self.run(move |root| Ok(text(&serde_json::to_value(work::check(At { root, edition }, pages, print)?)?))).await
     }
 
     #[tool(
@@ -744,8 +772,8 @@ impl Server {
     )]
     async fn render_page(&self, Parameters(args): Parameters<RenderArgs>) -> CallToolResult {
         self.run(move |root| {
-            let RenderArgs { page, panel, ids, grid, safe } = args;
-            let project = Project::open(root)?;
+            let RenderArgs { page, panel, ids, grid, safe, edition } = args;
+            let project = Project::open_as(root, edition)?;
             let source = project.page_source(page)?;
             let a = arrange(&project, &project.parse_page(page, &source)?)?;
             let shown = match &panel {
@@ -776,8 +804,8 @@ impl Server {
     async fn render_overview(&self, Parameters(args): Parameters<OverviewArgs>) -> CallToolResult {
         self.run(move |root| {
             let fit = |[w, h]: [f32; 2]| (LONG_SIDE / w.max(h) * 25.4).min(MAX_DPI);
-            let OverviewArgs { pages, first_side } = args;
-            let done = work::overview(root, pages, first_side, fit)?;
+            let OverviewArgs { pages, first_side, edition } = args;
+            let done = work::overview(At { root, edition }, pages, first_side, fit)?;
             let mut about = json!({
                 "pages": done.pages.iter().map(|p| p.page).collect::<Vec<_>>(),
                 "complete": done.pages.iter().all(|p| work::complete(&p.diagnostics)),
@@ -793,7 +821,7 @@ impl Server {
     #[tool(
         description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に epub を書くと電子書籍（out/book.epub）、png、jpeg、webp、psd を書くと\
             1ページずつの画像（out/001.png など）になる。psd はレイヤーが分かれ、お絵描きソフトで加筆できる。\
-            印刷所かAmazonのペーパーバックに出すときは for に提出先を書く。前に書き出したものは置き換える",
+            印刷所かAmazonのペーパーバックに出すときは for に提出先を書く。英語版（edition が en）は out/en に入る。前に書き出したものは置き換える",
         annotations(
             title = "書き出す",
             read_only_hint = false,
@@ -815,7 +843,9 @@ impl Server {
                 color,
                 lossless,
                 height,
+                edition,
             } = args;
+            let at = At { root, edition };
             let image = match format {
                 Output::Pdf | Output::Epub => None,
                 Output::Png => Some(Format::Png),
@@ -824,7 +854,7 @@ impl Server {
                 Output::Psd => Some(Format::Psd),
                 Output::PsdFlat => Some(Format::PsdFlat),
             };
-            let out = root.join("out");
+            let out = at.project()?.out();
             let tone = match color {
                 None => Tone::Full,
                 Some(Ink::Gray) => Tone::Gray,
@@ -855,7 +885,7 @@ impl Server {
                 work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
             };
             let kind = how.kind;
-            let done = work::export(root, pages, how)?;
+            let done = work::export(at, pages, how)?;
             let complete = done.complete();
             let mut files = done.files.iter().map(|f| work::location(root, f));
             let mut result = match kind {

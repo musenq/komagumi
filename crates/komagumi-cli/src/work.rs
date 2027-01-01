@@ -6,7 +6,7 @@ use anyhow::{Context, bail};
 use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::{ApplyError, version};
-use komagumi_core::manuscript::{BOOK_FILE, Side, parse_book};
+use komagumi_core::manuscript::{BOOK_FILE, Language, Side, parse_book};
 use komagumi_core::press::Press;
 use komagumi_core::protect::is_locked;
 use komagumi_core::show::show;
@@ -18,9 +18,22 @@ use komagumi_render::{Area, Format, Options, Rendered, overview, print};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+/// 作品の場所と、読む版。省略すると、もとの作品
+#[derive(Clone, Copy)]
+pub struct At<'a> {
+    pub root: &'a Path,
+    pub edition: Option<Language>,
+}
+
+impl At<'_> {
+    pub fn project(self) -> komagumi_core::Result<Project> {
+        Project::open_as(self.root, self.edition)
+    }
+}
+
 /// 作品を開き、対象のページ番号を決める
-pub fn open(root: &Path, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
-    let project = Project::open(root)?;
+pub fn open(at: At, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
+    let project = at.project()?;
     let pages = if pages.is_empty() { project.page_numbers()? } else { pages };
     if pages.is_empty() {
         bail!("pages フォルダにページがありません。足すなら komagumi add（MCPでは create_page）を使います");
@@ -54,8 +67,8 @@ pub struct PageReport {
 }
 
 /// `printing` なら、印刷するときだけ困ることも調べる
-pub fn check(root: &Path, pages: Vec<u32>, printing: bool) -> anyhow::Result<Report> {
-    let (project, pages) = open(root, pages)?;
+pub fn check(at: At, pages: Vec<u32>, printing: bool) -> anyhow::Result<Report> {
+    let (project, pages) = open(at, pages)?;
     // 読めないページがあっても、残りのページを調べる
     let check_page = |page| {
         let source = project.page_source(page);
@@ -87,12 +100,12 @@ pub struct Overview {
 
 /// ページを見開きの形に並べて、1枚の絵にする。`first_side` は1ページ目を置く側で、省くと作品の設定。解像度は、並べた大きさ（mm）から `dpi` で決める
 pub fn overview(
-    root: &Path,
+    at: At,
     pages: Vec<u32>,
     first_side: Option<Side>,
     dpi: impl Fn([f32; 2]) -> f32,
 ) -> anyhow::Result<Overview> {
-    let (project, numbers) = open(root, pages)?;
+    let (project, numbers) = open(at, pages)?;
     let done = overview::overview(&project, &numbers, first_side, dpi)?;
     let pages = done.pages.into_iter().map(PageReport::from).collect();
     Ok(Overview { image: done.image, pages, page_width: done.page_width })
@@ -165,8 +178,8 @@ pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Res
 }
 
 /// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す
-pub fn export(root: &Path, pages: Vec<u32>, how: Export) -> anyhow::Result<Exported> {
-    let (project, pages) = open(root, pages)?;
+pub fn export(at: At, pages: Vec<u32>, how: Export) -> anyhow::Result<Exported> {
+    let (project, pages) = open(at, pages)?;
     export::export(&project, &pages, &how, |_| true)?.context("書き出しを途中でやめました")
 }
 

@@ -29,7 +29,11 @@ pub struct Line {
     pub target: String,
     pub shape: &'static str,
     pub style: String,
+    /// セリフ。英語版で読んでいて、まだ訳していなければ空
     pub text: String,
+    /// 英語版で読んだときの、もとの日本語のセリフ。英語版だけのフキダシにはない
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
 }
 
 /// ページのセリフを読む。`query` があれば、それを含むものだけ
@@ -37,12 +41,16 @@ pub fn lines(project: &Project, pages: &[u32], query: Option<&str>) -> Result<Ve
     let read = |n: &u32| {
         let source = project.page_source(*n)?;
         let page = project.parse_page(*n, &source)?;
-        let found = page.balloons.iter().filter(|b| query.is_none_or(|q| !find(&b.text, q).is_empty()));
+        let found = page.balloons.iter().filter(|b| {
+            let texts = || [Some(b.words()), b.original.as_deref()].into_iter().flatten();
+            query.is_none_or(|q| texts().any(|text| !find(text, q).is_empty()))
+        });
         let lines = found.map(|b| Line {
             target: format!("{}/{}", b.panel, b.id),
             shape: b.shape.name(),
             style: b.style.clone(),
-            text: b.text.clone(),
+            text: b.words().into(),
+            original: b.original.clone(),
         });
         Ok(PageLines { page: *n, version: version(&source), locked: page.locked, lines: lines.collect() })
     };
@@ -195,7 +203,7 @@ pub struct Done {
 /// ページの中で置き換えるものと、その編集
 pub fn replacing(page: &Page, query: &str, to: &str) -> (Vec<Change>, Vec<Edit>) {
     let found = page.balloons.iter().filter_map(|b| {
-        let (after, count) = replaced(&b.text, query, to).filter(|(after, _)| *after != b.text)?;
+        let (after, count) = replaced(b.words(), query, to).filter(|(after, _)| *after != b.text)?;
         let values = [("text".to_owned(), after.as_str().into())].into_iter().collect();
         let edit = Edit::Set { target: b.id.clone(), values };
         Some((Change { target: format!("{}/{}", b.panel, b.id), before: b.text.clone(), after, count }, edit))

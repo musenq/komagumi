@@ -131,11 +131,11 @@ impl Work {
         });
         if save && let Ok(pages) = pages {
             let (sender, news) = channel();
-            let (root, first, ctx) = (self.root.clone(), spread.first, ctx.clone());
+            let (root, edition, first, ctx) = (self.root.clone(), self.edition, spread.first, ctx.clone());
             (spread.saving, spread.saved) = (Some(news), None);
             std::thread::spawn(move || {
                 // 窓を閉じていれば、受け取る相手がいない
-                let _ = sender.send(keep(root, &pages, first));
+                let _ = sender.send(keep(root, edition, &pages, first));
                 ctx.request_repaint();
             });
         }
@@ -148,11 +148,11 @@ impl Work {
     }
 }
 
-/// 並べた絵を `out/overview.png` に残す
-fn keep(root: PathBuf, pages: &[u32], first: Option<Side>) -> Result<PathBuf, String> {
-    let folder = root.join("out");
+/// 並べた絵を、書き出し先の `overview.png` に残す
+fn keep(root: PathBuf, edition: Option<Language>, pages: &[u32], first: Option<Side>) -> Result<PathBuf, String> {
+    let project = Project::open_as(root, edition).map_err(|e| e.to_string())?;
+    let folder = project.out();
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let project = Project::open(root).map_err(|e| e.to_string())?;
     let dpi = |[w, h]: [f32; 2]| (LONG_SIDE / w.max(h) * 25.4).min(MAX_DPI);
     let done = overview(&project, pages, first, dpi).map_err(|e| e.to_string())?;
     let path = folder.join("overview.png");

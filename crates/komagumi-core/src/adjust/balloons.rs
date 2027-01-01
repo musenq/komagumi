@@ -121,7 +121,7 @@ impl Sheet {
         if [WHOLE_PAGE, HEADER, "layout"].contains(&name) {
             return Err(format!("「{name}」は、ほかの意味で使う名前です。別の名前にしてください"));
         }
-        if name != id && (self.panel(name).is_some() || self.balloon(name).is_some()) {
+        if name != id && self.used(name) {
             return Err(format!("「{name}」は、このページでもう使っています。別の名前にしてください"));
         }
         if name == id {

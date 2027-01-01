@@ -41,7 +41,7 @@ impl Work {
         if !group.is_empty() {
             return Some(Grip::Group(group));
         }
-        let id = self.picked_id()?;
+        let id = self.picked_id().filter(|_| self.edition.is_none())?;
         self.pages.get(&self.selected)?.placed.as_ref()?.0.polygon(id)?;
         Some(Grip::Outline(id.to_owned()))
     }

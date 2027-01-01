@@ -7,7 +7,7 @@ use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::version;
 use komagumi_core::font::Fonts;
 use komagumi_core::history::{self, Target};
-use komagumi_core::manuscript::{Direction, Edge, PageNumber, PageSetup};
+use komagumi_core::manuscript::{Direction, Edge, Language, PageNumber, PageSetup};
 use komagumi_core::press::{Press, compose_for};
 use komagumi_core::spread::binding;
 use komagumi_core::{Diagnostic, Project, arrange, lock};
@@ -219,8 +219,11 @@ impl UsedFonts {
 /// 全部のページが使うフォントを、`fonts.lock` に記録し直す。書き換えたら `true`
 pub fn record_fonts(project: &Project) -> komagumi_core::Result<bool> {
     let mut fonts = UsedFonts::default();
-    for n in project.page_numbers()? {
-        fonts.add(&arrange(project, &project.page(n)?)?.fonts);
+    let english = project.book.en.as_ref().map(|_| project.edition(Language::En)).transpose()?;
+    for project in std::iter::once(project).chain(&english) {
+        for n in project.page_numbers()? {
+            fonts.add(&arrange(project, &project.page(n)?)?.fonts);
+        }
     }
     fonts.record(&project.root, true)
 }

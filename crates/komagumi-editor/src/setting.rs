@@ -4,7 +4,7 @@ use std::path::Path;
 
 use komagumi_core::edit::{ApplyError, Request, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
-use komagumi_core::manuscript::{BOOK_FILE, Book, parse_book};
+use komagumi_core::manuscript::{BOOK_FILE, Book, Language, parse_book};
 use serde_json::{Map, Value};
 
 pub const CHANGED: &str =
@@ -30,14 +30,32 @@ pub enum Change {
         name: String,
         values: Map<String, Value>,
     },
-    RemoveStyle {
-        name: String,
+    /// 書体スタイルを消すか、英語版で決めた値をやめる
+    Remove {
+        target: String,
         was: Value,
     },
+    /// 英語版を作り始める
+    AddEdition,
 }
 
-pub fn style_target(name: &str) -> String {
-    format!("styles.{name}")
+/// `edition` があれば、その版のスタイル
+pub fn style_target(name: &str, edition: Option<Language>) -> String {
+    match edition {
+        Some(language) => format!("{}.styles.{name}", language.code()),
+        None => format!("styles.{name}"),
+    }
+}
+
+/// `target` の表までの道。スタイルの名前には、`.` も使える
+fn steps(target: &str) -> Vec<&str> {
+    let style = |path: &str| target.strip_prefix(path).filter(|name| !name.is_empty());
+    match (style("styles."), style("en.styles.")) {
+        (Some(name), _) => vec!["styles", name],
+        (_, Some(name)) => vec!["en", "styles", name],
+        _ if target == "book" => vec![],
+        _ => vec![target],
+    }
 }
 
 impl Setting {
@@ -54,11 +72,7 @@ impl Setting {
 
     /// 書いてある表。`target` は編集命令と同じ名前
     pub fn table(&self, target: &str) -> &Value {
-        match target.strip_prefix("styles.") {
-            Some(style) => &self.written["styles"][style],
-            None if target == "book" => &self.written,
-            None => &self.written[target],
-        }
+        steps(target).into_iter().fold(&self.written, |v, key| &v[key])
     }
 
     /// 書いてある値。なければ `null`
@@ -70,15 +84,13 @@ impl Setting {
     pub fn trial(&self, target: &str, path: &str, value: Value) -> Option<Book> {
         let (key, value) = self.with(target, path, value);
         let mut written = self.written.clone();
-        let table = match target.strip_prefix("styles.") {
-            Some(style) => &mut written["styles"][style],
-            None if target == "book" => &mut written,
-            None => &mut written[target],
-        };
-        if value.is_null() {
-            table.as_object_mut()?.remove(&key);
-        } else {
-            table[key] = value;
+        if !(value.is_null() && self.table(target).is_null()) {
+            let table = steps(target).into_iter().fold(&mut written, |v, key| &mut v[key]);
+            if value.is_null() {
+                table.as_object_mut()?.remove(&key);
+            } else {
+                table[key] = value;
+            }
         }
         parse_book(&toml::to_string(&written).ok()?, BOOK_FILE).ok()
     }
@@ -119,14 +131,18 @@ pub fn save(root: &Path, change: &Change) -> Result<Setting, String> {
                 if now.book.styles.contains_key(name) {
                     return Err(format!("「{name}」は、もうあります。別の名前にしてください"));
                 }
-                BookEdit::Set { target: style_target(name), values: values.clone() }
+                BookEdit::Set { target: style_target(name, None), values: values.clone() }
             }
-            Change::RemoveStyle { name, was } => {
-                let target = style_target(name);
-                if now.table(&target) != was {
+            Change::Remove { target, was } => {
+                if now.table(target) != was {
                     return Err(CHANGED.into());
                 }
-                BookEdit::Remove { target }
+                BookEdit::Remove { target: target.clone() }
+            }
+            Change::AddEdition => {
+                // 題名は、英語で書いてもらうまで、日本語版と同じにしておく
+                let values = [("title".to_owned(), now.value("en", "title"))].into_iter().collect();
+                BookEdit::Set { target: "en".into(), values }
             }
         };
         match apply_book_request(root, &Request { version: version(&source), edits: vec![edit] }, false) {
@@ -191,7 +207,7 @@ mod tests {
         assert_eq!(now.book.styles["大声"].size, 30.0);
         assert!(add("大声").err().unwrap().contains("もうあります"));
         assert!(add("normal").is_err());
-        let remove = |was: Value| save(&work.0, &Change::RemoveStyle { name: "大声".into(), was });
+        let remove = |was: Value| save(&work.0, &Change::Remove { target: "styles.大声".into(), was });
         assert_eq!(remove(json!({})).err().unwrap(), CHANGED);
         assert!(!remove(now.table("styles.大声").clone()).unwrap().book.styles.contains_key("大声"));
     }

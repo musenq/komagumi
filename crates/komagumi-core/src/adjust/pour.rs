@@ -23,7 +23,12 @@ impl Sheet {
             let Some(b) = self.page.balloons.iter().find(|b| b.id == *id) else { return Ok(None) };
             let shape = self.new_shape(b, line).unwrap_or(b.shape);
             let style = if b.style_by_shape { project.book.style_for(shape).into() } else { b.style.clone() };
-            let radius = measure(project, &mut fonts, &Balloon { text: line.text.clone(), shape, style, ..b.clone() })?;
+            let mut b = Balloon { text: line.text.clone(), shape, style, ..b.clone() };
+            if b.untranslated {
+                // 訳すと、英語の組み方になる
+                (b.untranslated, b.horizontal, b.size, b.wrap) = (false, true, None, None);
+            }
+            let radius = measure(project, &mut fonts, &b)?;
             if let Some(spot) = sheet.balloons.iter_mut().find(|b| b.id == *id) {
                 (spot.radius, spot.rect) = (radius, around(spot.center, radius));
             }

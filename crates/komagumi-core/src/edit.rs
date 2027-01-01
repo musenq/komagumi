@@ -8,8 +8,9 @@ use serde_json::{Map, Value as Json};
 use sha2::{Digest, Sha256};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
+use crate::edition::{self, check_other, localized};
 use crate::history::{self, Target};
-use crate::manuscript::read;
+use crate::manuscript::{Language, read};
 use crate::protect::unlocked;
 use crate::{Error, Project, Result};
 
@@ -80,17 +81,27 @@ pub(crate) fn parse_document(source: &str) -> Result<DocumentMut> {
 
 /// 編集した原稿を返す。1つでも失敗したらエラーになり、途中の結果は残らない
 pub fn apply(source: &str, edits: &[Edit]) -> Result<String> {
+    apply_as(source, edits, None)
+}
+
+/// `edition` があれば、その版を見ながらの編集とみなし、もとの版を変えないように書く（`Book::edited`）
+pub fn apply_as(source: &str, edits: &[Edit], edition: Option<Language>) -> Result<String> {
     let mut doc = parse_document(source)?;
     for (i, edit) in edits.iter().enumerate() {
-        apply_one(&mut doc, edit).map_err(|e| error(format!("{}番目の編集: {e}", i + 1)))?;
+        let done = match edition {
+            Some(language) => localized(&doc, edit, language).and_then(|edit| apply_one(&mut doc, &edit)),
+            None => apply_one(&mut doc, edit),
+        };
+        done.map_err(|e| error(format!("{}番目の編集: {e}", i + 1)))?;
     }
     Ok(doc.to_string())
 }
 
 /// 編集した原稿を、読めることを確かめてから返す
 pub fn apply_to_page(project: &Project, number: u32, source: &str, edits: &[Edit]) -> Result<String> {
-    let edited = apply(source, edits)?;
+    let edited = apply_as(source, edits, project.book.edited())?;
     project.parse_page(number, &edited).map_err(|e| error(format!("編集すると原稿が読めなくなります: {e}")))?;
+    check_other(project, number, source, &edited)?;
     Ok(edited)
 }
 
@@ -136,6 +147,7 @@ pub fn replace_page(
     stale_unless(given, &current)?;
     unlocked(number, &current)?;
     project.parse_page(number, source).map_err(|e| error(format!("この原稿は読めません: {e}")))?;
+    check_other(project, number, &current, source)?;
     if !dry_run && source != current {
         history::save(&project.root, Target::Page(number), &current, source, "全文を書き換え")?;
     }
@@ -204,7 +216,18 @@ fn apply_one(doc: &mut DocumentMut, edit: &Edit) -> Result<()> {
         Edit::Set { target, values } => {
             let (kind, i) = find(doc, target)?;
             let table = tables(doc, kind).and_then(|t| t.get_mut(i)).ok_or_else(|| unknown(target))?;
-            set(table, values)
+            set(table, values)?;
+            if kind == "balloon" && ["panel", "at"].iter().all(|key| values.contains_key(*key)) {
+                // 別のコマに移すと、前のコマを基準にした英語版の位置は合わなくなる
+                let en = table.get_mut(edition::KEY).and_then(Item::as_table_like_mut);
+                if let Some(en) = en.filter(|en| !en.contains_key("panel")) {
+                    en.remove("at");
+                }
+            }
+            if let Some(new) = values.get("id").and_then(Json::as_str) {
+                edition::follow(doc, kind, target.rsplit('/').next().unwrap_or(target), Some(new));
+            }
+            Ok(())
         }
         Edit::Add { panel, balloon, before, after } => {
             let (kind, values) = match (panel, balloon) {
@@ -232,6 +255,7 @@ fn apply_one(doc: &mut DocumentMut, edit: &Edit) -> Result<()> {
             if let Some(t) = tables(doc, kind) {
                 t.remove(i);
             }
+            edition::follow(doc, kind, target.rsplit('/').next().unwrap_or(target), None);
             Ok(())
         }
     }
@@ -246,7 +270,7 @@ fn tables<'a>(doc: &'a mut DocumentMut, kind: &str) -> Option<&'a mut ArrayOfTab
 }
 
 /// IDから、種類と何番目かを探す
-fn find(doc: &DocumentMut, target: &str) -> Result<(&'static str, usize)> {
+pub(crate) fn find(doc: &DocumentMut, target: &str) -> Result<(&'static str, usize)> {
     let id = target.rsplit('/').next().unwrap_or(target);
     for kind in KINDS {
         let Some(item) = doc.get(kind) else { continue };
@@ -309,6 +333,19 @@ pub(crate) fn set(table: &mut dyn TableLike, values: &Map<String, Json>) -> Resu
     for (key, new) in values {
         if new.is_null() {
             table.remove(key);
+            continue;
+        }
+        // 英語版の違いは、書いた項目だけを変える。ほかの項目まで消すと、訳したセリフがなくなる
+        if let (edition::KEY, Json::Object(values)) = (key.as_str(), new) {
+            let en = table.entry(key).or_insert_with(|| Item::Value(InlineTable::new().into()));
+            let en = en.as_table_like_mut().ok_or_else(|| error("en が表ではありません"))?;
+            set(en, values)?;
+            if en.is_empty() {
+                table.remove(key);
+            } else if let Some(en) = table.get_mut(key).and_then(Item::as_inline_table_mut) {
+                // 足した項目の前に、余分な空白を残さない
+                en.fmt();
+            }
             continue;
         }
         match table.get_mut(key).and_then(Item::as_value_mut) {

@@ -491,3 +491,43 @@ fn an_english_comic_starts_with_english_settings() {
     assert!(page.contains("I only said") && !page.contains("**"), "{page}");
     assert!(!work.run(&["new", "x", "--language", "fr"]).status.success());
 }
+
+#[test]
+fn an_english_edition_is_made_from_the_same_pages() {
+    let work = Work::new("edition");
+    let book = std::fs::read(work.0.join("komagumi.toml")).unwrap();
+    let lines = work.json(true, &["--edition", "en", "lines", "--json"]);
+    let first = &lines[0]["lines"][0];
+    assert_eq!(first["text"], "", "{lines:#}");
+    assert!(first["original"].as_str().is_some_and(|t| !t.is_empty()), "{lines:#}");
+
+    let id = first["target"].as_str().unwrap();
+    let found = work.json(true, &["--edition", "en", "check", "--json"]);
+    let rules = found["pages"][0]["diagnostics"].as_array().unwrap();
+    assert!(rules.iter().any(|d| d["rule"] == "untranslated"), "{found:#}");
+    let before = read(&work.page());
+    let file = work.0.join("edits.json");
+    let edits = json!([{ "op": "set", "target": id, "text": "Made it in time!" }]);
+    std::fs::write(&file, json!({ "version": found["pages"][0]["version"], "edits": edits }).to_string()).unwrap();
+    work.json(true, &["--edition", "en", "apply", "1", file.to_str().unwrap(), "--json"]);
+    let after = read(&work.page());
+    assert!(after.contains("en = { text = \"Made it in time!\" }"), "{after}");
+    assert_eq!(after.replace("en = { text = \"Made it in time!\" }\n", "").trim_end(), before.trim_end());
+
+    // 英語版の絵は別のフォルダに出し、日本語版の絵を置き換えない
+    assert!(work.run(&["render"]).status.success());
+    let japanese = std::fs::read(work.0.join("out/001.png")).unwrap();
+    assert!(work.run(&["--edition", "en", "render"]).status.success());
+    assert_eq!(std::fs::read(work.0.join("out/001.png")).unwrap(), japanese);
+    assert_ne!(std::fs::read(work.0.join("out/en/001.png")).unwrap(), japanese);
+    assert_eq!(std::fs::read(work.0.join("komagumi.toml")).unwrap(), book);
+
+    // 両方の版で使うものは、英語版としては変えない
+    let edits = json!([{ "op": "set", "target": "p1", "zoom": 2 }]);
+    let version = work.json(true, &["show", "1", "--json"])["version"].clone();
+    std::fs::write(&file, json!({ "version": version, "edits": edits }).to_string()).unwrap();
+    let refused = work.run(&["--edition", "en", "apply", "1", file.to_str().unwrap()]);
+    let why = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success() && why.contains("日本語版と共通"), "{why}");
+    assert_eq!(read(&work.page()), after);
+}

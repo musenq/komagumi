@@ -622,3 +622,24 @@ fn an_english_comic_is_created() {
     let source = book["source"].as_str().unwrap();
     assert!(source.contains("language = \"en\"") && source.contains("title = \"Melon Bread\""), "{source}");
 }
+
+#[test]
+fn a_work_is_translated_with_tools_alone() {
+    let mut c = Client::with_project("edition");
+    let version = c.ok("get_book", json!({}))["version"].clone();
+    let title = json!([{ "op": "set", "target": "en", "title": "In Time" }]);
+    c.ok("apply_book_edits", json!({ "version": version, "edits": title }));
+    let lines = c.ok("get_lines", json!({ "edition": "en" }));
+    let ids: Vec<_> = lines["pages"][0]["lines"].as_array().unwrap().iter().map(|l| l["target"].clone()).collect();
+    assert!(lines["pages"][0]["lines"][0]["original"].is_string(), "{lines}");
+    let version = c.ok("get_page", json!({ "page": 1, "edition": "en" }))["version"].clone();
+    let edits: Vec<_> = ids.iter().map(|id| json!({ "op": "set", "target": id, "text": "Yes!" })).collect();
+    let done = c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits, "edition": "en" }));
+    assert!(!done.to_string().contains("untranslated"), "{done}");
+    // 日本語のセリフは変わらない
+    let japanese = c.ok("get_lines", json!({}));
+    assert!(!japanese.to_string().contains("Yes!"), "{japanese}");
+    let out = c.ok("export", json!({ "format": "epub", "edition": "en" }));
+    assert!(out.to_string().replace("\\\\", "/").contains("out/en/book.epub"), "{out}");
+    assert!(c.root.join("out/en/book.epub").is_file());
+}

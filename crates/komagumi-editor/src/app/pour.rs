@@ -239,7 +239,7 @@ impl Work {
             }
         }
         // 保存を始める前に、全部のページで作れることを確かめる
-        let project = Project::open(&self.root).map_err(|e| e.to_string())?;
+        let project = self.project().map_err(|e| e.to_string())?;
         let mut ready = vec![];
         for (page, items) in &pages {
             if self.locked(*page) {

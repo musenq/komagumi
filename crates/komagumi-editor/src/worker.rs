@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use komagumi_core::compose::Guides;
+use komagumi_core::manuscript::Language;
 
 use crate::loader::{Draft, Loader, Update};
 
@@ -21,6 +22,8 @@ pub enum Request {
     Draft(Option<Draft>),
     /// このページを書き換えたので、すぐに読み直す。変わっていなくても、読み直した結果を知らせる
     Rescan(u32),
+    /// どの言葉の版を見るか。全部のページを読み直す
+    Edition(Option<Language>),
     /// ページの並びを変えたので、全部のページを読み直す
     Restart,
 }
@@ -71,6 +74,11 @@ fn run(mut loader: Loader, requests: &Receiver<(u64, Request)>, updates: &Sender
                         Request::Draft(draft) => loader.set_draft(draft),
                         Request::Rescan(page) => {
                             loader.reread(page);
+                            scanned = None;
+                        }
+                        Request::Edition(edition) => {
+                            loader.set_edition(edition);
+                            loader.restart();
                             scanned = None;
                         }
                         Request::Restart => {

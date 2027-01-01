@@ -6,6 +6,7 @@ use crate::compose::{Arrangement, Q};
 use crate::diagnostic::Diagnostic;
 use crate::edit::round;
 use crate::layout::Point;
+use crate::manuscript::Language;
 use crate::protect::is_locked;
 use crate::spread::facing;
 use crate::{Page, Project, Result, arrange, edit};
@@ -19,6 +20,9 @@ pub struct PageView {
     /// 編集ロック中。編集は断られるので、直すなら、人に外してもらう
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// 読んでいる版。英語版なら `en`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edition: Option<&'static str>,
     pub size: [f64; 2],
     pub bleed: f64,
     /// 見開きで向かい合うページ。ページがなければ書かない
@@ -27,6 +31,9 @@ pub struct PageView {
     pub panels: Vec<PanelView>,
     /// 描く順。後のものが上
     pub balloons: Vec<BalloonView>,
+    /// この版には出さない（`only` が別の言葉の）フキダシのID
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unseen: Vec<String>,
     /// ページ番号が占める範囲
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_number: Option<[f64; 4]>,
@@ -124,6 +131,12 @@ pub struct BalloonView {
     pub font_size: f64,
     /// 折ったあとの行。ルビの読みは含まない
     pub lines: Vec<String>,
+    /// 英語版で読んだときの、もとの日本語のセリフ。英語版だけのフキダシにはない
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
+    /// 英語のセリフがまだなく、日本語のまま組んでいる
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub untranslated: bool,
 }
 
 fn point(p: Point) -> [f64; 2] {
@@ -139,7 +152,8 @@ pub fn show(project: &Project, number: u32, source: &str) -> Result<PageView> {
     let page = project.parse_page(number, source)?;
     let a = arrange(project, &page)?;
     let facing = facing(&project.book.page, number).filter(|n| project.page_path(*n).exists());
-    Ok(PageView { facing, ..view(number, source, &page, a) })
+    let edition = project.book.edited().map(Language::code);
+    Ok(PageView { facing, edition, ..view(number, source, &page, a) })
 }
 
 fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
@@ -212,17 +226,21 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
             clip: b.clip.is_some(),
             font_size: round(b.font_size / Q, 1),
             lines: b.text.line_texts.clone(),
+            original: source.original.clone(),
+            untranslated: source.untranslated,
         })
         .collect();
     PageView {
         page: number,
         version: edit::version(source),
         locked: is_locked(source),
+        edition: None,
         size: point(a.size),
         bleed: round(a.bleed, 2),
         facing: None,
         panels,
         balloons,
+        unseen: page.unseen.iter().map(|b| b.id.clone()).collect(),
         page_number: a.number.as_ref().map(|n| rect(n.area().bounds(), 2)),
         diagnostics: a.diagnostics,
     }

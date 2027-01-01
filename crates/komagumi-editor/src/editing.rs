@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request, version};
+use komagumi_core::manuscript::Language;
 use komagumi_core::{Error, Project};
 
 pub struct Editing {
@@ -92,15 +93,15 @@ impl Editing {
         }
     }
 
-    /// 保存する。ほかの場所が変わっていても、その変更は残る
-    pub fn save(&mut self, root: &Path) -> Result<(), Problem> {
+    /// 保存する。ほかの場所が変わっていても、その変更は残る。`edition` は、どの言葉の版のセリフか
+    pub fn save(&mut self, root: &Path, edition: Option<Language>) -> Result<(), Problem> {
         if matches!(self.problem, Some(Problem::Failed(_))) {
             self.problem = None;
         }
         let result = match &self.problem {
             Some(p) => Err(p.clone()),
             None if !self.dirty() => Ok(()),
-            None => save(root, self.page, &self.id, &self.base, &self.text),
+            None => save((root, edition), self.page, &self.id, &self.base, &self.text),
         };
         match &result {
             Ok(()) => self.base.clone_from(&self.text),
@@ -110,19 +111,25 @@ impl Editing {
     }
 }
 
-fn save(root: &Path, page: u32, id: &str, base: &str, text: &str) -> Result<(), Problem> {
+fn save(
+    (root, edition): (&Path, Option<Language>),
+    page: u32,
+    id: &str,
+    base: &str,
+    text: &str,
+) -> Result<(), Problem> {
     const TRIES: usize = 5;
     let failed = |e: Error| Problem::Failed(e.to_string());
-    let project = Project::open(root).map_err(failed)?;
+    let project = Project::open_as(root, edition).map_err(failed)?;
     for _ in 0..TRIES {
         let source = project.page_source(page).map_err(failed)?;
         let read = project.parse_page(page, &source).map_err(failed)?;
         let file = read.balloons.iter().find(|b| b.id == id).ok_or(Problem::Gone)?;
-        if file.text == text {
+        if file.words() == text {
             return Ok(());
         }
-        if file.text != base {
-            return Err(Problem::Changed(file.text.clone()));
+        if file.words() != base {
+            return Err(Problem::Changed(file.words().to_owned()));
         }
         let values = [("text".to_owned(), text.into())].into_iter().collect();
         let edits = vec![Edit::Set { target: id.into(), values }];
@@ -158,7 +165,7 @@ mod tests {
         e.text = "おはよう\nございます".into();
         // 書いている間に、AIが別のフキダシを直し、メモも足した
         work.write("pages/001.toml", &format!("# AIのメモ\n{}", PAGE.replace("こんにちは", "こんばんは")));
-        assert_eq!(e.save(&work.0), Ok(()));
+        assert_eq!(e.save(&work.0, None), Ok(()));
         assert!(!e.dirty());
         let saved = page(&work);
         for part in ["# AIのメモ", "こんばんは", "おはよう\nございます"] {
@@ -172,12 +179,12 @@ mod tests {
         work.write("pages/001.toml", &PAGE.replace("おはよう", "AIの文"));
         let mut e = started();
         e.text = "私の文".into();
-        assert_eq!(e.save(&work.0), Err(Problem::Changed("AIの文".into())));
+        assert_eq!(e.save(&work.0, None), Err(Problem::Changed("AIの文".into())));
         assert!(page(&work).contains("AIの文") && e.text == "私の文");
         // 決めるまでは、何度保存しても断る
-        assert!(e.save(&work.0).is_err());
+        assert!(e.save(&work.0, None).is_err());
         e.insist();
-        assert_eq!(e.save(&work.0), Ok(()));
+        assert_eq!(e.save(&work.0, None), Ok(()));
         assert!(page(&work).contains("私の文"));
         // 上書きした文にも戻せる
         use komagumi_core::history::{Step, Target, travel};
@@ -217,11 +224,11 @@ mod tests {
         work.write("pages/001.toml", "schema = ");
         let mut e = started();
         e.text = "私の文".into();
-        assert!(matches!(e.save(&work.0), Err(Problem::Failed(_))));
+        assert!(matches!(e.save(&work.0, None), Err(Problem::Failed(_))));
         assert_eq!(page(&work), "schema = ");
         // 直ったら、そのまま保存できる
         work.write("pages/001.toml", PAGE);
-        assert_eq!(e.save(&work.0), Ok(()));
+        assert_eq!(e.save(&work.0, None), Ok(()));
     }
 
     #[test]
@@ -232,7 +239,7 @@ mod tests {
             let now = project.page(1).unwrap().balloons[0].text.clone();
             let mut e = Editing::new(1, "b1".into(), now);
             e.text = text.into();
-            assert_eq!(e.save(&work.0), Ok(()), "{text:?}");
+            assert_eq!(e.save(&work.0, None), Ok(()), "{text:?}");
             assert_eq!(project.page(1).unwrap().balloons[0].text, text);
         }
     }

@@ -68,10 +68,10 @@ impl Work {
     }
 
     pub(super) fn show_source(&mut self, ctx: &egui::Context, ime: &mut Ime, window: Option<&eframe::Frame>) {
-        let root = self.root.clone();
+        let (root, edition) = (self.root.clone(), self.edition);
         let Some(source) = &mut self.source else { return };
         if source.checked.as_ref().is_none_or(|c| c.0 != source.text) {
-            let read = Project::open(&root).and_then(|p| p.parse_page(source.page, &source.text));
+            let read = Project::open_as(&root, edition).and_then(|p| p.parse_page(source.page, &source.text));
             source.checked = Some((source.text.clone(), read.err().map(|e| e.to_string())));
         }
         let wrong = source.checked.as_ref().and_then(|c| c.1.clone());
@@ -189,7 +189,7 @@ impl Work {
     fn save_source(&mut self) {
         let Some(source) = &mut self.source else { return };
         let page = source.page;
-        let done = Project::open(&self.root)
+        let done = Project::open_as(&self.root, self.edition)
             .map_err(ApplyError::from)
             .and_then(|project| replace_page(&project, page, &version(&source.base), &source.text, false));
         source.problem = None;

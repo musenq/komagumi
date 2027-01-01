@@ -5,7 +5,7 @@ use std::path::Path;
 use komagumi_core::adjust::{Drag, Grip, Sheet};
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request, version};
 use komagumi_core::layout::Point;
-use komagumi_core::manuscript::{HEADER, WHOLE_PAGE};
+use komagumi_core::manuscript::{HEADER, Language, WHOLE_PAGE};
 use komagumi_core::{Page, Project};
 
 /// 動かしているもの。離して保存したあとも、読み直すまでは残す
@@ -32,9 +32,14 @@ pub const CHANGED: &str =
     "操作している間に、AIかほかのアプリが同じところを書き換えたので、取りやめました。もう一度やり直してください";
 
 /// 編集を保存して、新しい原稿を返す。`base` のときと同じところが変わっていたら断る。ほかの場所の変更は残る
-pub fn save(root: &Path, number: u32, base: &Page, edits: &[Edit]) -> Result<Page, String> {
+pub fn save(
+    (root, edition): (&Path, Option<Language>),
+    number: u32,
+    base: &Page,
+    edits: &[Edit],
+) -> Result<Page, String> {
     const TRIES: usize = 5;
-    let project = Project::open(root).map_err(|e| e.to_string())?;
+    let project = Project::open_as(root, edition).map_err(|e| e.to_string())?;
     let places = |page: &Page| edits.iter().map(|e| place(page, e)).collect::<Option<Vec<_>>>();
     for _ in 0..TRIES {
         let source = project.page_source(number).map_err(|e| e.to_string())?;
@@ -63,7 +68,8 @@ fn ids(page: &Page) -> String {
 fn place(page: &Page, edit: &Edit) -> Option<String> {
     let layout = &page.layout;
     let panel = |id: &str| page.panels.iter().find(|p| p.id == id);
-    let balloon = |id: &str| page.balloons.iter().find(|b| b.id == id);
+    // 見ている版に出していないものも、出すように変えられる
+    let balloon = |id: &str| page.balloons.iter().chain(&page.unseen).find(|b| b.id == id);
     Some(match edit {
         Edit::Set { target, .. } if target == "layout" => format!("{layout:?}"),
         Edit::Set { target, values } => {
@@ -74,7 +80,8 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                     return Some(ids(page));
                 }
                 Some(match (balloon(target), key.as_str()) {
-                    (Some(b), "text") => b.text.clone(),
+                    (Some(b), "text") => b.words().to_owned(),
+                    (Some(b), "only" | "en") => format!("{:?}", (b.only, &b.en)),
                     (Some(b), "style") => format!("{:?}", (&b.style, b.style_by_shape)),
                     (Some(b), "font_scale") => b.font_scale.to_string(),
                     (Some(b), "size" | "wrap") => format!("{:?}", (b.size, b.wrap)),
@@ -150,12 +157,12 @@ mod tests {
         // 同じフキダシのセリフと、別のフキダシの位置が変わっても、動かせる
         let by_ai = PAGE.replace("おはよう", "やあ").replace("id = \"b2\"", "id = \"b2\"\nfont_scale = 0.9");
         work.write("pages/001.toml", &by_ai);
-        let saved = save(&work.0, 1, &base, std::slice::from_ref(&balloon)).unwrap();
+        let saved = save((&work.0, None), 1, &base, std::slice::from_ref(&balloon)).unwrap();
         assert_eq!(saved.balloons[0].at, [0.2, 0.3]);
         assert!(file().contains("やあ") && file().contains("font_scale = 0.9"));
         // 続けて動かせる
         let again = edit(json!({"op": "set", "target": "b1", "at": [0.4, 0.4]}));
-        assert!(save(&work.0, 1, &saved, &[again]).is_ok());
+        assert!(save((&work.0, None), 1, &saved, &[again]).is_ok());
         // 同じフキダシの位置、コマの形、フキダシそのものが変わっていたら断る
         for changed in [
             PAGE.replacen("at = [0.5, 0.5]", "at = [0.6, 0.5]", 1),
@@ -163,13 +170,13 @@ mod tests {
             PAGE.replace("id = \"b1\"", "id = \"b7\""),
         ] {
             work.write("pages/001.toml", &changed);
-            assert_eq!(save(&work.0, 1, &base, std::slice::from_ref(&balloon)).err().as_deref(), Some(CHANGED));
+            assert_eq!(save((&work.0, None), 1, &base, std::slice::from_ref(&balloon)).err().as_deref(), Some(CHANGED));
             assert_eq!(file(), changed);
         }
         let rows = edit(json!({"op": "set", "target": "layout", "rows": [
             {"height": 1, "panels": ["p1", "p2"], "widths": [3, 2]}]}));
-        assert!(save(&work.0, 1, &base, std::slice::from_ref(&rows)).is_ok());
-        assert!(save(&work.0, 1, &base, std::slice::from_ref(&rows)).is_err());
+        assert!(save((&work.0, None), 1, &base, std::slice::from_ref(&rows)).is_ok());
+        assert!(save((&work.0, None), 1, &base, std::slice::from_ref(&rows)).is_err());
     }
 
     #[test]
@@ -183,13 +190,13 @@ mod tests {
         ];
         // 消すコマの中のセリフが直されていたら、断る
         work.write("pages/001.toml", &PAGE.replace("おはよう", "やあ"));
-        assert_eq!(save(&work.0, 1, &base, &gone).err().as_deref(), Some(CHANGED));
+        assert_eq!(save((&work.0, None), 1, &base, &gone).err().as_deref(), Some(CHANGED));
         // 別のコマのセリフなら、消してもその変更は残る
         work.write("pages/001.toml", &PAGE.replace("こんにちは", "やあ"));
-        let saved = save(&work.0, 1, &base, &gone).unwrap();
+        let saved = save((&work.0, None), 1, &base, &gone).unwrap();
         assert_eq!((saved.panels.len(), saved.balloons[0].text.as_str()), (1, "やあ"));
         // 同じ名前のものを、先に足されていたら断る
         let added = edit(json!({"op": "add", "balloon": {"id": "b2", "panel": "p2", "at": [0.2, 0.2], "text": "ね"}}));
-        assert_eq!(save(&work.0, 1, &base, &[added]).err().as_deref(), Some(CHANGED));
+        assert_eq!(save((&work.0, None), 1, &base, &[added]).err().as_deref(), Some(CHANGED));
     }
 }
