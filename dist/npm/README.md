@@ -29,4 +29,4 @@ komagumi --help
 
 ## ライセンス
 
-MITとApache-2.0のデュアルライセンスです。内蔵フォントはSIL Open Font License 1.1です。使用しているライブラリのライセンスは、OS別のパッケージ（`komagumi-win32-x64` など）の `licenses/` にあります。
+MITとApache-2.0のデュアルライセンスです。内蔵フォントはSIL Open Font License 1.1です。使用しているライブラリのライセンスは、OS別のパッケージ（`@musenq/komagumi-win32-x64` など）の `licenses/` にあります。

@@ -31,7 +31,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 ライブラリを足して `dist/about.toml` にないライセンスで止まったら、同梱してよいか確かめてから足す。
 
-Releasesで公開すると、`.github/workflows/npm.yml` が、配布したファイルをそのままnpmのパッケージに包み（`dist/npm/pack.mjs`）、3つのOSで `npx` から動かして確かめ（`dist/npm/test.mjs`）、npmへ承認待ちとして送る。公開は、人がnpmの画面で承認する。4つのパッケージは、`komagumi`（OSに合う本体を選んで動かす `dist/npm/komagumi.js`）と、OS別の本体3つ。同じ版は出し直せないので、手動で動かして先に試せる。
+Releasesで公開すると、`.github/workflows/npm.yml` が、配布したファイルをそのままnpmのパッケージに包み（`dist/npm/pack.mjs`）、3つのOSで `npx` から動かして確かめ（`dist/npm/test.mjs`）、npmへ承認待ちとして送る。公開は、人がnpmの画面で承認する。4つのパッケージは、`komagumi`（OSに合う本体を選んで動かす `dist/npm/komagumi.js`）と、OS別の本体3つ（`@musenq/komagumi-…`）。同じ版は出し直せないので、手動で動かして先に試せる。
 
 ## 確認
 

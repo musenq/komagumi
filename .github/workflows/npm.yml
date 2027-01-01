@@ -83,6 +83,6 @@ jobs:
       - name: npmへ承認待ちとして送る
         run: |
           # OS別の本体が先。komagumi だけが先に公開されると、本体が見つからない
-          for name in komagumi-win32-x64 komagumi-darwin komagumi-linux-x64 komagumi; do
+          for name in musenq-komagumi-win32-x64 musenq-komagumi-darwin musenq-komagumi-linux-x64 komagumi; do
             npm stage publish "./files/$name-${TAG#v}.tgz"
           done

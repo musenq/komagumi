@@ -31,15 +31,16 @@ function pack(name, description, rest) {
   run("npm", "pack", "--silent", `./${name}`);
 }
 
+// 名前を @musenq/ に置くのは、komagumi-win32-x64 のような名前だと、npmの迷惑対策に断られるため
 const platforms = [
-  { name: "komagumi-win32-x64", file: `komagumi-${version}-windows-x64.zip`, os: "win32", cpu: ["x64"] },
-  { name: "komagumi-darwin", file: `komagumi-${version}-macos.tar.gz`, os: "darwin", cpu: ["arm64", "x64"] },
-  { name: "komagumi-linux-x64", file: `komagumi-${version}-linux-x64.tar.gz`, os: "linux", cpu: ["x64"] },
+  { name: "@musenq/komagumi-win32-x64", file: `komagumi-${version}-windows-x64.zip`, os: "win32", cpu: ["x64"] },
+  { name: "@musenq/komagumi-darwin", file: `komagumi-${version}-macos.tar.gz`, os: "darwin", cpu: ["arm64", "x64"] },
+  { name: "@musenq/komagumi-linux-x64", file: `komagumi-${version}-linux-x64.tar.gz`, os: "linux", cpu: ["x64"] },
 ];
 for (const { name, file, os, cpu } of platforms) {
-  const [dir, from] = [path.join(out, name), path.join(out, `from-${name}`)];
+  const [dir, from] = [path.join(out, name), path.join(out, `from-${os}`)];
   const exe = os === "win32" ? "komagumi.exe" : "komagumi";
-  mkdirSync(dir);
+  mkdirSync(dir, { recursive: true });
   mkdirSync(from);
   if (file.endsWith(".zip")) run("python3", "-I", "-m", "zipfile", "-e", path.join(files, file), from);
   else run("tar", "-xzf", path.join(files, file), "-C", from, "--strip-components=1");
@@ -52,7 +53,7 @@ for (const { name, file, os, cpu } of platforms) {
     path.join(dir, "README.md"),
     `[komagumi](https://www.npmjs.com/package/komagumi) の本体（${os}）です。直接は入れず、\`komagumi\` を入れてください。\n`,
   );
-  pack(name, about, { os: [os], cpu, files: [exe, "licenses"], preferUnplugged: true });
+  pack(name, about, { os: [os], cpu, files: [exe, "licenses"], preferUnplugged: true, publishConfig: { access: "public" } });
 }
 
 mkdirSync(path.join(out, "komagumi"));

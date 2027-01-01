@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// OSに合う本体（komagumi-win32-x64 など）を探して、そのまま動かす
+// OSに合う本体（@musenq/komagumi-win32-x64 など）を探して、そのまま動かす
 "use strict";
 
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 
 const PACKAGES = {
-  "win32 x64": ["komagumi-win32-x64", "komagumi.exe"],
-  "darwin arm64": ["komagumi-darwin", "komagumi"],
-  "darwin x64": ["komagumi-darwin", "komagumi"],
-  "linux x64": ["komagumi-linux-x64", "komagumi"],
+  "win32 x64": ["@musenq/komagumi-win32-x64", "komagumi.exe"],
+  "darwin arm64": ["@musenq/komagumi-darwin", "komagumi"],
+  "darwin x64": ["@musenq/komagumi-darwin", "komagumi"],
+  "linux x64": ["@musenq/komagumi-linux-x64", "komagumi"],
 };
 
 function stop(message) {
