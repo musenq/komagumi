@@ -1914,8 +1914,15 @@ mod tests {
             self.texts.iter().find(|t| t.0 == text).map(|t| t.1)
         }
 
-        /// この文字のボタンを押す。右の欄の下に隠れていれば、スクロールして探す
+        /// この文字のボタンを押す
         fn push(&mut self, text: &str) {
+            let place = self.seek(text);
+            self.click(place.center());
+        }
+
+        /// この文字の場所。右の欄の下に隠れていれば、スクロールして探す。
+        /// 画面の書体はOSで違い、行の高さも変わるので、見えているとは限らない
+        fn seek(&mut self, text: &str) -> Rect {
             self.send(vec![]);
             for down in [-120.0; 12].into_iter().chain([120.0; 24]) {
                 if self.find(text).is_some() {
@@ -1923,8 +1930,7 @@ mod tests {
                 }
                 self.scroll(down);
             }
-            let Some(place) = self.find(text) else { panic!("「{text}」がない: {:?}", self.texts) };
-            self.click(place.center());
+            self.find(text).unwrap_or_else(|| panic!("「{text}」がない: {:?}", self.texts))
         }
 
         /// 右の欄をスクロールする。負の値で、下のほうを出す
@@ -3406,8 +3412,7 @@ text = "うう"
             assert!(page(&s.app, n).changes.is_empty(), "自分で変えたものは強調しない");
         }
         // 数は、ドラッグを離したときに保存する
-        s.send(vec![]);
-        let from = s.find("14").unwrap().center();
+        let from = s.seek("14").center();
         s.send(vec![Event::PointerMoved(from)]);
         s.button(from, true);
         for i in 1..=4 {
@@ -3428,6 +3433,7 @@ text = "うう"
         assert_eq!(file(&work, 1), PAGE);
 
         // 作品の名前は、ほかの所を押すと保存される
+        s.scroll(2000.0);
         let title = s.texts.iter().filter(|t| t.0 == "試し").map(|t| t.1).max_by(|a, b| a.left().total_cmp(&b.left()));
         s.click(title.unwrap().center());
         s.key_with(Key::A, Modifiers::COMMAND);
