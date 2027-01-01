@@ -179,6 +179,8 @@ struct Work {
     label: Option<faces::Label>,
     /// 書きかけの、新しい名前（ID）
     renaming: Option<balloons::Renaming>,
+    /// 書きかけの、話の名前とそのページ
+    chapter: Option<(u32, String)>,
     /// 大きい絵に重ねる、確認用の表示
     guides: Guides,
     /// 読む順の番号を、ページに重ねる
@@ -295,6 +297,7 @@ impl App {
             choosing: false,
             label: None,
             renaming: None,
+            chapter: None,
             guides: Guides::default(),
             numbered: false,
             past: None,
@@ -683,6 +686,7 @@ impl Work {
         self.end_nudge();
         self.save_title();
         self.save_label();
+        self.save_chapter();
         let Some(editing) = &mut self.editing else { return true };
         if !editing.dirty() && editing.problem.is_none() {
             return true;
@@ -1216,7 +1220,7 @@ impl Work {
             } else if let Some(border) = self.border() {
                 self.border_form(ui, &border);
             } else {
-                self.sheet_form(ui);
+                self.sheet_form(ui, ime);
                 Self::nothing(ui);
             }
             return;
@@ -1936,7 +1940,23 @@ mod tests {
         assert!(!work.0.join("out/002.psd").exists());
         s.push("閉じる");
 
+        // 電子書籍には、作者がいないことを知らせる
+        s.push("書き出す…");
+        s.push("電子書籍（EPUB）");
+        s.push("全部");
+        s.send(vec![]);
+        assert!(s.find("塗り足しを含める").is_none() && s.find("絵の高さ（px）").is_some(), "{:?}", s.texts);
+        finish(&mut s);
+        assert!(s.find("book.epub を書き出しました").is_some(), "{:?}", s.texts);
+        assert!(s.texts.iter().any(|t| t.0.starts_with("作者の名前がありません")), "{:?}", s.texts);
+        assert!(work.0.join("out/book.epub").exists());
+        s.push("閉じる");
+
         // 書けないときは、理由を出す
+        s.push("書き出す…");
+        s.push("PSD（レイヤー分け）");
+        s.push("見ているページだけ（1ページ目）");
+        s.push("やめる");
         std::fs::remove_file(work.0.join("out/001.psd")).unwrap();
         std::fs::create_dir(work.0.join("out/001.psd")).unwrap();
         s.push("書き出す…");
@@ -2916,6 +2936,30 @@ mod tests {
         assert!(book().contains("title = \"雨の日\""), "{}", book());
         assert!(s.work().settings.is_none(), "コマを選んだら、コマの欄に変わる");
         assert_eq!(s.work().picked, Some((1, "p1".into())));
+    }
+
+    #[test]
+    fn electronic_books_get_authors_and_chapter_names() {
+        let work = testing::Work::new("authors");
+        let mut s = Screen::new(&work);
+        let read = |name: &str| std::fs::read_to_string(work.0.join(name)).unwrap();
+        s.push("作品の設定");
+        s.send(vec![]);
+        s.push("名前、名前");
+        s.write("原作の人、作画の人");
+        s.push("作品の設定");
+        s.reread_all();
+        assert!(read(BOOK_FILE).contains("authors = [\"原作の人\", \"作画の人\"]"), "{}", read(BOOK_FILE));
+
+        // 話の名前は、そのページに書く。別のページへ移っても、書きかけを失わない
+        s.push("第1話 はじまり");
+        s.write("第1話");
+        s.app.work.as_mut().unwrap().go(2);
+        s.send(vec![]);
+        s.send(vec![]);
+        s.reread_all();
+        assert!(read("pages/001.toml").contains("chapter = \"第1話\""), "{}", read("pages/001.toml"));
+        assert!(!read("pages/002.toml").contains("chapter"));
     }
 
     #[test]

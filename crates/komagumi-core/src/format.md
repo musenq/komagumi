@@ -16,6 +16,7 @@ my-manga/
 ```toml
 schema = 1
 title = "作品名"
+authors = ["作者の名前"]  # 何人でも書ける。PDFと電子書籍に入る
 
 [page]
 size = [182, 257]        # 仕上がり寸法 [幅, 高さ]。B5
@@ -37,7 +38,7 @@ outline = 0              # 文字のフチの太さ（mm）
 outline_color = "#ffffff" # フチの色
 ```
 
-省略した項目には上の値が使われる。
+省略した項目には上の値が使われる（作者は、省略すると入らない）。
 
 絵の上に直接置く文字（`shape = "none"`）には、フチのあるスタイルを作って使う。カラーの作品では、音や場面に合わせて色も変えられる。
 
@@ -154,6 +155,16 @@ page_number = { start = 1, position = "outer", style = "number" }
 
 外側がどちらかは、1ページ目を置く側で決まる。省略すると、1ページ目が1人で始まり、2と3が向かい合う冊子の形になる。1と2を向かい合わせるときは、右から読む作品なら `first_side = "right"`、左から読む作品なら `first_side = "left"` と `[page]` に書く。
 
+### 電子書籍の表紙と目次
+
+`komagumi export --format epub` で、ストアに出せる固定レイアウトの電子書籍（EPUB）を `out/book.epub` に作る。作品名は必ず要る。
+
+- 表紙は、1枚だけで見せる最初のページ。何も書かなければ1ページ目が表紙になる。1ページ目から話が始まる作品では、別に用意した絵を、`komagumi.toml` の一番上（`[page]` より前）に `cover = "assets/cover.png"` と書く。絵は切らずにページの大きさに合わせ、縦横の比が違えば端に余白を付ける
+- 目次には、話が始まるページの `[layout]` に書いた `chapter = "第1話"` が並ぶ
+- 左右のページが対になるように、足りない所には何もないページを自動で入れる
+- ページの絵は、高さ2560pxのJPEGになる。`--height 1600` で変えられる。`--lossless` でPNGにできるが、Kindleに出すときは付けない
+- 作品名と作者が同じなら、書き出し直しても同じ本として扱われる
+
 ### 漢字とかなの書体
 
 漢字とかなで書体を分けられる。`font` は英数字と、指定のない文字に使う。句読点やかっこは `kana` に含む。
@@ -243,6 +254,7 @@ rows = [
 | `top` | 1段目の上に、余白のほかに空ける高さ（mm）。題名を置くときに使う（下の「題名」を参照） | `0` |
 | `gutter` | このページだけの空白。`{ rows = 4 }` のように、変えるほうだけ書ける | `komagumi.toml` の値 |
 | `background_color` | このページだけの紙の色。回想のページを `"#1e242c"` にするなど | `komagumi.toml` の値 |
+| `chapter` | このページから始まる話や章の名前。電子書籍の目次に入る。続きのページには書かない | なし |
 | `page_number` | `false` で、このページの番号を消す | `true` |
 
 ### [[panel]]
@@ -584,7 +596,7 @@ text = "駅前に新しいお店ができたの"
 {
   "version": "81d0c2a97f3e",
   "edits": [
-    { "op": "set", "target": "book", "title": "作品名" },
+    { "op": "set", "target": "book", "title": "作品名", "authors": ["作者の名前"], "cover": "assets/cover.png" },
     { "op": "set", "target": "page", "size": [128, 182], "bleed": null },
     { "op": "set", "target": "styles.sfx", "font": "gothic", "size": 44, "outline": 0.8 },
     { "op": "remove", "target": "styles.old" }

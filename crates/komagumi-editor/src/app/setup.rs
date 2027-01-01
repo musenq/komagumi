@@ -10,6 +10,7 @@ use komagumi_core::{Project, font};
 use komagumi_render::{Area, Options, render};
 use serde_json::{Map, Value, json};
 
+use super::parts::kept;
 use super::*;
 use crate::look::{SHAPES, section, tool};
 use crate::setting::{self, Setting, style_target};
@@ -37,6 +38,8 @@ pub(super) struct Settings {
     style: String,
     /// 書きかけの作品名
     title: Option<String>,
+    /// 書きかけの作者。「、」で区切る
+    authors: Option<String>,
     /// 新しく作る書体スタイルの名前
     naming: Option<String>,
     /// つまみを動かしている途中の値。離したら保存する
@@ -59,6 +62,7 @@ impl Settings {
             faces: style.is_some(),
             style: style.unwrap_or(NORMAL).into(),
             title: None,
+            authors: None,
             naming: None,
             held: None,
             sample: None,
@@ -69,6 +73,25 @@ impl Settings {
     pub(super) fn drawn(&self) -> bool {
         self.sample.is_some()
     }
+}
+
+/// 紙とコマの欄で、決まったこと
+#[derive(Default)]
+struct Paper {
+    /// 作品名か作者を書き終えた
+    named: bool,
+    /// 表紙を選ぶなら `true`、使わなくするなら `false`
+    cover: Option<bool>,
+}
+
+/// `komagumi.toml` の一番上の項目を変える
+fn book_change(setting: &Setting, path: &'static str, value: Value) -> setting::Change {
+    setting::Change::Set { target: "book".into(), path, was: setting.value("book", path), value }
+}
+
+/// 「、」などで区切った名前
+fn names_in(text: &str) -> Vec<String> {
+    text.split(['、', ',', '，']).map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).collect()
 }
 
 /// 1つの表の項目を並べる欄
@@ -318,19 +341,24 @@ impl Work {
         self.settings = None;
     }
 
-    /// 書きかけの作品名を保存する
+    /// 書きかけの作品名と作者を保存する
     pub(super) fn save_title(&mut self) {
-        let Some(title) = self.settings.as_mut().and_then(|s| s.title.take()) else { return };
+        let Some(state) = &mut self.settings else { return };
+        let (title, authors) = (state.title.take(), state.authors.take());
         let Some(setting) = self.book.as_ref().and_then(|b| b.setting.as_ref()) else { return };
-        let title = title.trim();
-        if title != setting.book.title {
-            let was = setting.value("book", "title");
-            self.change_setting(&setting::Change::Set {
-                target: "book".into(),
-                path: "title",
-                was,
-                value: json!(title),
-            });
+        let mut changes = vec![];
+        if let Some(title) = title.as_deref().map(str::trim).filter(|t| *t != setting.book.title) {
+            changes.push(book_change(setting, "title", json!(title)));
+        }
+        if let Some(authors) = authors.map(|a| names_in(&a)).filter(|a| *a != setting.book.authors) {
+            changes.push(book_change(
+                setting,
+                "authors",
+                if authors.is_empty() { Value::Null } else { json!(authors) },
+            ));
+        }
+        for change in changes {
+            self.change_setting(&change);
         }
     }
 
@@ -394,7 +422,7 @@ impl Work {
         });
         ui.weak("変えると、全部のページがすぐに変わります。上の「元に戻す」で戻せます");
 
-        let (mut change, mut choose, mut title_done) = (None, None, false);
+        let (mut change, mut choose, mut done) = (None, None, Paper::default());
         if state.faces {
             if !setting.book.styles.contains_key(&state.style) {
                 state.style = NORMAL.into();
@@ -402,7 +430,7 @@ impl Work {
             change = self.style_list(ui, &mut state, &setting, ime);
             choose = Self::style_form(&self.root, ui, &mut state, &setting);
         } else {
-            title_done = Self::paper_form(ui, &mut state, &setting, ime);
+            done = Self::paper_form(ui, &mut state, &setting, ime);
         }
         // つまみを離したら保存する
         if !ui.input(|i| i.pointer.any_down())
@@ -412,12 +440,29 @@ impl Work {
         }
         let target = style_target(&state.style);
         let was = choose.map(|path| (path, setting.value(&target, path)));
+        let cover = done.cover.map(|choose| (choose, book_change(&setting, "cover", Value::Null)));
         self.settings = Some(state);
         if let Some(book) = &mut self.book {
             book.setting = Some(setting);
         }
-        if title_done {
+        if done.named {
             self.save_title();
+        }
+        let mut copied = false;
+        match cover {
+            Some((false, remove)) => change = Some(remove),
+            Some((true, mut put)) => {
+                if let Some(file) = self.image_dialog(window).pick_file() {
+                    copied = making::is_outside(&self.root, &file);
+                    change = self.cover_from(&file).map(|path| {
+                        if let setting::Change::Set { value, .. } = &mut put {
+                            *value = json!(path);
+                        }
+                        put
+                    });
+                }
+            }
+            None => {}
         }
         if let Some((path, was)) = was
             && let Some(file) = self.font_dialog(window).pick_file()
@@ -437,7 +482,9 @@ impl Work {
                     state.naming = None;
                 }
                 setting::Change::RemoveStyle { .. } => state.style = NORMAL.into(),
-                setting::Change::Set { .. } => {}
+                setting::Change::Set { value, .. } => {
+                    self.told = value.as_str().filter(|_| copied).map(|path| kept(&[path.to_owned()]));
+                }
             }
         }
     }
@@ -450,11 +497,16 @@ impl Work {
         }
     }
 
-    /// 紙とコマの設定。作品名を書き終えたら `true`
-    fn paper_form(ui: &mut egui::Ui, state: &mut Settings, setting: &Setting, ime: &mut Ime) -> bool {
+    /// 表紙の絵を作品に入れ、設定に書くパスを返す
+    fn cover_from(&mut self, file: &Path) -> Option<String> {
+        making::add_image(&self.root, file).map_err(|e| self.notice = Some(e)).ok()
+    }
+
+    /// 紙とコマの設定
+    fn paper_form(ui: &mut egui::Ui, state: &mut Settings, setting: &Setting, ime: &mut Ime) -> Paper {
         let page = &setting.book.page;
         section(ui, icons::BOOK_OPEN, "作品");
-        ui.label("作品の名前").on_hover_text("PDFの題名になります。作品のフォルダの名前は変わりません");
+        ui.label("作品の名前").on_hover_text("PDFと電子書籍の題名になります。作品のフォルダの名前は変わりません");
         let id = egui::Id::unique("title of the work");
         let mut title = state.title.clone().unwrap_or_else(|| setting.book.title.clone());
         let field = egui::TextEdit::singleline(&mut title).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
@@ -463,6 +515,32 @@ impl Work {
             state.title = Some(title);
         }
         ime.keep_undo(ui.ctx(), id);
+        let mut done = Paper { named: field.lost_focus(), cover: None };
+
+        ui.label("作者").on_hover_text("PDFと電子書籍に入ります。何人もいるときは「、」で区切ります");
+        let id = egui::Id::unique("authors of the work");
+        let mut authors = state.authors.clone().unwrap_or_else(|| setting.book.authors.join("、"));
+        let field = egui::TextEdit::singleline(&mut authors).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
+        let field = ui.add(field.hint_text("名前、名前"));
+        if field.changed() {
+            state.authors = Some(authors);
+        }
+        done.named |= field.lost_focus();
+        ime.keep_undo(ui.ctx(), id);
+
+        let about = "電子書籍の最初に1枚で見せ、本棚にも出る絵です。選ばないと、1ページ目が表紙になります";
+        ui.horizontal(|ui| {
+            ui.label("電子書籍の表紙").on_hover_text(about);
+            if ui.button("絵を選ぶ…").on_hover_text(about).clicked() {
+                done.cover = Some(true);
+            }
+            if setting.book.cover.is_some() && ui.button("使わない").clicked() {
+                done.cover = Some(false);
+            }
+        });
+        if let Some(cover) = &setting.book.cover {
+            ui.add(egui::Label::new(RichText::new(cover.display().to_string()).weak()).truncate());
+        }
 
         let mut form = Form { setting, target: "page".into(), held: &mut state.held, choose: None };
         let mm = (0.5, "mm");
@@ -543,7 +621,7 @@ impl Work {
                 form.choice(ui, "page_number.style", ("書体", ""), style.as_deref(), &styles);
             });
         }
-        field.lost_focus()
+        done
     }
 
     /// 書体スタイルを選ぶ、足す、消す

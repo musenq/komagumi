@@ -1,5 +1,6 @@
 //! シーンをPNGとPDFに書き出す。
 
+mod epub;
 pub mod export;
 mod glyph;
 pub mod overview;
@@ -37,6 +38,8 @@ pub enum Error {
     Encode(String),
     #[error("PDFを作れません: {0}")]
     Pdf(String),
+    #[error("電子書籍（EPUB）を作れません: {0}")]
+    Epub(String),
     #[error("PSDを作れません: {0}")]
     Psd(String),
     #[error(transparent)]

@@ -17,7 +17,8 @@ fn sample() -> Project {
 }
 
 fn pdf(project: &Project, pages: &[u32]) -> Vec<u8> {
-    let mut pdf = Pdf::new(PdfOptions { title: project.book.title.clone(), rtl: true, bleed: true, lossless: false });
+    let mut pdf =
+        Pdf::new(PdfOptions { title: project.book.title.clone(), rtl: true, bleed: true, ..PdfOptions::default() });
     for n in pages {
         pdf.add_page(&compose(project, &project.page(*n).unwrap()).unwrap()).unwrap();
     }

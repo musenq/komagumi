@@ -26,6 +26,7 @@ komagumi new my-manga             # 作品フォルダを作る
 komagumi -p my-manga render       # 全ページを out/ に書き出す
 komagumi -p my-manga render 1 --dpi 600 --bleed   # 印刷用（塗り足し込み）
 komagumi -p my-manga export       # 全ページを1冊のPDFにする
+komagumi -p my-manga export --format epub   # 電子書籍（EPUB）にする
 komagumi -p my-manga overview     # 全ページを見開きの形に並べた画像にする
 komagumi -p my-manga check        # 文字のはみ出しなどを検査する（--json でAI向け）
 komagumi -p my-manga show 1       # 計算後の位置を見る

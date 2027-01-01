@@ -27,6 +27,7 @@ const PT: f32 = 72.0 / 25.4;
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub title: String,
+    pub authors: Vec<String>,
     /// 右から左へめくる
     pub rtl: bool,
     /// 塗り足しまで含めるか。仕上がりの位置はTrimBoxに入れる
@@ -64,6 +65,7 @@ impl Pdf {
         document.set_metadata(
             Metadata::new()
                 .title(options.title.clone())
+                .authors(options.authors.clone())
                 .language("ja".into())
                 .creator("komagumi".into())
                 .text_direction(direction),

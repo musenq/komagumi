@@ -7,18 +7,26 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use komagumi_core::Project;
 use komagumi_core::diagnostic::Rule;
 use komagumi_render::Format;
-use komagumi_render::export::{self, Export, Exported, Kind};
+use komagumi_render::export::{self, EPUB_HEIGHT, Export, Exported, Kind};
 
 use super::*;
 
-/// 選べる形。画像でなければPDF
-const KINDS: [(Option<Format>, &str, &str); 5] = [
-    (None, "PDF", "全部のページを1冊にまとめます"),
-    (Some(Format::Png), "PNG", "1ページずつの画像です。きれいなまま残ります"),
-    (Some(Format::Jpeg), "JPEG", "1ページずつの画像です。カラーの絵では、ファイルが小さくなります"),
-    (Some(Format::Webp), "WebP", "1ページずつの画像です。きれいなまま、PNGより小さくなります"),
+/// 選べる形
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Form {
+    Pdf,
+    Epub,
+    Image(Format),
+}
+
+const KINDS: [(Form, &str, &str); 6] = [
+    (Form::Pdf, "PDF", "全部のページを1冊にまとめます"),
+    (Form::Epub, "電子書籍（EPUB）", "ストアに出せる、固定レイアウトの電子書籍です。作者、表紙、話の名前も入ります"),
+    (Form::Image(Format::Png), "PNG", "1ページずつの画像です。きれいなまま残ります"),
+    (Form::Image(Format::Jpeg), "JPEG", "1ページずつの画像です。カラーの絵では、ファイルが小さくなります"),
+    (Form::Image(Format::Webp), "WebP", "1ページずつの画像です。きれいなまま、PNGより小さくなります"),
     (
-        Some(Format::Psd),
+        Form::Image(Format::Psd),
         "PSD（レイヤー分け）",
         "絵、枠線、フキダシ、文字が別のレイヤーになります。CLIP STUDIO PAINTなどで仕上げの加筆をするときに使います。文字も絵になります",
     ),
@@ -26,6 +34,13 @@ const KINDS: [(Option<Format>, &str, &str); 5] = [
 
 const SIZES: [(f32, &str); 4] =
     [(150.0, "150（画面で読む）"), (300.0, "300"), (350.0, "350（カラーの印刷）"), (600.0, "600（白黒の印刷）")];
+
+/// 電子書籍の、ページの絵の高さ（px）
+const HEIGHTS: [(u32, &str); 3] = [
+    (1600, "1600（軽い。BOOK☆WALKERのおすすめ）"),
+    (EPUB_HEIGHT, "2560（ふつう）"),
+    (3200, "3200（大きい画面で拡大しても細かい）"),
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Which {
@@ -76,8 +91,10 @@ pub(super) fn pages_in(text: &str, all: &[u32]) -> Result<Vec<u32>, String> {
 /// 前に選んだ書き出し方。もう一度開いたときに使う
 #[derive(Clone, PartialEq)]
 pub(super) struct Choice {
-    format: Option<Format>,
+    form: Form,
     dpi: f32,
+    /// 電子書籍の絵の高さ
+    height: u32,
     which: Which,
     /// 選んで書き出すときの、ページの番号
     some: String,
@@ -90,8 +107,9 @@ pub(super) struct Choice {
 impl Default for Choice {
     fn default() -> Self {
         Self {
-            format: None,
+            form: Form::Pdf,
             dpi: 150.0,
+            height: EPUB_HEIGHT,
             which: Which::All,
             some: String::new(),
             bleed: false,
@@ -130,7 +148,8 @@ impl From<Exported> for Finished {
             let found = p.diagnostics.iter().filter(|d| d.rule == Rule::LowResolution || d.rule.print_only());
             found.map(|d| format!("{}ページ {}　{}", p.page, d.target, d.message))
         });
-        Self { complete, notes: notes.collect(), files: done.files }
+        // 1冊全体のことを先に見せる
+        Self { complete, notes: done.notes.iter().cloned().chain(notes).collect(), files: done.files }
     }
 }
 
@@ -138,10 +157,12 @@ impl Work {
     /// 書き出し方と、書き出すページ。ページの書き方がおかしければ、その理由
     fn export(&self) -> (Export, Result<Vec<u32>, String>) {
         let c = &self.choice;
-        let kind = match c.format {
-            Some(format) => Kind::Pages { format, dpi: c.dpi },
-            None => Kind::Pdf { lossless: c.lossless },
+        let kind = match c.form {
+            Form::Image(format) => Kind::Pages { format, dpi: c.dpi },
+            Form::Pdf => Kind::Pdf { lossless: c.lossless },
+            Form::Epub => Kind::Epub { height: c.height, lossless: c.lossless },
         };
+        let bleed = c.bleed && c.form != Form::Epub;
         let folder = c.folder.clone().unwrap_or_else(|| self.root.join("out"));
         let all = self.book.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
         let pages = match c.which {
@@ -149,7 +170,7 @@ impl Work {
             Which::This => Ok(vec![self.selected]),
             Which::Some => pages_in(&c.some, &all),
         };
-        (Export { kind, bleed: c.bleed, folder, file: None }, pages)
+        (Export { kind, bleed, folder, file: None }, pages)
     }
 
     /// 書きかけを保存してから、書き出し方を選ぶ窓を開く
@@ -247,16 +268,16 @@ impl Work {
         let selected = self.selected;
         let c = &mut self.choice;
         ui.label("形式");
-        for (format, name, about) in KINDS {
-            if ui.radio(c.format == format, name).on_hover_text(about).clicked() && c.format != format {
-                c.format = format;
+        for (form, name, about) in KINDS {
+            if ui.radio(c.form == form, name).on_hover_text(about).clicked() && c.form != form {
+                c.form = form;
                 // 続きを描くためのものは、初めから細かくする
-                if format == Some(Format::Psd) {
+                if form == Form::Image(Format::Psd) {
                     c.dpi = c.dpi.max(Format::Psd.usual_dpi());
                 }
             }
         }
-        let about = KINDS.iter().find(|k| k.0 == c.format).map_or("", |k| k.2);
+        let about = KINDS.iter().find(|k| k.0 == c.form).map_or("", |k| k.2);
         ui.weak(about);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -272,7 +293,18 @@ impl Work {
                 ui.add(egui::TextEdit::singleline(&mut c.some).id(id).desired_width(160.0).hint_text("1-3, 5"));
             });
         }
-        if c.format.is_some() {
+        if c.form == Form::Epub {
+            ui.horizontal(|ui| {
+                ui.label("絵の高さ（px）");
+                let name = HEIGHTS.iter().find(|s| s.0 == c.height).map_or("そのほか", |s| s.1);
+                egui::ComboBox::from_id_salt("height").selected_text(name).show_ui(ui, |ui| {
+                    for (height, name) in HEIGHTS {
+                        ui.selectable_value(&mut c.height, height, name);
+                    }
+                });
+            });
+        }
+        if let Form::Image(_) = c.form {
             ui.horizontal(|ui| {
                 ui.label("細かさ（dpi）");
                 let name = SIZES.iter().find(|s| s.0 == c.dpi).map_or("そのほか", |s| s.1);
@@ -286,11 +318,19 @@ impl Work {
                     .on_hover_text("左右にドラッグするか、クリックして数字を打ちます");
             });
         } else {
-            ui.checkbox(&mut c.lossless, "絵を元のまま入れる")
-                .on_hover_text("ファイルは大きくなります。付けないと、小さくなるカラーの絵を高画質のJPEGにします");
+            let about = if c.form == Form::Epub {
+                "絵をPNGにします。ファイルは大きくなります。Kindleに出すときは、JPEGしか使えないので付けません"
+            } else {
+                "ファイルは大きくなります。付けないと、小さくなるカラーの絵を高画質のJPEGにします"
+            };
+            ui.checkbox(&mut c.lossless, "絵を元のまま入れる").on_hover_text(about);
         }
-        ui.checkbox(&mut c.bleed, "塗り足しを含める")
-            .on_hover_text("印刷所に出すときに付けます。仕上がりより少し外まで書き出します");
+        if c.form == Form::Epub {
+            ui.weak("作者と表紙は「作品の設定」、目次に出す話の名前は、何も選んでいないときの右の欄で決めます");
+        } else {
+            ui.checkbox(&mut c.bleed, "塗り足しを含める")
+                .on_hover_text("印刷所に出すときに付けます。仕上がりより少し外まで書き出します");
+        }
         ui.add_space(6.0);
         let (how, pages) = self.export();
         ui.horizontal(|ui| {

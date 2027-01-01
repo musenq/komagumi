@@ -8,6 +8,7 @@ use crate::{Error, Result};
 
 const BOOK: &str = r#"schema = 1
 title = "新しい作品"
+# authors = ["作者の名前"]   # PDFと電子書籍に入る
 
 [page]
 size = [182, 257]        # B5

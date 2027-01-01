@@ -10,7 +10,7 @@ use komagumi_core::manuscript::{BOOK_FILE, Side, parse_book};
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Page, Project, Scene, arrange, starter};
 use komagumi_render::export::{self, Export, Exported, ExportedPage};
-pub use komagumi_render::export::{Kind, UsedFonts, complete, remember};
+pub use komagumi_render::export::{EPUB_HEIGHT, EPUB_HEIGHTS, Kind, UsedFonts, complete, remember};
 use komagumi_render::{Area, Options, Rendered, overview, print};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -124,7 +124,26 @@ impl Drawing {
     }
 }
 
-/// 1冊のPDFか、1ページずつの画像に書き出す。`file` は、PDFのファイルを変えるとき
+/// 1冊にまとめる書き出し方。使えない組み合わせなら、直し方を返す
+pub fn book_kind(epub: bool, bleed: bool, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
+    if !epub {
+        if height.is_some() {
+            bail!("height は電子書籍（epub）だけで使えます。何も書き出していません");
+        }
+        return Ok(Kind::Pdf { lossless });
+    }
+    if bleed {
+        bail!("bleed は印刷用なので、電子書籍（epub）では使えません。付けずに書き出してください");
+    }
+    let height = height.unwrap_or(EPUB_HEIGHT);
+    if !EPUB_HEIGHTS.contains(&height) {
+        let (from, to) = (EPUB_HEIGHTS.start(), EPUB_HEIGHTS.end());
+        bail!("height は{from}〜{to}の数（px）にしてください。何も書き出していません");
+    }
+    Ok(Kind::Epub { height, lossless })
+}
+
+/// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す。`file` は、1冊にまとめるファイルを変えるとき
 pub fn export(
     root: &Path,
     pages: Vec<u32>,

@@ -11,7 +11,25 @@ use crate::look::{button, section};
 const LAYOUT: &str = "layout";
 
 impl Work {
-    pub(super) fn sheet_form(&mut self, ui: &mut egui::Ui) {
+    /// 書きかけの、話の名前を保存する
+    pub(super) fn save_chapter(&mut self) {
+        let Some((page, text)) = self.chapter.take() else { return };
+        let Some((_, base)) = self.pages.get(&page).filter(|s| !s.stale).and_then(|s| s.placed.as_ref()) else {
+            return;
+        };
+        let text = text.trim();
+        if text != base.layout.chapter.as_deref().unwrap_or_default() {
+            let value = if text.is_empty() { Value::Null } else { json!(text) };
+            let base = base.clone();
+            self.put(page, &base, vec![set(LAYOUT, vec![("chapter", value)])]);
+        }
+    }
+
+    pub(super) fn sheet_form(&mut self, ui: &mut egui::Ui, ime: &mut Ime) {
+        // ほかのページへ移ったら、書きかけを残さない
+        if self.chapter.as_ref().is_some_and(|c| c.0 != self.selected) {
+            self.save_chapter();
+        }
         let Some(page) = self.written().cloned() else { return };
         let Some(setup) = self.book.as_ref().and_then(|b| b.setting.as_ref()).map(|s| s.book.page.clone()) else {
             return;
@@ -24,6 +42,8 @@ impl Work {
         ui.add_space(4.0);
         let layout = &page.layout;
         let (mut act, mut edit) = (None, None);
+        let typed = self.chapter.as_ref().filter(|c| c.0 == self.selected).map(|c| c.1.clone());
+        let (mut named, mut left) = (None, false);
         let held = |key: &str| self.previewing(LAYOUT, key);
         egui::Grid::new("sheet").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
             ui.label("コマの上の空き").on_hover_text("1段目のコマの上に、余白のほかに空ける高さです。題名を置けます");
@@ -87,7 +107,26 @@ impl Work {
                 }
             });
             ui.end_row();
+
+            ui.label("話の名前")
+                .on_hover_text("ここから始まる話の名前です。電子書籍の目次に入ります。続きのページには書きません");
+            let id = egui::Id::unique(("chapter", self.selected));
+            let mut text = typed.clone().or_else(|| layout.chapter.clone()).unwrap_or_default();
+            let field = egui::TextEdit::singleline(&mut text).id(id).desired_width(150.0).event_filter(FILTER);
+            let field = ui.add(field.hint_text("第1話 はじまり"));
+            if field.changed() {
+                named = Some(text);
+            }
+            left = field.lost_focus();
+            ime.keep_undo(ui.ctx(), id);
+            ui.end_row();
         });
+        if let Some(text) = named {
+            self.chapter = Some((self.selected, text));
+        }
+        if left {
+            self.save_chapter();
+        }
         let numbered = setup.page_number.as_ref().is_some_and(|n| n.setup().is_some());
         let mut shown = layout.page_number;
         let about = if numbered {

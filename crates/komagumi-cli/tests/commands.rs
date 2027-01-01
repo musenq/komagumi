@@ -142,6 +142,27 @@ fn writing_out_records_the_fonts() {
 }
 
 #[test]
+fn an_electronic_book_is_written() {
+    let work = Work::new("epub");
+    let magic = |path: &str| std::fs::read(work.0.join(path)).unwrap()[30..58].to_vec();
+    let out = work.run(&["export", "--format", "epub", "--height", "600"]);
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stderr).contains("authors = "), "{out:?}");
+    assert_eq!(magic("out/book.epub"), b"mimetypeapplication/epub+zip");
+    // 拡張子でも選べる
+    let file = work.0.join("a.epub");
+    assert!(work.run(&["export", "-o", file.to_str().unwrap(), "--height", "600"]).status.success());
+    assert_eq!(magic("a.epub"), b"mimetypeapplication/epub+zip");
+    for (args, hint) in [
+        (&["--format", "epub", "--bleed"][..], "印刷用"),
+        (&["--height", "600"], "epub"),
+        (&["--format", "epub", "--height", "5"], "600〜"),
+    ] {
+        let out = work.run(&[&["export"], args].concat());
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(hint), "{out:?}");
+    }
+}
+
+#[test]
 fn printing_warns_about_rough_line_art() {
     let work = Work::new("print");
     let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample/assets/cut01.png");

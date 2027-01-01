@@ -56,19 +56,25 @@ enum Command {
         #[arg(long, value_enum)]
         first_side: Option<FirstSide>,
     },
-    /// 1冊のPDFに書き出す
+    /// 1冊のPDFか、電子書籍（EPUB）に書き出す
     Export {
         /// ページ番号。省略すると全ページ
         pages: Vec<u32>,
-        /// 書き出し先のファイル。省略すると out/book.pdf
+        /// 形式。省略すると、-o の拡張子から決めるか、pdf
+        #[arg(short, long, value_enum)]
+        format: Option<BookFormat>,
+        /// 書き出し先のファイル。省略すると out/book.pdf か out/book.epub
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// 塗り足しまで含めて書き出す（印刷用）
+        /// 塗り足しまで含めて書き出す（印刷用のPDF）
         #[arg(long)]
         bleed: bool,
-        /// 絵を劣化させずに入れる。省略すると、小さくなる絵（おもにカラー）を高画質のJPEGにする
+        /// 絵を劣化させずに入れる。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）
         #[arg(long)]
         lossless: bool,
+        /// 電子書籍の、ページの絵の高さ（px）。省略すると2560
+        #[arg(long, value_name = "PX")]
+        height: Option<u32>,
     },
     /// 原稿を検査する。エラーがあると終了コードが1になる
     Check {
@@ -223,6 +229,13 @@ enum FirstSide {
     Right,
 }
 
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+enum BookFormat {
+    Pdf,
+    /// 固定レイアウトの電子書籍
+    Epub,
+}
+
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum SchemaKind {
     Page,
@@ -243,7 +256,11 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::New { dir } => new(&dir).map(|()| true),
         Command::Render(args) => render_pages(root, args),
         Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
-        Command::Export { pages, output, bleed, lossless } => export(root, pages, output, bleed, lossless),
+        Command::Export { pages, format, output, bleed, lossless, height } => {
+            let named = output.as_ref().and_then(|o| o.extension()).is_some_and(|e| e.eq_ignore_ascii_case("epub"));
+            let format = format.unwrap_or(if named { BookFormat::Epub } else { BookFormat::Pdf });
+            export(root, pages, work::book_kind(format == BookFormat::Epub, bleed, lossless, height)?, bleed, output)
+        }
         Command::Check { pages, print, json } => check(root, pages, print, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Move { page, to } => {
@@ -360,11 +377,12 @@ fn overview(
     Ok(ok)
 }
 
-fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool, lossless: bool) -> anyhow::Result<bool> {
-    let result = work::export(root, pages, Kind::Pdf { lossless }, bleed, output)?;
+fn export(root: &Path, pages: Vec<u32>, kind: Kind, bleed: bool, output: Option<PathBuf>) -> anyhow::Result<bool> {
+    let result = work::export(root, pages, kind, bleed, output)?;
     for p in &result.pages {
         print_diagnostics(p.page, &p.diagnostics);
     }
+    result.notes.iter().for_each(|n| eprintln!("{n}"));
     result.files.iter().for_each(|f| println!("{}（{}ページ）", f.display(), result.pages.len()));
     Ok(result.complete())
 }

@@ -59,9 +59,9 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
     match edit {
         BookEdit::Set { target: name, values } => match target(name)? {
             Target::Book => {
-                if let Some(key) = values.keys().find(|k| *k != "title") {
+                if let Some(key) = values.keys().find(|k| !["title", "authors", "cover"].contains(&k.as_str())) {
                     return Err(error(format!(
-                        "book で編集できるのは title だけです（{key} は書けません）。判型は page、書体は styles.名前 を target にしてください"
+                        "book で編集できるのは title、authors、cover だけです（{key} は書けません）。判型は page、書体は styles.名前 を target にしてください"
                     )));
                 }
                 set(doc.as_table_mut(), values)
@@ -193,7 +193,7 @@ size = 20   # 級
         let out = run(
             BOOK,
             json!([
-                { "op": "set", "target": "book", "title": "新しい題" },
+                { "op": "set", "target": "book", "title": "新しい題", "authors": ["名前"], "cover": "assets/a.png" },
                 { "op": "set", "target": "page", "size": [128, 182], "margin": { "top": 12, "bottom": 9 } },
                 { "op": "set", "target": "styles.normal", "size": 18 },
                 { "op": "set", "target": "styles.sfx", "font": "gothic", "size": 44, "outline": 0.8 }
@@ -205,6 +205,7 @@ size = 20   # 級
         assert!(out.ends_with("\n[styles.sfx]\nfont = \"gothic\"\nsize = 44\noutline = 0.8\n"), "{out}");
         let book = parse_book(&out, "b").unwrap();
         assert_eq!((book.page.margin.top, book.page.margin.bottom), (12.0, 9.0));
+        assert_eq!((book.authors, book.cover), (vec!["名前".into()], Some("assets/a.png".into())));
     }
 
     #[test]
@@ -224,7 +225,7 @@ size = 20   # 級
     fn mistakes_say_what_to_do() {
         let fail = |v| run(BOOK, v).unwrap_err().to_string();
         assert!(fail(json!([{ "op": "set", "target": "normal", "size": 1 }])).contains("styles.名前"));
-        assert!(fail(json!([{ "op": "set", "target": "book", "page": {} }])).contains("title だけ"));
+        assert!(fail(json!([{ "op": "set", "target": "book", "page": {} }])).contains("title、authors、cover だけ"));
         assert!(fail(json!([{ "op": "remove", "target": "page" }])).contains("消せません"));
         assert!(fail(json!([{ "op": "remove", "target": "styles.x" }])).contains("1番目"));
         assert!(!run(BOOK, json!([{ "op": "remove", "target": "styles.normal" }])).unwrap().contains("antique"));

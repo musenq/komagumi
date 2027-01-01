@@ -10,7 +10,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 
 ## コードの流れ
 
-`manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`arrange` で配置を決め、`Scene` を作る）→ `komagumi-render`（PNG、PDF、PSD。作品をまとめて書き出すのは `export.rs`）
+`manuscript.rs`（読み込みと検証）→ `layout.rs`（コマの形）→ `text.rs` と `balloon.rs`（組版）→ `compose.rs`（`arrange` で配置を決め、`Scene` を作る）→ `komagumi-render`（PNG、PDF、PSD、EPUB。作品をまとめて書き出すのは `export.rs`、電子書籍の組み立ては `epub.rs`）
 
 背景が透明な絵の、人物のある所を調べるのは `figure.rs`。見開きの相手と、2ページに続く絵は `spread.rs`。配置を使うもの：`check.rs`（検査）、`show.rs`（計算後の位置）。原稿の書き換えは `edit.rs`、つかんで動かした結果と、コマやフキダシの足し引き、線でコマを切った結果を編集命令に変えるのは `adjust.rs`、`komagumi.toml` の書き換えは `edit_book.rs`。保存は必ず `history.rs` の `save` を通し、元に戻せるようにする。ページの並びは `pages.rs` で変える。新しい作品とページのひな形は `starter.rs`、コマ割りのひな形は `templates.rs`、全ページのセリフの検索と置換は `lines.rs`、台本を読んでフキダシに割り当てるのは `script.rs`、AIが操作中であることを編集画面に伝えるのは `activity.rs`。JSON Schemaは `schema.rs` が `manuscript.rs` の型から作る。IDを重ねた表示は `overlay.rs`
 

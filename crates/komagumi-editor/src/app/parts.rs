@@ -763,7 +763,7 @@ fn act_target(act: &Act) -> Option<&str> {
 }
 
 /// 絵をコピーした先の知らせ
-fn kept(copied: &[String]) -> String {
+pub(super) fn kept(copied: &[String]) -> String {
     match copied {
         [path] => format!("絵を、作品フォルダの {path} にコピーしました"),
         _ => format!("絵を{}枚、作品フォルダの assets にコピーしました", copied.len()),

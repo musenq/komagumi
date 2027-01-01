@@ -43,7 +43,7 @@ const INSTRUCTIONS: &str = "\
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
 判型、書体スタイル、色、フキダシの塗りと線と余白、影、ページ番号を変えるときは get_book と apply_book_edits を使う。
-仕上がりは export で書き出す。1冊のPDFのほか、format で1ページずつの画像や、レイヤーの分かれたPSDにもできる。
+仕上がりは export で書き出す。1冊のPDFのほか、format で電子書籍（epub）、1ページずつの画像、レイヤーの分かれたPSDにもできる。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
 const FORMAT_URI: &str = "komagumi://format";
@@ -247,6 +247,8 @@ enum Output {
     /// 1冊のPDF
     #[default]
     Pdf,
+    /// 1冊の電子書籍（固定レイアウトのEPUB）
+    Epub,
     /// 1ページずつのPNG
     Png,
     /// 1ページずつのJPEG
@@ -261,11 +263,12 @@ enum Output {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportArgs {
-    /// pdf、png、jpeg、webp、psd のどれか。省略すると pdf。psd は、絵、枠線、フキダシ、文字のレイヤーが分かれ、
+    /// pdf、epub、png、jpeg、webp、psd のどれか。省略すると pdf。epub は、ストアに出せる固定レイアウトの電子書籍。
+    /// 作者と表紙は komagumi.toml の authors と cover、目次は各ページの layout の chapter から入る。psd は、絵、枠線、フキダシ、文字のレイヤーが分かれ、
     /// お絵描きソフトで仕上げの加筆ができる（文字も絵になる）
     #[serde(default)]
     format: Output,
-    /// 画像の解像度（10〜1200）。省略すると150、psd では350。Webに載せるなら150、印刷用なら350以上が目安。PDFには使わない
+    /// 画像の解像度（10〜1200）。省略すると150、psd では350。Webに載せるなら150、印刷用なら350以上が目安。PDFと電子書籍には使わない
     #[serde(default)]
     dpi: Option<f32>,
     /// ページ番号。省略すると全ページ
@@ -274,9 +277,13 @@ struct ExportArgs {
     /// 塗り足しまで含める（印刷用）
     #[serde(default)]
     bleed: bool,
-    /// PDFだけで使う。真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、小さくなる絵（おもにカラー）を高画質のJPEGにする
+    /// PDFと電子書籍だけで使う。真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）。
+    /// Kindleに出す電子書籍では真にしない（JPEGしか使えないため）
     #[serde(default)]
     lossless: bool,
+    /// 電子書籍だけで使う、ページの絵の高さ（px）。省略すると2560
+    #[serde(default)]
+    height: Option<u32>,
 }
 
 /// 履歴の対象。ページ番号は、数で渡しても読めるようにする
@@ -728,7 +735,7 @@ impl Server {
     }
 
     #[tool(
-        description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に png、jpeg、webp、psd を書くと\
+        description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に epub を書くと電子書籍（out/book.epub）、png、jpeg、webp、psd を書くと\
             1ページずつの画像（out/001.png など）になる。psd はレイヤーが分かれ、お絵描きソフトで加筆できる。前に書き出したものは置き換える",
         annotations(
             title = "書き出す",
@@ -740,9 +747,9 @@ impl Server {
     )]
     async fn export(&self, Parameters(args): Parameters<ExportArgs>) -> CallToolResult {
         self.run(move |root| {
-            let ExportArgs { format, dpi, pages, bleed, lossless } = args;
+            let ExportArgs { format, dpi, pages, bleed, lossless, height } = args;
             let kind = match format {
-                Output::Pdf => None,
+                Output::Pdf | Output::Epub => None,
                 Output::Png => Some(Format::Png),
                 Output::Jpeg => Some(Format::Jpeg),
                 Output::Webp => Some(Format::Webp),
@@ -753,25 +760,31 @@ impl Server {
                 if !(10.0..=1200.0).contains(&dpi) {
                     bail!("dpi は10〜1200の数にしてください。何も書き出していません");
                 }
+                if height.is_some() {
+                    bail!("height は電子書籍（epub）だけで使えます。画像の細かさは dpi で決めてください");
+                }
                 if lossless {
-                    bail!("lossless はPDFだけで使えます。画像を劣化させたくないときは、png か webp にしてください");
+                    bail!("lossless はPDFと電子書籍だけで使えます。画像を劣化させたくないときは、png か webp にしてください");
                 }
                 Kind::Pages { format, dpi }
             } else {
                 if dpi.is_some() {
-                    bail!("dpi は画像だけで使えます。format に png、jpeg、webp、psd のどれかを書いてください");
+                    bail!("dpi は画像だけで使えます。電子書籍の絵の細かさは height で、画像にするなら format に png、jpeg、webp、psd のどれかを書いてください");
                 }
-                Kind::Pdf { lossless }
+                work::book_kind(format == Output::Epub, bleed, lossless, height)?
             };
             let done = work::export(root, pages, kind, bleed, None)?;
             let complete = done.complete();
             let mut files = done.files.iter().map(|f| work::location(root, f));
             let mut result = match kind {
-                Kind::Pdf { .. } => files.next().unwrap_or_default(),
+                Kind::Pdf { .. } | Kind::Epub { .. } => files.next().unwrap_or_default(),
                 Kind::Pages { .. } => json!({ "files": files.collect::<Vec<_>>() }),
             };
             result["complete"] = complete.into();
             result["pages"] = serde_json::to_value(done.pages.into_iter().map(PageReport::from).collect::<Vec<_>>())?;
+            if !done.notes.is_empty() {
+                result["notes"] = done.notes.into();
+            }
             if !complete {
                 result["note"] = "読めない画像があり、欠けたまま書き出しました。diagnostics を見てください".into();
             }

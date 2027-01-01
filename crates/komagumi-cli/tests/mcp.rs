@@ -410,6 +410,27 @@ fn a_book_is_exported_inside_the_project() {
 }
 
 #[test]
+fn an_electronic_book_has_a_cover_and_contents() {
+    let mut c = Client::with_project("epub");
+    let start = c.ok("get_book", json!({}));
+    let edit = json!({ "op": "set", "target": "book", "authors": ["作者"] });
+    c.ok("apply_book_edits", json!({ "version": start["version"], "edits": [edit] }));
+    let page = c.ok("get_page", json!({ "page": 1 }));
+    let edit = json!({ "op": "set", "target": "layout", "chapter": "第1話" });
+    c.ok("apply_edits", json!({ "page": 1, "version": page["version"], "edits": [edit] }));
+    let done = c.ok("export", json!({ "format": "epub", "height": 600 }));
+    assert_eq!(
+        (&done["complete"], &done["file"], &done["notes"]),
+        (&json!(true), &json!("out/book.epub"), &json!(null))
+    );
+    let data = std::fs::read(c.root.join("out/book.epub")).unwrap();
+    let text = String::from_utf8_lossy(&data);
+    assert!(text.contains(">第1話</a>") && text.contains(">作者</dc:creator>"));
+    assert!(c.fails("export", json!({ "format": "epub", "dpi": 300 })).contains("height"));
+    assert!(c.fails("export", json!({ "format": "png", "height": 600 })).contains("dpi"));
+}
+
+#[test]
 fn pages_are_exported_as_images() {
     let mut c = Client::with_project("images");
     c.ok("create_page", json!({}));

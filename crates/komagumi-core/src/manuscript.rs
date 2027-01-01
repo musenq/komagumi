@@ -28,9 +28,14 @@ pub struct Book {
     /// 原稿形式の版。今は 1
     #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
-    /// 作品名。PDFの題名になる
+    /// 作品名。PDFと電子書籍の題名になる
     #[serde(default)]
     pub title: String,
+    /// 作者の名前。`["原作の人", "作画の人"]` のように、何人でも書ける。PDFと電子書籍に入る
+    #[serde(default)]
+    pub authors: Vec<String>,
+    /// 電子書籍の表紙の絵。作品フォルダからの相対パス。省略すると、見開きにならない1ページ目が表紙になる
+    pub cover: Option<PathBuf>,
     /// 判型と余白。長さはmm
     #[serde(default)]
     pub page: PageSetup,
@@ -389,11 +394,20 @@ pub struct Layout {
     /// このページに番号を入れるか。`komagumi.toml` の `page_number` を使うときだけ効く
     #[serde(default = "yes")]
     pub page_number: bool,
+    /// このページから始まる話や章の名前。電子書籍の目次に入る
+    pub chapter: Option<String>,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { rows: vec![], top: 0.0, background_color: None, gutter: PageGutter::default(), page_number: true }
+        Self {
+            rows: vec![],
+            top: 0.0,
+            background_color: None,
+            gutter: PageGutter::default(),
+            page_number: true,
+            chapter: None,
+        }
     }
 }
 
@@ -864,6 +878,15 @@ fn check_schema(schema: u32, path: &str) -> Result<()> {
 pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     let mut book: Book = parse(source, path)?;
     check_schema(book.schema, path)?;
+    if let Some(cover) = book.cover.as_ref().filter(|c| !inside(c)) {
+        let cover = cover.display();
+        return Err(invalid(
+            path,
+            format!(
+                "cover の画像 {cover} は作品フォルダの外にあります。中にコピーして、そこからの相対パスを書いてください"
+            ),
+        ));
+    }
     let p = &book.page;
     let area = [p.size[0] - p.margin.left - p.margin.right, p.size[1] - p.margin.top - p.margin.bottom];
     let lengths = [p.bleed, p.border, p.gutter.rows, p.gutter.panels];
@@ -977,7 +1000,7 @@ fn misplaced(message: &str) -> Option<String> {
         }
         _ => {}
     }
-    ["background_color", "page_number"].contains(&key).then(|| format!("{key} は [layout] に書いてください"))
+    ["background_color", "page_number", "chapter"].contains(&key).then(|| format!("{key} は [layout] に書いてください"))
 }
 
 /// `b` を `to` につなげない理由
