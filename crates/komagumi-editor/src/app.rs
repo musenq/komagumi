@@ -2157,7 +2157,8 @@ mod tests {
         let file = [other.0.join("cut.png")];
         // コマを選んでいなければ、入れるだけ
         s.app.work.as_mut().unwrap().take_images(&s.ctx, &file);
-        assert!(s.work().told.is_some() && work.0.join("assets/cut.png").exists());
+        assert!(s.work().told.as_ref().unwrap().contains("作品フォルダの assets/cut.png にコピーしました"));
+        assert!(work.0.join("assets/cut.png").exists());
         assert_eq!(read(&work, 1).panels[0].image, None);
         // 上にはお知らせが重なっているので、下のほうを押す
         let [l, _, _, b] = page(&s.app, 1).rect_of("p1").unwrap();
@@ -2165,6 +2166,11 @@ mod tests {
         s.app.work.as_mut().unwrap().take_images(&s.ctx, &file);
         s.reread(1);
         assert_eq!(read(&work, 1).panels[0].image, Some("assets/cut.png".into()));
+        assert!(s.work().told.as_ref().unwrap().contains("assets/cut.png"));
+        // もう作品の中にある絵なら、コピーしたとは言わない
+        s.app.work.as_mut().unwrap().take_images(&s.ctx, &[work.0.join("assets/cut.png")]);
+        s.reread(1);
+        assert!(s.work().told.is_none());
         s.push("絵を外す");
         s.reread(1);
         assert_eq!(read(&work, 1).panels[0].image, None);

@@ -2,9 +2,10 @@
 //! マウスもキーボードも動かさず、この窓の中にだけ入力を渡す。
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Vec2, pos2, vec2};
+use eframe::egui::{DroppedFile, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Vec2, pos2, vec2};
 
 /// 1回の描画で行うこと。位置は、撮った画像の上の点
 #[derive(Debug, Clone, PartialEq)]
@@ -14,15 +15,31 @@ enum Step {
     Wheel(Pos2, Vec2),
     Text(String),
     Key(Key, Modifiers, bool),
+    Drop(PathBuf),
     Wait,
     Shot(PathBuf),
+}
+
+/// 放り込んだことにするファイル
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
 }
 
 pub struct Play(VecDeque<Step>);
 
 impl Play {
     /// 台本を読む。1行に1つ、`click X Y`、`right X Y`、`drag X Y X Y`、`move X Y`、`wheel X Y 量`、
-    /// `text 文字`、`key Ctrl+Z`、`wait 回数`、`shot ファイル名`
+    /// `text 文字`、`key Ctrl+Z`、`drop ファイル名`、`wait 回数`、
+    /// `shot ファイル名`
     pub fn read(script: &str) -> Result<Self, String> {
         let mut steps = VecDeque::new();
         for (i, line) in script.lines().enumerate() {
@@ -77,6 +94,7 @@ impl Play {
                 raw.events.push(Event::ModifiersChanged(held));
                 raw.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
             }
+            Step::Drop(path) => raw.dropped_files.push(Arc::new(Dropped(path))),
             Step::Wait => {}
             Step::Shot(path) => return Some(path),
         }
@@ -105,6 +123,7 @@ fn one(line: &str) -> Option<Vec<Step>> {
         }
         ("wait", &[times]) => vec![Step::Wait; times as usize],
         ("text", _) => vec![Step::Text(rest.to_owned())],
+        ("drop", _) => vec![Step::Drop(PathBuf::from(rest)), Step::Wait],
         ("shot", _) => vec![Step::Shot(PathBuf::from(rest))],
         ("key", _) => {
             let (mut modifiers, mut key) = (Modifiers::NONE, None);

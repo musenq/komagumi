@@ -43,6 +43,12 @@ pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
     bring(root, file, "assets")
 }
 
+/// 作品フォルダの外にあり、使うにはコピーがいるか
+pub fn is_outside(root: &Path, file: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    !real(root).zip(real(file)).is_some_and(|(home, file)| file.starts_with(home))
+}
+
 /// フォントを作品で使えるようにし、設定に書くパスを返す。作品フォルダの外にあれば `fonts` にコピーする
 pub fn add_font(root: &Path, file: &Path) -> Result<String, String> {
     // 使えないファイルをコピーしないよう、先に読んでみる

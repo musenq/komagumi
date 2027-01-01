@@ -290,7 +290,12 @@ impl Work {
 
         section(ui, icons::IMAGE, "絵");
         match &panel.image {
-            Some(image) => _ = ui.add(egui::Label::new(image.display().to_string()).truncate()),
+            Some(image) => {
+                _ = {
+                    let path = ui.add(egui::Label::new(image.display().to_string()).truncate());
+                    path.on_hover_text(format!("絵のある所\n{}", self.root.join(image).display()))
+                }
+            }
             None => _ = ui.weak("まだありません。絵のファイルを、ここに放り込んでも入ります"),
         }
         let mut choose = false;
@@ -616,8 +621,8 @@ impl Work {
         self.told = None;
         let Some(id) = self.chosen_panel() else { return };
         let Some(panel) = self.written().and_then(|p| p.panels.iter().find(|p| p.id == id)).cloned() else { return };
-        let image = match making::add_image(&self.root, file) {
-            Ok(path) => PathBuf::from(path),
+        let (image, kept) = match making::add_image(&self.root, file) {
+            Ok(path) => (PathBuf::from(&path), making::is_outside(&self.root, file).then(|| kept(&[path]))),
             Err(e) => {
                 self.notice = Some(e);
                 return;
@@ -635,31 +640,47 @@ impl Work {
             }
         };
         self.act(ctx, Act::Set(id, vec![("cutout", cutout.value())]));
+        self.told = kept;
     }
 
     /// 絵を作品に入れる。1枚だけで、コマを選んでいれば、そのコマの絵にする
     pub(super) fn take_images(&mut self, ctx: &egui::Context, files: &[PathBuf]) {
         self.notice = None;
         self.told = None;
-        let mut added = vec![];
+        let (mut added, mut copied) = (vec![], vec![]);
         for file in files {
             match making::add_image(&self.root, file) {
-                Ok(path) => added.push(path),
+                Ok(path) => {
+                    if making::is_outside(&self.root, file) {
+                        copied.push(path.clone());
+                    }
+                    added.push(path);
+                }
                 Err(e) => self.notice = Some(e),
             }
         }
         let picked = self.picked.as_ref().filter(|p| p.0 == self.selected).map(|p| p.1.clone());
         let panel = picked.filter(|id| self.written().is_some_and(|page| page.panels.iter().any(|p| p.id == *id)));
+        let kept = (!copied.is_empty()).then(|| kept(&copied));
         match (&added[..], panel) {
             ([], _) => {}
             ([image], Some(panel)) if files.len() == 1 => {
                 self.act(ctx, Act::Set(panel, vec![("image", json!(image))]));
+                self.told = kept;
             }
             _ => {
-                self.told =
-                    Some(format!("絵を{}枚、作品に入れました。コマを選んで「絵を選ぶ…」を押すと使えます", added.len()));
+                let kept = kept.unwrap_or_else(|| "もう作品フォルダの中にある絵です".into());
+                self.told = Some(format!("{kept}。コマを選んで「絵を選ぶ…」を押すと使えます"));
             }
         }
+    }
+}
+
+/// 絵をコピーした先の知らせ
+fn kept(copied: &[String]) -> String {
+    match copied {
+        [path] => format!("絵を、作品フォルダの {path} にコピーしました"),
+        _ => format!("絵を{}枚、作品フォルダの assets にコピーしました", copied.len()),
     }
 }
 
