@@ -76,7 +76,7 @@ fn names(language: Language) -> Names {
             cover: "表紙",
             body: "本文",
             contents: "目次",
-            summary: "ページが絵になっている漫画です。絵の代わりになる文章は入っていません。",
+            summary: "各ページが画像で構成された固定レイアウトのマンガです。代替テキストは含まれていません。",
         },
         Language::En => Names {
             cover: "Cover",
@@ -92,21 +92,21 @@ impl Epub {
         let book = &project.book;
         let title = book.title.trim().to_owned();
         if title.is_empty() {
-            let hint = "作品名がありません。komagumi.toml に title = \"作品名\" と書いてください";
+            let hint = "作品名が設定されていません。komagumi.toml に title = \"作品名\" を記述してください";
             return Err(Error::Epub(hint.into()));
         }
         let authors: Vec<_> = book.authors.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
         let mut notes = vec![];
         if authors.is_empty() {
             notes.push(
-                "作者の名前がありません。komagumi.toml に authors = [\"名前\"] と書くと、電子書籍に入ります".into(),
+                "作者名が設定されていません。komagumi.toml に authors = [\"作者名\"] を記述すると電子書籍のメタデータに反映されます".into(),
             );
         }
         let cover = book.cover.as_ref().map(|path| {
             load(&project.root.join(path)).map_err(|e| {
                 let path = path.display();
                 Error::Epub(format!(
-                    "表紙の画像 {path} を読み込めません（{e}）。komagumi.toml の cover を直してください"
+                    "表紙画像 {path} を読み込めません（{e}）。komagumi.toml の cover を確認してください"
                 ))
             })
         });
@@ -159,7 +159,7 @@ impl Epub {
         }
         if first && self.leaves[0].name != "cover" {
             self.notes.push(format!(
-                "表紙がないので、{page}ページを本棚に出る絵にしました。表紙を付けるには、komagumi.toml に cover = \"assets/表紙の絵.png\" と書いてください"
+                "表紙画像が未設定のため、{page}ページをサムネイルに使用しました。表紙を設定するには komagumi.toml に cover = \"assets/cover.png\" などを記述してください"
             ));
         }
         if let Some(title) = chapter.map(str::trim).filter(|t| !t.is_empty()) {
@@ -236,12 +236,12 @@ impl Epub {
         // 1%までの違いは、見ても分からない
         if inner_w * 100 < width * 99 || inner_h * 100 < height * 99 {
             self.notes.push(format!(
-                "表紙の絵の縦横の比がページと違うので、端に余白を付けました。{width}×{height}px の絵なら、ぴったり入ります"
+                "表紙画像の縦横比がページと異なるため、端に余白を追加しました。{width}×{height}px の画像なら余白なしで収まります"
             ));
         }
         if scale > 1.1 {
             self.notes
-                .push(format!("表紙の絵が小さいので、引き伸ばしました。{width}×{height}px 以上の絵に替えてください"));
+                .push(format!("表紙画像が小さいため拡大しました。{width}×{height}px 以上の画像に差し替えてください"));
         }
         let small = imageops::resize(&flat, inner_w, inner_h, imageops::FilterType::Lanczos3);
         let mut whole = RgbImage::from_pixel(width, height, Rgb(paper));
@@ -514,7 +514,8 @@ struct Zip {
 
 impl Zip {
     fn add(&mut self, name: &str, content: &[u8]) -> Result<(), Error> {
-        let too_large = || Error::Epub("大きすぎます（上限は4GB）。絵の細かさを下げるか、冊を分けてください".into());
+        let too_large =
+            || Error::Epub("ファイルサイズが上限（4GB）を超えています。画像の解像度を下げるか分冊してください".into());
         let at = u32::try_from(self.data.len()).map_err(|_| too_large())?;
         let size = u32::try_from(content.len()).map_err(|_| too_large())?;
         self.count = self.count.checked_add(1).ok_or_else(too_large)?;

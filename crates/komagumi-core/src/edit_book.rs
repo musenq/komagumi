@@ -48,7 +48,7 @@ fn target(name: &str) -> Result<Target<'_>> {
         _ if name == "book" => Ok(Target::Book),
         _ if name == "page" => Ok(Target::Page),
         _ => Err(error(format!(
-            "「{name}」は編集できません。target は book、page、styles.名前、英語版の en と en.styles.名前 のどれかにしてください"
+            "「{name}」は編集できません。target には book、page、styles.<名前>、英語版の en または en.styles.<名前> を指定してください"
         ))),
     }
 }
@@ -71,7 +71,7 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
                     values.keys().find(|k| !["title", "language", "authors", "cover"].contains(&k.as_str()))
                 {
                     return Err(error(format!(
-                        "book で編集できるのは title、language、authors、cover だけです（{key} は書けません）。判型は page、書体は styles.名前 を target にしてください"
+                        "book で編集できるのは title、language、authors、cover のみです（{key} は指定できません）。判型などは page、スタイルは styles.<名前> を target に指定してください"
                     )));
                 }
                 set(doc.as_table_mut(), values)
@@ -84,7 +84,7 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
             Target::Edition => {
                 if let Some(key) = values.keys().find(|k| !["title", "authors", "cover"].contains(&k.as_str())) {
                     return Err(error(format!(
-                        "en で編集できるのは title、authors、cover だけです（{key} は書けません）。英語版の書体は en.styles.名前 を target にしてください。判型とコマ割りは日本語版と共通です"
+                        "en で編集できるのは title、authors、cover のみです（{key} は指定できません）。英語版のスタイルは en.styles.<名前> を target に指定してください。判型とコマ割りは日本語版と共通です"
                     )));
                 }
                 let en = doc.entry("en").or_insert_with(new_table);
@@ -108,7 +108,9 @@ fn apply_one(doc: &mut DocumentMut, edit: &BookEdit) -> Result<()> {
                     return doc.remove("en").map(drop).ok_or_else(|| error("英語版の [en] がありません"));
                 }
                 _ => {
-                    return Err(error(format!("{name} は消せません。消せるのは styles.名前、en、en.styles.名前 です")));
+                    return Err(error(format!(
+                        "{name} は削除できません。削除できるのは styles.<名前>、en、en.styles.<名前> です"
+                    )));
                 }
             };
             let removed = styles.and_then(Item::as_table_like_mut).and_then(|t| t.remove(style));
@@ -185,7 +187,7 @@ pub(crate) fn check(root: &Path, source: &str, edited: &str, trusted: bool) -> R
     for font in fonts(&new).difference(&known) {
         if !trusted && !is_builtin(font) && !inside(Path::new(font)) {
             return Err(error(format!(
-                "書体「{font}」は作品フォルダの外にあります。フォルダの中にコピーするか、人が {BOOK_FILE} に直接書いてください"
+                "フォント「{font}」は作品フォルダの外にあります。フォルダ内にコピーするか、{BOOK_FILE} に直接記述してください"
             )));
         }
         Fonts::default().load(font, root).map_err(broken)?;
@@ -273,12 +275,12 @@ size = 20   # 級
     #[test]
     fn mistakes_say_what_to_do() {
         let fail = |v| run(BOOK, v).unwrap_err().to_string();
-        assert!(fail(json!([{ "op": "set", "target": "normal", "size": 1 }])).contains("styles.名前"));
+        assert!(fail(json!([{ "op": "set", "target": "normal", "size": 1 }])).contains("styles.<名前>"));
         assert!(
             fail(json!([{ "op": "set", "target": "book", "page": {} }]))
-                .contains("title、language、authors、cover だけ")
+                .contains("title、language、authors、cover のみ")
         );
-        assert!(fail(json!([{ "op": "remove", "target": "page" }])).contains("消せません"));
+        assert!(fail(json!([{ "op": "remove", "target": "page" }])).contains("削除できません"));
         assert!(fail(json!([{ "op": "remove", "target": "styles.x" }])).contains("1番目"));
         assert!(!run(BOOK, json!([{ "op": "remove", "target": "styles.normal" }])).unwrap().contains("antique"));
     }

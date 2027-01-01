@@ -140,7 +140,7 @@ fn a_cover_is_fitted_to_the_page() {
     // 切らずに全部見せ、上と下は紙の色
     assert_eq!((cover[(212, 10)].0, cover[(212, 300)].0), ([255; 3], [200, 30, 40]));
     assert_eq!(book.notes.len(), 2, "{:?}", book.notes);
-    assert!(book.notes[0].contains("425×600px") && book.notes[1].contains("引き伸ばし"));
+    assert!(book.notes[0].contains("425×600px") && book.notes[1].contains("拡大"));
 }
 
 #[test]
@@ -164,10 +164,10 @@ fn sides_follow_the_reading_direction_and_the_first_side() {
         book("outside", "title = \"題\"\ncover = \"../a.png\"", 1, &[1], false)
             .err()
             .unwrap()
-            .contains("作品フォルダの外")
+            .contains("作品フォルダ外")
     );
     let missing = book("missing", "title = \"題\"\ncover = \"assets/x.png\"", 1, &[1], false).err().unwrap();
-    assert!(missing.contains("assets/x.png") && missing.contains("cover を直して"), "{missing}");
+    assert!(missing.contains("assets/x.png") && missing.contains("cover を確認して"), "{missing}");
 }
 
 #[test]

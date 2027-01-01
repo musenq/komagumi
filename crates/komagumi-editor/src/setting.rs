@@ -8,7 +8,7 @@ use komagumi_core::manuscript::{BOOK_FILE, Book, Language, parse_book};
 use serde_json::{Map, Value};
 
 pub const CHANGED: &str =
-    "AIかほかのアプリが、同じ設定を先に変えていました。今の値を出しているので、確かめてから変え直してください";
+    "AIまたは他のアプリが同じ設定を先に変更しました。最新の値を表示していますので、確認してから再度変更してください";
 
 /// 読んだ設定と、ファイルに書いてあるとおりの値
 pub struct Setting {
@@ -129,7 +129,7 @@ pub fn save(root: &Path, change: &Change) -> Result<Setting, String> {
             }
             Change::AddStyle { name, values } => {
                 if now.book.styles.contains_key(name) {
-                    return Err(format!("「{name}」は、もうあります。別の名前にしてください"));
+                    return Err(format!("「{name}」は既に存在します。別の名前にしてください"));
                 }
                 BookEdit::Set { target: style_target(name, None), values: values.clone() }
             }
@@ -205,7 +205,7 @@ mod tests {
         };
         let now = add("大声").unwrap();
         assert_eq!(now.book.styles["大声"].size, 30.0);
-        assert!(add("大声").err().unwrap().contains("もうあります"));
+        assert!(add("大声").err().unwrap().contains("既に存在します"));
         assert!(add("normal").is_err());
         let remove = |was: Value| save(&work.0, &Change::Remove { target: "styles.大声".into(), was });
         assert_eq!(remove(json!({})).err().unwrap(), CHANGED);

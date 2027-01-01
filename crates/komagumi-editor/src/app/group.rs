@@ -20,17 +20,17 @@ pub(super) enum Many {
     Remove,
 }
 
-const COPY: &str = "コピーします（Ctrl+C）。ほかのページにも、Ctrl+Vか右クリックで貼り付けられます";
-const DOUBLE: &str = "少しずらした所に、同じものを足します（Ctrl+D）";
+const COPY: &str = "コピー（Ctrl+C）。他のページや別作品にも Ctrl+V や右クリックで貼り付けられます";
+const DOUBLE: &str = "少しずらした位置に複製（Ctrl+D）";
 
 /// 整列のボタン
 const ALIGNS: [(Align, &str, &str); 6] = [
-    (Align::Left, icons::ALIGN_LEFT, "左の端をそろえる"),
-    (Align::Center, icons::ALIGN_CENTER_HORIZONTAL, "左右の中央をそろえる"),
-    (Align::Right, icons::ALIGN_RIGHT, "右の端をそろえる"),
-    (Align::Top, icons::ALIGN_TOP, "上の端をそろえる"),
-    (Align::Middle, icons::ALIGN_CENTER_VERTICAL, "上下の中央をそろえる"),
-    (Align::Bottom, icons::ALIGN_BOTTOM, "下の端をそろえる"),
+    (Align::Left, icons::ALIGN_LEFT, "左揃え"),
+    (Align::Center, icons::ALIGN_CENTER_HORIZONTAL, "左右中央揃え"),
+    (Align::Right, icons::ALIGN_RIGHT, "右揃え"),
+    (Align::Top, icons::ALIGN_TOP, "上揃え"),
+    (Align::Middle, icons::ALIGN_CENTER_VERTICAL, "上下中央揃え"),
+    (Align::Bottom, icons::ALIGN_BOTTOM, "下揃え"),
 ];
 
 /// 全部で同じなら、その値
@@ -204,7 +204,7 @@ impl Work {
     /// 貼り付けるボタン。コピーしたものがなければ押せない
     pub(super) fn paste_button(&mut self, ui: &mut egui::Ui, at: [f32; 2]) {
         let copied = copied(ui.ctx());
-        let paste = egui::Button::new((icon(icons::CLIPBOARD), "ここにフキダシを貼り付ける"));
+        let paste = egui::Button::new((icon(icons::CLIPBOARD), "ここにフキダシを貼り付け"));
         if ui.add_enabled(copied.is_some(), paste).clicked()
             && let Some(copied) = copied
         {
@@ -232,17 +232,18 @@ impl Work {
         let mut many = None;
         ui.horizontal(|ui| {
             ui.label(icon(icons::CHATS_CIRCLE).color(PICKED));
-            ui.label(RichText::new(format!("フキダシ {}個", list.len())).strong());
+            ui.label(RichText::new(format!("フキダシ {}個を選択中", list.len())).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(ui, icons::TRASH, "消す").on_hover_text("「元に戻す」で戻せます").clicked() {
+                if button(ui, icons::TRASH, "削除").on_hover_text("「元に戻す」で復元できます").clicked()
+                {
                     many = Some(Many::Remove);
                 }
             });
         });
-        ui.weak("ドラッグか矢印キーで、まとめて動かせます。Shiftを押しながらクリックすると、選ぶものを足したり外したりできます");
+        ui.weak("ドラッグまたは矢印キーでまとめて移動できます（Shift+クリックで選択の追加・解除）");
         ui.horizontal(|ui| self.copy_buttons(ui));
 
-        section(ui, icons::ALIGN_LEFT, "そろえる");
+        section(ui, icons::ALIGN_LEFT, "整列・分布");
         ui.horizontal(|ui| {
             for (align, code, about) in ALIGNS {
                 if tool(ui, code, about, true).clicked() {
@@ -252,11 +253,11 @@ impl Work {
         });
         ui.horizontal(|ui| {
             for (across, code, name) in [
-                (true, icons::ARROWS_OUT_LINE_HORIZONTAL, "横の間を等しく"),
-                (false, icons::ARROWS_OUT_LINE_VERTICAL, "縦の間を等しく"),
+                (true, icons::ARROWS_OUT_LINE_HORIZONTAL, "横に等間隔"),
+                (false, icons::ARROWS_OUT_LINE_VERTICAL, "縦に等間隔"),
             ] {
                 let button = ui.add_enabled(list.len() > 2, egui::Button::new((icon(code), name)));
-                if button.on_disabled_hover_text("3個から使えます").clicked() {
+                if button.on_disabled_hover_text("3個以上選択すると使用できます").clicked() {
                     many = Some(Many::Distribute(across));
                 }
             }
@@ -269,7 +270,7 @@ impl Work {
         let clipped = common(ids.iter().filter_map(|id| self.clipped(id)));
         ui.horizontal(|ui| {
             for (clip, code, name) in
-                [(false, icons::ARROWS_OUT_SIMPLE, "枠から出す"), (true, icons::CROP, "枠から出さない")]
+                [(false, icons::ARROWS_OUT_SIMPLE, "枠外にはみ出す"), (true, icons::CROP, "枠内に収める")]
             {
                 let on = clipped == Some(clip);
                 if ui.add(egui::Button::selectable(on, (icon(code), name))).clicked() && !on {
@@ -281,13 +282,13 @@ impl Work {
         section(ui, icons::TEXT_AA, "文字");
         let now = common(list.iter().map(|b| (b.style.as_str(), b.style_by_shape)));
         let shown = match now {
-            Some((_, true)) => "形に合わせる",
+            Some((_, true)) => "形に応じて自動",
             Some((style, false)) => style,
-            None => "いろいろ",
+            None => "（混在）",
         };
         let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
-        egui::ComboBox::from_id_salt("styles").selected_text(format!("書体：{shown}")).show_ui(ui, |ui| {
-            if ui.selectable_label(now.is_some_and(|n| n.1), "形に合わせる").clicked() {
+        egui::ComboBox::from_id_salt("styles").selected_text(format!("スタイル：{shown}")).show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_some_and(|n| n.1), "形に応じて自動").clicked() {
                 many = Some(Many::Set(vec![("style", Value::Null)]));
             }
             for style in styles {
@@ -298,7 +299,7 @@ impl Work {
         });
         let held = list.first().and_then(|b| self.previewing(&b.id, "font_scale")?.as_f64());
         let mut scale = held.map_or(list.first().map_or(1.0, |b| b.font_scale), |v| v as f32);
-        if ui.add(slider(&mut scale, 0.5..=2.0, 0.05, "文字の倍率")).changed() {
+        if ui.add(slider(&mut scale, 0.5..=2.0, 0.05, "文字倍率")).changed() {
             let value = json!(komagumi_core::edit::round(scale, 2));
             self.preview_all(ids.iter().map(|id| set(id, vec![("font_scale", value.clone())])).collect());
         }
@@ -310,10 +311,10 @@ impl Work {
 
     /// 何個か選んであるときの、右クリックのメニュー
     pub(super) fn group_menu(&mut self, ui: &mut egui::Ui, ids: Vec<String>) {
-        ui.weak(format!("フキダシ {}個", ids.len()));
+        ui.weak(format!("フキダシ {}個を選択中", ids.len()));
         self.copy_buttons(ui);
         ui.separator();
-        if button(ui, icons::TRASH, "まとめて消す").clicked() {
+        if button(ui, icons::TRASH, "まとめて削除").clicked() {
             ui.close();
             self.act(ui.ctx(), Act::Many(ids, Many::Remove));
         }

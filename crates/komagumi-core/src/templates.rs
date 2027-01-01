@@ -11,91 +11,91 @@ use crate::{Page, Result};
 /// 名前と段。コマは、読む順の番号で書く
 const ALL: [(&str, &str); 28] = [
     ("1枚絵", r#"{ height = 1, panels = ["1"] }"#),
-    ("上下に2つ", r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
-    ("大きいコマと、下に1つ", r#"{ height = 2, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
-    ("縦長を2つ", r#"{ height = 1, panels = ["1", "2"] }"#),
+    ("上下2分割", r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
+    ("上大＋下1コマ", r#"{ height = 2, panels = ["1"] }, { height = 1, panels = ["2"] }"#),
+    ("左右2分割（縦長）", r#"{ height = 1, panels = ["1", "2"] }"#),
     ("3段", r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }"#),
-    ("大きいコマと、下に2つ", r#"{ height = 3, panels = ["1"], slant = 8 }, { height = 2, panels = ["2", "3"] }"#),
-    ("上に2つと、大きいコマ", r#"{ height = 2, panels = ["1", "2"], slant = 8 }, { height = 3, panels = ["3"] }"#),
+    ("上大＋下2コマ", r#"{ height = 3, panels = ["1"], slant = 8 }, { height = 2, panels = ["2", "3"] }"#),
+    ("上2コマ＋下大", r#"{ height = 2, panels = ["1", "2"], slant = 8 }, { height = 3, panels = ["3"] }"#),
     (
-        "縦長のコマと、横に2段",
+        "縦長＋2段",
         r#"{ height = 1, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }] }"#,
     ),
     (
-        "2段と、横に縦長のコマ",
+        "2段＋縦長",
         r#"{ height = 1, panels = [{ rows = [{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }] }, "3"] }"#,
     ),
-    ("2つずつ2段", r#"{ height = 1, panels = ["1", "2"] }, { height = 1, panels = ["3", "4"] }"#),
+    ("2×2（4コマ）", r#"{ height = 1, panels = ["1", "2"] }, { height = 1, panels = ["3", "4"] }"#),
     (
-        "間に2つをはさむ",
+        "1-2-1（中段2コマ）",
         r#"{ height = 2, panels = ["1"] }, { height = 2, panels = ["2", "3"], widths = [3, 2] }, { height = 2, panels = ["4"] }"#,
     ),
     (
-        "斜めに分ける4つ",
+        "斜め4コマ",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2], lean = [12], slant = 14 }, { height = 1, panels = ["3", "4"], widths = [2, 3], lean = [12] }"#,
     ),
     (
-        "縦長のコマと、横に3段",
+        "縦長＋3段",
         r#"{ height = 1, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }, { height = 1, panels = ["4"] }] }] }"#,
     ),
     (
-        "縦長と2段、下に大きいコマ",
+        "上（縦長＋2段）＋下大",
         r#"{ height = 3, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }], widths = [2, 3] }, { height = 2, panels = ["4"] }"#,
     ),
     (
-        "大きいコマ、下に2段と縦長",
+        "上大＋下（2段＋縦長）",
         r#"{ height = 2, panels = ["1"] }, { height = 3, panels = [{ rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }, "4"], widths = [3, 2] }"#,
     ),
     (
-        "4コマ",
+        "縦4コマ",
         r#"{ height = 1, panels = ["1"] }, { height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }, { height = 1, panels = ["4"] }"#,
     ),
     (
-        "2つ、1つ、2つ",
+        "2-1-2",
         r#"{ height = 2, panels = ["1", "2"], widths = [3, 2] }, { height = 2, panels = ["3"] }, { height = 2, panels = ["4", "5"], widths = [2, 3] }"#,
     ),
     (
-        "大きいコマと、下に2つずつ",
+        "上大＋下2×2",
         r#"{ height = 3, panels = ["1"], slant = 8 }, { height = 2, panels = ["2", "3"], widths = [2, 3] }, { height = 2, panels = ["4", "5"], widths = [3, 2] }"#,
     ),
     (
-        "2つずつと、下に大きいコマ",
+        "上2×2＋下大",
         r#"{ height = 2, panels = ["1", "2"], widths = [3, 2] }, { height = 2, panels = ["3", "4"], widths = [2, 3], slant = 8 }, { height = 3, panels = ["5"] }"#,
     ),
     (
-        "縦長と2段、下に2つ",
+        "上（縦長＋2段）＋下2コマ",
         r#"{ height = 3, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }], widths = [2, 3] }, { height = 2, panels = ["4", "5"], widths = [3, 2] }"#,
     ),
     (
-        "上に2つ、下に2段と縦長",
+        "上2コマ＋下（2段＋縦長）",
         r#"{ height = 2, panels = ["1", "2"], widths = [2, 3] }, { height = 3, panels = [{ rows = [{ height = 1, panels = ["3"] }, { height = 1, panels = ["4"] }] }, "5"], widths = [3, 2] }"#,
     ),
     (
-        "2つずつ3段",
+        "2×3（6コマ）",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2] }, { height = 1, panels = ["3", "4"], widths = [2, 3] }, { height = 1, panels = ["5", "6"], widths = [3, 2] }"#,
     ),
     (
-        "1つ、2つ、3つ",
+        "1-2-3",
         r#"{ height = 3, panels = ["1"] }, { height = 2, panels = ["2", "3"], widths = [3, 2] }, { height = 2, panels = ["4", "5", "6"] }"#,
     ),
     (
-        "2つ、3つ、1つ",
+        "2-3-1",
         r#"{ height = 2, panels = ["1", "2"], widths = [2, 3] }, { height = 2, panels = ["3", "4", "5"] }, { height = 3, panels = ["6"] }"#,
     ),
     (
-        "縦長と2段、下に3つ",
+        "上（縦長＋2段）＋下3コマ",
         r#"{ height = 3, panels = ["1", { rows = [{ height = 1, panels = ["2"] }, { height = 1, panels = ["3"] }] }], widths = [2, 3] }, { height = 2, panels = ["4", "5", "6"] }"#,
     ),
     (
-        "2つ、3つ、2つ",
+        "2-3-2",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2] }, { height = 1, panels = ["3", "4", "5"] }, { height = 1, panels = ["6", "7"], widths = [2, 3] }"#,
     ),
     (
-        "2つ、縦長と2段、2つ",
+        "上2＋中（縦長＋2段）＋下2",
         r#"{ height = 2, panels = ["1", "2"], widths = [3, 2] }, { height = 3, panels = ["3", { rows = [{ height = 1, panels = ["4"] }, { height = 1, panels = ["5"] }] }], widths = [2, 3] }, { height = 2, panels = ["6", "7"], widths = [3, 2] }"#,
     ),
     (
-        "2つずつ4段",
+        "2×4（8コマ）",
         r#"{ height = 1, panels = ["1", "2"], widths = [3, 2] }, { height = 1, panels = ["3", "4"], widths = [2, 3] }, { height = 1, panels = ["5", "6"], widths = [3, 2] }, { height = 1, panels = ["7", "8"], widths = [2, 3] }"#,
     ),
 ];
@@ -124,16 +124,8 @@ pub fn all() -> Vec<Template> {
 /// `count` 個のコマのある、新しいページの原稿
 pub fn new_page(count: usize) -> Result<String> {
     /// コマの数ごとに、どの場面にも合わせやすいもの
-    const PLAIN: [&str; 8] = [
-        "1枚絵",
-        "上下に2つ",
-        "大きいコマと、下に2つ",
-        "間に2つをはさむ",
-        "2つ、1つ、2つ",
-        "2つずつ3段",
-        "2つ、3つ、2つ",
-        "2つずつ4段",
-    ];
+    const PLAIN: [&str; 8] =
+        ["1枚絵", "上下2分割", "上大＋下2コマ", "1-2-1（中段2コマ）", "2-1-2", "2×3（6コマ）", "2-3-2", "2×4（8コマ）"];
     let count = count.max(1);
     let ids: Vec<_> = (1..=count).map(|n| format!("p{n}")).collect();
     let name = PLAIN.get(count - 1);
@@ -244,8 +236,8 @@ mod tests {
         assert_eq!(sheet.filled(), 1);
         assert_eq!(ids("1枚絵", source).unwrap(), "c");
         // 中身のないコマは、あとのものから消す
-        assert_eq!(ids("縦長を2つ", source).unwrap(), "a,c");
-        assert_eq!(ids("2つずつ2段", source).unwrap(), "a,b,c,p1");
+        assert_eq!(ids("左右2分割（縦長）", source).unwrap(), "a,c");
+        assert_eq!(ids("2×2（4コマ）", source).unwrap(), "a,b,c,p1");
         let full = source.replace("id = \"a\"", "id = \"a\"\nkeepout = [{ label = \"顔\", rect = [0, 0, 1, 1] }]");
         assert_eq!(ids("1枚絵", &full), None);
         // 全部が自由な形なら、段に戻す

@@ -286,7 +286,7 @@ fn a_neck_must_not_hide_others() {
     assert_eq!(d.target, "p1/b3");
     let face = "image = \"a.png\"\nkeepout = [{ label = \"顔\", rect = [0.45, 0.45, 0.1, 0.1] }]";
     let d = work.fixed(Rule::CoversKeepout, &three(face, ""));
-    assert!(d.message.contains("つないだ所") && d.message.contains("「顔」"), "{d:?}");
+    assert!(d.message.contains("連結部分") && d.message.contains("「顔」"), "{d:?}");
 }
 
 #[test]

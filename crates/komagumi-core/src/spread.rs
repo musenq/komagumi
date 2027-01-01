@@ -141,29 +141,33 @@ fn halved(setup: &PageSetup, edge: Edge, shape: &Polygon) -> Polygon {
 fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Result<Joint, (String, String)> {
     let setup = &project.book.page;
     let id = p.continues.as_deref().unwrap_or_default();
-    let stop = "続けるのをやめるなら continues を消し、別の絵を image に書いてください";
+    let stop = "見開き連結を解除する場合は continues を削除し、別の画像を image に指定してください";
     let (Some(number), Some(edge)) = (facing(setup, page.number), binding(setup, page.number)) else {
         return Err((
-            format!("{}ページには、見開きで向かい合うページがないので、絵を続けられません", page.number),
-            format!("向かい合うページの並びは、作品の設定の first_side で決まります。{stop}"),
+            format!("{}ページには見開きで向かい合うページがないため、画像を連結できません", page.number),
+            format!("見開きの組み合わせは作品設定の first_side で決まります。{stop}"),
         ));
     };
     let Some(other) = other else {
-        return Err((format!("向かいの{number}ページがないか、読めないので、絵を続けられません"), stop.into()));
+        return Err((
+            format!("向かいの{number}ページが存在しないか読み込めないため、画像を連結できません"),
+            stop.into(),
+        ));
     };
     let source = other.panels.iter().find(|o| o.id == id);
     let Some(source) = source.filter(|s| s.image.is_some()) else {
         let drawn: Vec<_> = other.panels.iter().filter(|o| o.image.is_some()).map(|o| o.id.as_str()).collect();
-        let what = if source.is_some() { "に、絵がありません" } else { "がありません" };
+        let what =
+            if source.is_some() { "に画像が設定されていません" } else { "が見つかりません" };
         let known = if drawn.is_empty() { "なし".into() } else { drawn.join(", ") };
         return Err((
-            format!("continues の指す、向かいの{number}ページのコマ「{id}」{what}（絵のあるコマ: {known}）"),
-            format!("continues に、{number}ページの絵のあるコマのIDを書いてください。{stop}"),
+            format!("continues で指定された向かいの{number}ページのコマ「{id}」{what}（画像のあるコマ: {known}）"),
+            format!("continues に{number}ページの画像があるコマのIDを指定してください。{stop}"),
         ));
     };
     let first = page.panels.iter().find(|o| o.continues == p.continues);
     if let Some(first) = first.filter(|o| o.id != p.id) {
-        return Err((format!("{number}ページの「{id}」は、コマ「{}」がもう続けています", first.id), stop.into()));
+        return Err((format!("{number}ページの「{id}」は既にコマ「{}」と連結されています", first.id), stop.into()));
     }
     let across = binding(setup, number).unwrap_or(edge);
     let side = |e: Edge| if e == Edge::Left { "左" } else { "右" };
@@ -172,12 +176,12 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
         if panel.polygon.is_none() && !layout::outer_edges(&owner.layout.rows, &panel.id, rtl).contains(&edge) {
             return Err((
                 format!(
-                    "{}ページの「{}」は、とじる側（{}）の端にないので、絵が谷間でつながりません",
+                    "{}ページの「{}」はのど側（{}端）に接していないため、見開きで連結できません",
                     owner.number,
                     panel.id,
                     side(edge)
                 ),
-                format!("段の中で、{}の端に来るコマを使ってください。{stop}", side(edge)),
+                format!("段の中で{}端に配置されたコマを使用してください。{stop}", side(edge)),
             ));
         }
     }

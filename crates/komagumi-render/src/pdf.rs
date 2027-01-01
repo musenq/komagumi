@@ -91,7 +91,7 @@ impl Pdf {
             if !self.fonts.contains_key(&font.name) {
                 let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(font.data.clone());
                 let loaded = Font::new(data.into(), 0)
-                    .ok_or_else(|| Error::Pdf(format!("書体「{}」を埋め込めません", font.name)))?;
+                    .ok_or_else(|| Error::Pdf(format!("フォント「{}」を埋め込めません", font.name)))?;
                 self.fonts.insert(font.name.clone(), loaded);
             }
         }

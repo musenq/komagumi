@@ -20,16 +20,16 @@ pub fn is_image(path: &Path) -> bool {
 pub fn create(place: &Path, title: &str, language: Language) -> Result<PathBuf, String> {
     let title = title.trim();
     if title.is_empty() {
-        return Err("作品の名前を入れてください".into());
+        return Err("作品名を入力してください".into());
     }
     // Windowsでフォルダの名前に使えない文字は、どのPCでも断る。作品をほかのPCへ移せるようにするため
     if title.ends_with('.') || title.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c)) {
-        return Err(r#"作品の名前に、< > : " / \ | ? * と、最後の . は使えません"#.into());
+        return Err(r#"作品名に < > : " / \ | ? * や末尾の . は使用できません"#.into());
     }
     let root = place.join(title);
     // 関係のないファイルに混ぜない
     if std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
-        return Err(format!("{} は、もう使われています。別の名前にしてください", root.display()));
+        return Err(format!("{} は既に使用されています。別の名前にしてください", root.display()));
     }
     starter::create(&root, Some(title), language).map_err(|e| e.to_string())?;
     Ok(root)
@@ -38,7 +38,7 @@ pub fn create(place: &Path, title: &str, language: Language) -> Result<PathBuf, 
 /// 絵を作品で使えるようにし、原稿に書くパスを返す。作品フォルダの外にあれば `assets` にコピーする
 pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
     if !is_image(file) {
-        return Err(format!("{} は使えません。PNG、JPEG、WebPの絵を選んでください", file.display()));
+        return Err(format!("{} は対応していない形式です。PNG・JPEG・WebP画像を選択してください", file.display()));
     }
     bring(root, file, "assets")
 }
@@ -99,7 +99,7 @@ fn written(path: &Path) -> Result<String, String> {
     parts
         .filter(|_| inside(path))
         .map(|p| p.join("/"))
-        .ok_or_else(|| format!("{} の名前は使えません。名前を変えてください", path.display()))
+        .ok_or_else(|| format!("{} は使用できないファイル名です。名前を変更してください", path.display()))
 }
 
 #[cfg(test)]
@@ -119,7 +119,7 @@ mod tests {
         let project = Project::open(&root).unwrap();
         assert_eq!(project.book.title, "雨の日");
         assert!(arrange(&project, &project.page(1).unwrap()).unwrap().diagnostics.is_empty());
-        assert!(create(&work.0, "雨の日", Language::Ja).unwrap_err().contains("もう使われています"));
+        assert!(create(&work.0, "雨の日", Language::Ja).unwrap_err().contains("既に使用されています"));
         for bad in ["", "  ", "a/b", "a:b", "..", "a."] {
             assert!(create(&work.0, bad, Language::Ja).is_err(), "{bad}");
         }

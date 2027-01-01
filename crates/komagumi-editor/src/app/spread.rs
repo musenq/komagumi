@@ -66,9 +66,10 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("spread")).show(ctx, |ui| {
             ui.set_width(screen.x - 80.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("全部のページ").strong().size(18.0));
+                ui.label(RichText::new("見開き一覧").strong().size(18.0));
                 ui.add_space(8.0);
-                let sides = [(None, "作品の設定のとおり"), (Some(Side::Right), "右から"), (Some(Side::Left), "左から")];
+                let sides =
+                    [(None, "作品設定に従う"), (Some(Side::Right), "右ページ開始"), (Some(Side::Left), "左ページ開始")];
                 let now = sides.iter().find(|s| s.0 == spread.first).map_or("", |s| s.1);
                 let menu = egui::ComboBox::from_id_salt("first").selected_text(format!("1ページ目：{now}"));
                 let menu = menu.show_ui(ui, |ui| {
@@ -76,14 +77,15 @@ impl Work {
                         ui.selectable_value(&mut spread.first, side, name);
                     }
                 });
-                menu.response.on_hover_text("1ページ目を、見開きの左右どちらに置くかを、この窓の中だけで変えます");
-                ui.label("並べるページ");
-                let only = egui::TextEdit::singleline(&mut spread.only).desired_width(110.0).hint_text("全部");
-                ui.add(only).on_hover_text("1-4, 7 のように書くと、そのページだけを並べます");
+                menu.response
+                    .on_hover_text("1ページ目を見開きの左右どちらに配置するかを、このプレビュー内のみ変更します");
+                ui.label("表示ページ");
+                let only = egui::TextEdit::singleline(&mut spread.only).desired_width(110.0).hint_text("すべて");
+                ui.add(only).on_hover_text("1-4, 7 のように指定すると、該当ページのみ表示します");
                 let saving = spread.saving.is_some();
-                let about = "並べた絵を、作品の out フォルダに overview.png として残します";
+                let about = "この見開き一覧を out/overview.png として保存します";
                 let able = !saving && pages.as_ref().is_ok_and(|p| !p.is_empty());
-                let keep = egui::Button::new((icon(icons::FLOPPY_DISK), "画像に残す"));
+                let keep = egui::Button::new((icon(icons::FLOPPY_DISK), "画像として保存"));
                 save = ui.add_enabled(able, keep).on_hover_text(about).clicked();
                 if saving {
                     ui.spinner();
@@ -91,9 +93,11 @@ impl Work {
                 close = button(ui, icons::X, "閉じる").clicked();
             });
             match &spread.saved {
-                Some(Ok(path)) => _ = ui.colored_label(DONE, format!("{} に残しました", path.display())),
-                Some(Err(e)) => _ = ui.colored_label(ERROR, format!("残せませんでした：{e}")),
-                None => _ = ui.weak("ページをまたいだ流れや、めくりを確かめます。ページを押すと、そのページへ移ります"),
+                Some(Ok(path)) => _ = ui.colored_label(DONE, format!("{} に保存しました", path.display())),
+                Some(Err(e)) => _ = ui.colored_label(ERROR, format!("保存できませんでした：{e}")),
+                None => {
+                    _ = ui.weak("ページ全体の構成やめくりを確認できます。ページをクリックするとそのページへ移動します")
+                }
             }
             let pages = match &pages {
                 Ok(pages) => pages,

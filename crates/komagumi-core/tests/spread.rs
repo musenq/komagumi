@@ -159,9 +159,9 @@ fn what_cannot_be_joined_is_explained_and_can_be_undone() {
     work.join();
     let good = work.project().page_source(3).unwrap();
     for (page, from, to, expected) in [
-        (3, "continues = \"a\"", "continues = \"z\"", "「z」がありません（絵のあるコマ: a）"),
-        (3, "continues = \"a\"", "continues = \"b\"", "「b」に、絵がありません"),
-        (3, "panels = [\"c\"]", "panels = [\"d\", \"c\"]", "とじる側（右）の端にない"),
+        (3, "continues = \"a\"", "continues = \"z\"", "「z」が見つかりません（画像のあるコマ: a）"),
+        (3, "continues = \"a\"", "continues = \"b\"", "「b」に画像が設定されていません"),
+        (3, "panels = [\"c\"]", "panels = [\"d\", \"c\"]", "のど側（右端）に接していない"),
     ] {
         let mut source = good.replace(from, to);
         if to.contains("\"d\"") {
@@ -182,7 +182,7 @@ fn what_cannot_be_joined_is_explained_and_can_be_undone() {
     assert!(work.arrange(1).diagnostics[0].message.contains("向かい合うページがない"));
     work.write(3, &good);
     std::fs::remove_file(work.0.join("pages/002.toml")).unwrap();
-    assert!(work.arrange(3).diagnostics[0].message.contains("向かいの2ページがない"));
+    assert!(work.arrange(3).diagnostics[0].message.contains("向かいの2ページが存在しない"));
     // 絵のことは、向かいのページにだけ書ける
     let twice = good.replace("continues = \"a\"", "continues = \"a\"\nzoom = 2");
     assert!(work.project().parse_page(3, &twice).unwrap_err().to_string().contains("zoom を書けません"));

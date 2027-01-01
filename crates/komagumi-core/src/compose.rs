@@ -454,7 +454,7 @@ fn unreadable(panel: &str, relative: &Path, reason: &str) -> Diagnostic {
         Rule::ImageUnreadable,
         panel,
         format!("画像 {} を読み込めません（{reason}）", relative.display()),
-        "作品フォルダからの相対パスと、形式（PNG、JPEG、WebP）を確かめてください",
+        "作品フォルダからの相対パスと画像形式（PNG・JPEG・WebP）を確認してください",
     )
 }
 
@@ -470,7 +470,7 @@ fn find_image(
             Rule::ImageUnreadable,
             panel,
             format!("画像 {} は作品フォルダの外にあります", relative.display()),
-            "画像を作品フォルダの中にコピーして、そこからの相対パスを書いてください",
+            "画像を作品フォルダ内にコピーし、そこからの相対パスを指定してください",
         )));
     }
     let path = project.root.join(relative);

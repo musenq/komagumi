@@ -36,7 +36,7 @@ pub fn open(at: At, pages: Vec<u32>) -> anyhow::Result<(Project, Vec<u32>)> {
     let project = at.project()?;
     let pages = if pages.is_empty() { project.page_numbers()? } else { pages };
     if pages.is_empty() {
-        bail!("pages フォルダにページがありません。足すなら komagumi add（MCPでは create_page）を使います");
+        bail!("pages フォルダにページがありません。追加するには komagumi add（MCPでは create_page）を使用してください");
     }
     if let Some(&missing) = pages.iter().find(|&&n| !project.page_path(n).exists()) {
         return Err(project.no_page(missing).into());
@@ -143,10 +143,12 @@ impl Drawing {
 /// 1ページずつの画像にする書き出し方。使えない組み合わせなら、直し方を返す
 pub fn image_kind(format: Format, dpi: Option<f32>, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
     if height.is_some() {
-        bail!("height は電子書籍（epub）だけで使えます。画像の細かさは dpi で決めてください");
+        bail!("height は電子書籍（EPUB）専用オプションです。画像の解像度は dpi で指定してください");
     }
     if lossless {
-        bail!("lossless はPDFと電子書籍だけで使えます。画像を劣化させたくないときは、png か webp にしてください");
+        bail!(
+            "lossless はPDF・電子書籍専用オプションです。画像を無劣化で出力したい場合は png または webp を指定してください"
+        );
     }
     Ok(Kind::Pages { format, dpi: dpi.unwrap_or(format.usual_dpi()) })
 }
@@ -165,14 +167,14 @@ pub fn printed(mut how: Export, bleed: bool, marks: bool, numbers: bool, tone: T
 pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
     if !epub {
         if height.is_some() {
-            bail!("height は電子書籍（epub）だけで使えます。何も書き出していません");
+            bail!("height は電子書籍（EPUB）専用オプションです。何も書き出していません");
         }
         return Ok(Kind::Pdf { lossless });
     }
     let height = height.unwrap_or(EPUB_HEIGHT);
     if !EPUB_HEIGHTS.contains(&height) {
         let (from, to) = (EPUB_HEIGHTS.start(), EPUB_HEIGHTS.end());
-        bail!("height は{from}〜{to}の数（px）にしてください。何も書き出していません");
+        bail!("height は {from}〜{to}（px）の範囲で指定してください。何も書き出していません");
     }
     Ok(Kind::Epub { height, lossless })
 }
@@ -180,7 +182,7 @@ pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Res
 /// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す
 pub fn export(at: At, pages: Vec<u32>, how: Export) -> anyhow::Result<Exported> {
     let (project, pages) = open(at, pages)?;
-    export::export(&project, &pages, &how, |_| true)?.context("書き出しを途中でやめました")
+    export::export(&project, &pages, &how, |_| true)?.context("書き出しを中止しました")
 }
 
 impl From<ExportedPage> for PageReport {

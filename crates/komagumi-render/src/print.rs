@@ -34,9 +34,9 @@ pub fn check_for(scene: &mut Scene, least: Option<f32>) {
                     Rule::LowResolution,
                     panel,
                     format!(
-                        "提出先の決まりより、絵が粗くなります（仕上がりで約{dpi:.0}dpi、決まりは{least:.0}dpi以上）"
+                        "提出先の規定より画像解像度が低くなっています（仕上がりで約{dpi:.0}dpi、規定は{least:.0}dpi以上）"
                     ),
-                    format!("コマを小さくするか、{w:.0}×{h:.0}px以上の画像に替えてください"),
+                    format!("コマを小さくするか、{w:.0}×{h:.0}px以上の画像に差し替えてください"),
                 ));
             }
             continue;
@@ -46,10 +46,10 @@ pub fn check_for(scene: &mut Scene, least: Option<f32>) {
             Rule::LowResolution,
             panel,
             format!(
-                "印刷すると、白黒の絵の線がぼけて見えるおそれがあります（仕上がりで約{dpi:.0}dpi、\
-                 目安は{MIN_DPI:.0}dpi以上、できれば{ENOUGH:.0}dpi）"
+                "印刷時にモノクロ線画がぼやけるおそれがあります（仕上がりで約{dpi:.0}dpi、\
+                 目安は{MIN_DPI:.0}dpi以上、推奨{ENOUGH:.0}dpi）"
             ),
-            format!("コマを小さくするか、{w:.0}×{h:.0}px以上の画像に替えてください。画面で読むだけなら、このままで構いません"),
+            format!("コマを小さくするか、{w:.0}×{h:.0}px以上の画像に差し替えてください。電子表示のみの場合はそのままで問題ありません"),
         ));
     }
     scene.diagnostics.retain(|d| d.rule != Rule::LowResolution || found.iter().all(|f| f.target != d.target));

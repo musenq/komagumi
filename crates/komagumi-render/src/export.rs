@@ -66,9 +66,9 @@ impl Recipient {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::PrintMono => "印刷所（白黒の本文）",
-            Self::PrintColor => "印刷所（カラーの本文）",
-            Self::Kdp => "Amazonのペーパーバック",
+            Self::PrintMono => "印刷所入稿（モノクロ本文）",
+            Self::PrintColor => "印刷所入稿（カラー本文）",
+            Self::Kdp => "Amazon KDP ペーパーバック",
         }
     }
 
@@ -76,14 +76,12 @@ impl Recipient {
     pub fn about(self) -> &'static str {
         match self {
             Self::PrintMono => {
-                "1枚にまとめたPSD。600dpiのグレースケールで、塗り足しと隠しノンブルが付きます。ファイル名はノンブルと同じ番号です"
+                "レイヤー統合済みPSD（600dpi・グレースケール・塗り足し・隠しノンブル付き）。ファイル名はノンブルと同じ番号になります"
             }
             Self::PrintColor => {
-                "1枚にまとめたPSD。350dpiのRGBで、塗り足しと隠しノンブルが付きます。ファイル名はノンブルと同じ番号です"
+                "レイヤー統合済みPSD（350dpi・RGB・塗り足し・隠しノンブル付き）。ファイル名はノンブルと同じ番号になります"
             }
-            Self::Kdp => {
-                "1冊のPDF。塗り足しは3.2mmで、とじる側には付きません。トンボは、付けると受け付けてもらえないので付けません"
-            }
+            Self::Kdp => "1冊のPDF（塗り足し3.2mm・のど側なし・トンボなし）。KDPの入稿規定に準拠しています",
         }
     }
 
@@ -155,17 +153,19 @@ impl Export {
         let marked = self.press.marks || self.press.numbers;
         if matches!(self.kind, Kind::Epub { .. }) && (self.bleed || marked) {
             return Some(
-                "塗り足し、トンボ、隠しノンブルは印刷用なので、電子書籍（epub）では使えません。付けずに書き出してください",
+                "塗り足し・トンボ・隠しノンブルは印刷用オプションのため、電子書籍（EPUB）では指定できません。外して書き出してください",
             );
         }
         match self.tone {
             Tone::Full => None,
-            _ if image.is_none() => Some("色を変えられるのは画像だけです。png か psd-flat にしてください"),
-            _ if image == Some(Format::Psd) => {
-                Some("レイヤーを分けたPSDの色は変えられません。1枚にまとめる psd-flat か、png にしてください")
+            _ if image.is_none() => {
+                Some("カラーモードを変更できるのは画像出力のみです。png または psd-flat を指定してください")
             }
+            _ if image == Some(Format::Psd) => Some(
+                "レイヤー分けPSDのカラーモードは変更できません。レイヤー統合済みの psd-flat または png を指定してください",
+            ),
             Tone::Bw if !matches!(image, Some(Format::Png | Format::PsdFlat)) => {
-                Some("白黒2値にできるのは png と psd-flat だけです。jpeg では、線がにじみます")
+                Some("モノクロ2値に対応しているのは png と psd-flat のみです（JPEGでは線がにじむため非対応です）")
             }
             _ => None,
         }
@@ -252,7 +252,7 @@ fn kdp(setup: &PageSetup, pages: &[u32]) -> Vec<String> {
     let (count, mut notes) = (pages.len(), vec![]);
     if count < KDP_PAGES || !count.is_multiple_of(2) {
         notes.push(format!(
-            "KDPのペーパーバックは、{KDP_PAGES}ページ以上で、偶数のページ数に決まっています（今は{count}ページ）"
+            "KDPペーパーバックは{KDP_PAGES}ページ以上かつ偶数ページである必要があります（現在{count}ページ）"
         ));
     }
     let m = setup.margin;
@@ -263,11 +263,11 @@ fn kdp(setup: &PageSetup, pages: &[u32]) -> Vec<String> {
     let most = KDP_SPINE[KDP_SPINE.len() - 1];
     let (_, need) = *KDP_SPINE.iter().find(|(to, _)| count <= *to).unwrap_or(&most);
     if inner < need {
-        notes.push(format!("KDPでは、この厚さの本に、とじる側の余白が{need}mm以上要ります（今は{inner}mm）。[page] の margin を広げてください"));
+        notes.push(format!("KDPではこのページ数の本にのど側の余白が{need}mm以上必要です（現在{inner}mm）。[page] の margin を広げてください"));
     }
     if outer < KDP_MARGIN {
         notes.push(format!(
-            "KDPでは、上下と外側の余白が{KDP_MARGIN}mm以上要ります（今は{outer}mm）。[page] の margin を広げてください"
+            "KDPでは上下・小口側の余白が{KDP_MARGIN}mm以上必要です（現在{outer}mm）。[page] の margin を広げてください"
         ));
     }
     notes

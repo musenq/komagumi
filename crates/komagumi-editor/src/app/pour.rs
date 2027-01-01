@@ -80,9 +80,9 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("pour")).show(ctx, |ui| {
             ui.set_width((screen.x - 80.0).min(1180.0));
             ui.horizontal(|ui| {
-                ui.label(RichText::new("台本を流し込む").strong().size(18.0));
+                ui.label(RichText::new("台本流し込み").strong().size(18.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, icons::ARROW_LEFT, "一覧に戻る").clicked() {
+                    if button(ui, icons::ARROW_LEFT, "セリフ一覧へ戻る").clicked() {
                         chosen = Some(Do::Back);
                     }
                 });
@@ -103,12 +103,12 @@ impl Work {
             }
             ui.horizontal(|ui| {
                 let count = plan.as_ref().map_or(0, |p| p.spots.iter().flatten().count());
-                let pour = primary(icons::CHECK_CIRCLE, &format!("{count}個のセリフを流し込む"));
-                let about = "あとで、まとめて元に戻せます";
+                let pour = primary(icons::CHECK_CIRCLE, &format!("{count}件のセリフを流し込む"));
+                let about = "直後であればまとめて元に戻せます";
                 if ui.add_enabled(count > 0 && ready, pour).on_hover_text(about).clicked() {
                     chosen = Some(Do::Pour);
                 }
-                if ui.button("やめる").clicked() {
+                if ui.button("キャンセル").clicked() {
                     chosen = Some(Do::Back);
                 }
             });
@@ -134,21 +134,23 @@ impl Work {
     /// 行き先の一覧。人が変えられる
     fn preview_form(&self, ui: &mut egui::Ui, plan: &Plan, pour: &mut Pour, height: f32, chosen: &mut Option<Do>) {
         let lost = plan.spots.iter().enumerate().filter(|(i, s)| s.is_none() && !pour.own.contains_key(i)).count();
-        ui.label(RichText::new("入れる所").strong());
+        ui.label(RichText::new("割り当て先プレビュー").strong());
         if plan.lines.is_empty() {
-            ui.weak("左に台本を書くと、ここに、どのフキダシに入るかが出ます");
+            ui.weak("左側に台本を貼り付けると、各セリフの割り当て先が表示されます");
         }
         if !plan.missing.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(WARNING, format!("台本のページが、{}ページ足りません", plan.missing.len()));
-                let about =
-                    "台本のコマの数に合わせたコマ割りで、最後にページを足します。コマ割りは、あとで変えられます";
-                if button(ui, icons::FILE_PLUS, "足りないページを足す").on_hover_text(about).clicked() {
+                ui.colored_label(WARNING, format!("ページが{}ページ不足しています", plan.missing.len()));
+                let about = "台本のコマ数に合わせたコマ割りで末尾にページを追加します（コマ割りは後から変更できます）";
+                if button(ui, icons::FILE_PLUS, "不足ページを追加").on_hover_text(about).clicked() {
                     *chosen = Some(Do::AddPages(plan.missing.clone()));
                 }
             });
         } else if lost > 0 {
-            ui.colored_label(WARNING, format!("置く所のないセリフが{lost}個あります。ページかコマを選んでください"));
+            ui.colored_label(
+                WARNING,
+                format!("割り当て先が決まっていないセリフが{lost}件あります。ページとコマを選択してください"),
+            );
         }
         let homes = |page: u32| {
             let written = self.pages.get(&page).and_then(|s| s.placed.as_ref());
@@ -160,7 +162,7 @@ impl Work {
                     ui.horizontal(|ui| {
                         let out = pour.own.get(&i).is_some_and(Option::is_none);
                         let mut on = !out;
-                        if ui.checkbox(&mut on, "").on_hover_text("外すと、このセリフは入れません").changed() {
+                        if ui.checkbox(&mut on, "").on_hover_text("オフにするとこのセリフを取り込み対象から除外します").changed() {
                             if on { _ = pour.own.remove(&i) } else { _ = pour.own.insert(i, None) }
                         }
                         ui.add_enabled_ui(!out, |ui| {
@@ -192,10 +194,10 @@ impl Work {
                         });
                         let shape = line.shape.and_then(|shape| SHAPES.iter().find(|s| s.0 == shape)).map(|s| s.1);
                         let how = match spot.as_ref().map(|s| &s.balloon) {
-                            Some(Some(id)) => format!("{id} を書き換える"),
-                            Some(None) => "新しく足す".into(),
-                            None if out => "入れない".into(),
-                            None => "置く所がない".into(),
+                            Some(Some(id)) => format!("{id} に上書き"),
+                            Some(None) => "新規追加".into(),
+                            None if out => "除外".into(),
+                            None => "割り当て先なし".into(),
                         };
                         let notes = [line.speaker.as_deref(), shape].into_iter().flatten();
                         let notes: Vec<_> = notes.chain(std::iter::once(how.as_str())).collect();
@@ -210,8 +212,8 @@ impl Work {
             }
             if !plan.skipped.is_empty() {
                 ui.separator();
-                ui.weak("セリフではないとみなして、入れない行").on_hover_text(
-                    "「」で囲んだセリフのある台本では、囲んでいない行を、場面や動きの説明とみなします。※で始まる行も入れません",
+                ui.weak("ト書き等として除外された行").on_hover_text(
+                    "「」付きのセリフがある台本では、囲みのない行をト書き・場面説明とみなして除外します（※で始まる行も除外）",
                 );
                 for row in &plan.skipped {
                     ui.add(egui::Label::new(RichText::new(row).weak()).truncate());
@@ -244,11 +246,12 @@ impl Work {
         for (page, items) in &pages {
             if self.locked(*page) {
                 return Err(format!(
-                    "{page}ページは編集ロック中なので、入れられません。ロックを外すか、ほかのページを選んでください"
+                    "{page}ページは編集ロック中のため流し込めません。ロックを解除するか対象ページを変更してください"
                 ));
             }
             let placed = self.pages.get(page).filter(|s| !s.stale).and_then(|s| s.placed.as_ref());
-            let (sheet, base) = placed.ok_or_else(|| format!("{page}ページの原稿を読めません。先に直してください"))?;
+            let (sheet, base) =
+                placed.ok_or_else(|| format!("{page}ページの原稿を読み込めません。先にエラーを修正してください"))?;
             let edits =
                 sheet.pour(&project, items).map_err(|e| e.to_string())?.ok_or_else(|| moving::CHANGED.to_owned())?;
             ready.push((*page, base.clone(), edits, items.len()));
@@ -256,14 +259,15 @@ impl Work {
         let (mut count, mut done, mut failed) = (0, vec![], None);
         for (page, base, edits, items) in ready {
             if !self.put(page, &base, edits) {
-                failed = Some(format!("{page}ページに入れられません。{}", self.notice.take().unwrap_or_default()));
+                failed =
+                    Some(format!("{page}ページへの流し込みに失敗しました。{}", self.notice.take().unwrap_or_default()));
                 break;
             }
             count += items;
             done.push(page);
         }
         let first = done.first().copied();
-        self.batched(format!("セリフを{count}個、{}ページに流し込みました", done.len()), done);
+        self.batched(format!("セリフ{count}件を{}ページに流し込みました", done.len()), done);
         match failed {
             Some(e) => Err(e),
             None => {
@@ -290,7 +294,7 @@ fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, language: Lang
                  CAPTION: Later that day.\nSFX: CRASH"
             }
         };
-        let hint = format!("ここに台本を貼り付けます。1行が、1つのフキダシになります。\n\n{example}");
+        let hint = format!("ここに台本を貼り付けてください（原則1行＝1フキダシ）\n\n{example}");
         let edit = egui::TextEdit::multiline(&mut pour.text)
             .id(id)
             .font(egui::FontId::proportional(15.0))
@@ -305,15 +309,14 @@ fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, language: Lang
         ime.keep_undo(ui.ctx(), id);
         changed |= edit.changed();
     });
-    let about =
-        "セリフの中で行を変えて書いてある台本のときに選びます。行の変わる所は、フキダシの中でもそのまま改行します";
-    changed |= ui.checkbox(&mut pour.blocks, "空行までを、1つのセリフにする").on_hover_text(about).changed();
-    let about = "付けないと、まだ書いていないフキダシ（「セリフ」など）だけを書き換え、足りない分は新しく足します";
-    changed |= ui.checkbox(&mut pour.replace, "今あるセリフも、順に書き換える").on_hover_text(about).changed();
+    let about = "セリフ内に改行を含む台本の場合にオンにします。空行で区切られたブロックを1つのフキダシとし、ブロック内の改行を保持します";
+    changed |= ui.checkbox(&mut pour.blocks, "空行区切りで1つのセリフにする").on_hover_text(about).changed();
+    let about = "オフの場合は未入力のフキダシ（「セリフ」など）のみ上書きし、不足分を新規追加します";
+    changed |= ui.checkbox(&mut pour.replace, "既存のセリフも順番に上書きする").on_hover_text(about).changed();
     ui.horizontal(|ui| {
-        ui.label("流し込むページ");
-        let only = egui::TextEdit::singleline(&mut pour.only).desired_width(120.0).hint_text("台本のとおり");
-        let about = format!("1-4 のように書きます。空なら、台本の「1ページ」などの見出しに合わせます。見出しがなければ、今の{here}ページに入れます");
+        ui.label("対象ページ");
+        let only = egui::TextEdit::singleline(&mut pour.only).desired_width(120.0).hint_text("台本の見出しに従う");
+        let about = format!("1-4 のように指定します。空欄時は台本内の「1ページ」等の見出しに従い、見出しがなければ現在の{here}ページに流し込みます");
         changed |= ui.add(only).on_hover_text(about).changed();
     });
     changed

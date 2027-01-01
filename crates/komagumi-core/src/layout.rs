@@ -488,7 +488,7 @@ impl Builder<'_> {
                         Diagnostic::new(
                             Rule::BleedInner,
                             id,
-                            format!("「{}」はページの外側に面していないので、断ち切りにできません", e.name()),
+                            format!("「{}」はページ外周に面していないため、断ち切りにできません", e.name()),
                             "bleed からこの辺を外してください",
                         )
                         .fix(Edit::Set { target: id.into(), values }),
@@ -506,7 +506,7 @@ impl Builder<'_> {
                 Rule::PanelCollapsed,
                 id,
                 "コマがつぶれています",
-                "段の高さ、幅、傾き（slant、lean）、空白（gutter、gap_below、gap_between）を見直してください",
+                "段の高さ、幅、傾き（slant、lean）、コマ間隔（gutter、gap_below、gap_between）を見直してください",
             ));
         }
         self.plan.shapes.insert(id.into(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });

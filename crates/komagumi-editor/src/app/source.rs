@@ -80,13 +80,13 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("source")).show(ctx, |ui| {
             ui.set_width((screen.x - 80.0).min(if source.guide { 1300.0 } else { 820.0 }));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{}ページの原稿", source.page)).strong().size(18.0));
-                let guide = egui::Button::selectable(source.guide, (icon(icons::BOOK_OPEN), "書き方"));
-                if ui.add(guide).on_hover_text("原稿の項目の説明を、横に出します").clicked() {
+                ui.label(RichText::new(format!("{}ページの原稿（TOML）", source.page)).strong().size(18.0));
+                let guide = egui::Button::selectable(source.guide, (icon(icons::BOOK_OPEN), "フォーマット解説"));
+                if ui.add(guide).on_hover_text("原稿フォーマットの解説を横に表示します").clicked() {
                     source.guide = !source.guide;
                 }
-                let about = "TOMLのファイルを読んで、下の欄に入れます。保存するまで、ページは変わりません";
-                if button(ui, icons::FOLDER_OPEN, "ファイルから読む…").on_hover_text(about).clicked() {
+                let about = "TOMLファイルを読み込んでエディタに展開します（保存するまでページは変更されません）";
+                if button(ui, icons::FOLDER_OPEN, "ファイルから読み込み…").on_hover_text(about).clicked() {
                     chosen = Some(Do::Load);
                 }
             });
@@ -120,12 +120,12 @@ impl Work {
                 });
             };
             if let Some(now) = source.newer.clone() {
-                about(ui, "書いている間に、AIかほかのアプリが、このページを書き換えました");
+                about(ui, "編集中にAIまたは他のアプリがこのページを更新しました");
                 ui.horizontal(|ui| {
-                    if ui.button("今の原稿を読み直す（書きかけは消えます）").clicked() {
+                    if ui.button("最新の原稿を再読み込み（編集内容は破棄）").clicked() {
                         (source.text, source.base, source.newer) = (now.clone(), now.clone(), None);
                     }
-                    if ui.button("自分の原稿で上書きする").clicked() {
+                    if ui.button("自分の編集で上書き保存").clicked() {
                         (source.base, source.newer) = (now, None);
                         chosen = Some(Do::Save);
                     }
@@ -133,17 +133,17 @@ impl Work {
             } else if let Some(problem) = source.problem.as_ref().or(wrong.as_ref()) {
                 about(ui, problem);
             } else if source.leaving {
-                about(ui, "保存していません。もう一度閉じると、書きかけを捨てます");
+                about(ui, "未保存の変更があります。もう一度閉じると変更を破棄します");
             } else {
-                ui.weak("読める原稿です。保存すると、ページと検査結果がすぐに変わります");
+                ui.weak("構文エラーはありません。保存するとプレビューと検査結果が即座に更新されます");
             }
             ui.horizontal(|ui| {
                 let able = wrong.is_none() && source.dirty() && source.newer.is_none();
                 if ui.add_enabled(able, primary(icons::FLOPPY_DISK, "このページに保存")).clicked() {
                     chosen = Some(Do::Save);
                 }
-                let add = egui::Button::new((icon(icons::FILE_PLUS), "次のページとして足す"));
-                let about = "このページは変えずに、上の原稿で、次に新しいページを足します。そのまま押すと、このページの写しになります";
+                let add = egui::Button::new((icon(icons::FILE_PLUS), "次ページとして追加"));
+                let about = "このページは変更せず、上の原稿を新しい次ページとして追加します（そのまま押すとページ複製になります）";
                 if ui.add_enabled(wrong.is_none(), add).on_hover_text(about).clicked() {
                     chosen = Some(Do::Add);
                 }

@@ -78,7 +78,7 @@ fn main() -> eframe::Result {
             .set_level(rfd::MessageLevel::Error)
             .set_title("komagumi")
             .set_description(format!(
-                "画面を開けませんでした。グラフィックのドライバーを新しくしてみてください。\n\n{e}"
+                "ウィンドウを開けませんでした。グラフィックドライバを更新してみてください。\n\n{e}"
             ))
             .show();
     }

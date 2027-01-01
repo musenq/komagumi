@@ -75,17 +75,16 @@ impl Work {
         let many = self.book.as_ref().is_some_and(|b| !b.pages.is_empty());
         ui.horizontal_wrapped(|ui| {
             let add =
-                button(ui, icons::FILE_PLUS, "ページ").on_hover_text("選んでいるページの次に、新しいページを足します");
+                button(ui, icons::FILE_PLUS, "ページ").on_hover_text("選択中のページの次に新しいページを追加します");
             if add.clicked() {
                 chosen = Some(Order::Add);
             }
-            if tool(ui, icons::SQUARES_FOUR, "全部のページを、見開きの形に並べて見ます", many).clicked()
-            {
+            if tool(ui, icons::SQUARES_FOUR, "全ページを見開きで一覧表示します", many).clicked() {
                 self.open_spread(ui.ctx());
             }
             if let Some(note) = &self.order.undo {
-                let undo =
-                    button(ui, icons::ARROW_COUNTER_CLOCKWISE, "並びを戻す").on_hover_text(format!("元に戻す：{note}"));
+                let undo = button(ui, icons::ARROW_COUNTER_CLOCKWISE, "構成を戻す")
+                    .on_hover_text(format!("ページ操作を元に戻す：{note}"));
                 if undo.clicked() {
                     chosen = Some(Order::Undo);
                 }
@@ -105,10 +104,7 @@ impl Work {
             let width = ((ui.available_width() - gap * 3.0) / 4.0).floor().clamp(23.0, 28.0);
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().button_padding.x = 2.0;
-            let moves = [
-                (icons::ARROW_UP, "このページを、1つ前へ動かす", next(-1)),
-                (icons::ARROW_DOWN, "このページを、1つ後ろへ動かす", next(1)),
-            ];
+            let moves = [(icons::ARROW_UP, "1つ前へ移動", next(-1)), (icons::ARROW_DOWN, "1つ後ろへ移動", next(1))];
             for (code, about, to) in moves {
                 if tool_of(ui, width, code, about, to.is_some()).clicked() {
                     chosen = to.map(Order::Swap);
@@ -118,22 +114,22 @@ impl Work {
             if numbers.len() > 2 {
                 let look = egui::Button::new(icon(icons::ARROWS_DOWN_UP)).min_size(vec2(width, 28.0));
                 let (menu, _) = MenuButton::from_button(look).ui(ui, |ui| {
-                    ui.weak("このページを、どこへ動かしますか");
+                    ui.weak("移動先を選択");
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for to in numbers.iter().copied().filter(|n| *n != number) {
-                            if ui.button(format!("{to}ページの位置へ")).clicked() {
+                            if ui.button(format!("{to}ページ目へ")).clicked() {
                                 chosen = Some(Order::Swap(to));
                                 ui.close();
                             }
                         }
                     });
                 });
-                menu.on_hover_text("このページを、離れた位置へ動かす");
+                menu.on_hover_text("任意のページ位置へ移動");
             }
             let about = if locked {
-                "編集ロック中なので、消せません"
+                "編集ロック中のため削除できません"
             } else {
-                "このページを消します。「並びを戻す」で戻せます"
+                "このページを削除（「構成を戻す」で復元できます）"
             };
             if tool_of(ui, width, icons::TRASH, about, !locked).clicked() {
                 chosen = Some(Order::Remove);

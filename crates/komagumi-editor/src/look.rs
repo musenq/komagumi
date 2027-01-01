@@ -162,19 +162,19 @@ pub fn toggled(on: &[Edge], edge: Edge) -> Vec<Edge> {
 /// 作品の言葉の名前と、選んだときの組み方
 pub fn language(language: Language) -> (&'static str, &'static str) {
     match language {
-        Language::Ja => ("日本語", "縦書き、右から左へ読む本"),
-        Language::En => ("英語", "横書き、左から右へ読む本。英語のコミックの書体と紙の大きさにします"),
+        Language::Ja => ("日本語", "縦書き・右開き"),
+        Language::En => ("英語", "横書き・左開き（アメコミ用フォント・判型）"),
     }
 }
 
 pub const SHAPES: [(Shape, &str, &str); 7] = [
-    (Shape::Ellipse, "楕円", "ふつうのセリフ"),
-    (Shape::Box, "四角", "ナレーション"),
-    (Shape::Burst, "トゲ", "叫び"),
-    (Shape::Cloud, "雲", "考えごと"),
-    (Shape::Wavy, "ゆれ", "脱力、震え声"),
-    (Shape::Flash, "フラッシュ", "強い驚き"),
-    (Shape::None, "文字だけ", "描き文字、題名"),
+    (Shape::Ellipse, "楕円", "通常のセリフ"),
+    (Shape::Box, "四角", "ナレーション・モノローグ"),
+    (Shape::Burst, "トゲ", "叫び・強調"),
+    (Shape::Cloud, "雲", "心の声・考え事"),
+    (Shape::Wavy, "ゆれ", "脱力・震え声"),
+    (Shape::Flash, "フラッシュ", "強い驚き（ウニフラッシュ）"),
+    (Shape::None, "文字のみ", "描き文字・タイトル"),
 ];
 
 /// フキダシの形を、本物と同じ計算で描いて並べる。選んだ形を返す

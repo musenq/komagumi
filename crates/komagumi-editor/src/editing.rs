@@ -140,9 +140,7 @@ fn save(
             Err(ApplyError::Failed(e)) => return Err(failed(e)),
         }
     }
-    Err(Problem::Failed(
-        "ほかのアプリが同じページを書き換え続けています。少し待ってから、もう一度保存してください".into(),
-    ))
+    Err(Problem::Failed("他のアプリが同じページを連続して書き換えています。少し待ってから再度保存してください".into()))
 }
 
 #[cfg(test)]

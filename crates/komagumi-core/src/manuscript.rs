@@ -26,68 +26,68 @@ pub const HEADER: &str = "header";
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Book {
-    /// 原稿形式の版。今は 1
+    /// 原稿フォーマットのバージョン（現在は 1）
     #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
-    /// 作品名。PDFと電子書籍の題名になる
+    /// 作品名。PDFと電子書籍のタイトルに使用される
     #[serde(default)]
     pub title: String,
-    /// 作品の言葉。`ja` は日本語、`en` は英語。`en` では、横書き、左から右への読む向き、英語の書体と行の分け方が、初めの値になる
+    /// 作品の言語。`ja` は日本語、`en` は英語。`en` では横書き・左開き・英語用フォントと改行ルールが初期値になる
     #[serde(default)]
     pub language: Language,
-    /// 作者の名前。`["原作の人", "作画の人"]` のように、何人でも書ける。PDFと電子書籍に入る
+    /// 作者名。`["原作者", "作画者"]` のように複数指定できる。PDFと電子書籍のメタデータに反映される
     #[serde(default)]
     pub authors: Vec<String>,
-    /// 電子書籍の表紙の絵。作品フォルダからの相対パス。省略すると、見開きにならない1ページ目が表紙になる
+    /// 電子書籍の表紙画像（作品フォルダからの相対パス）。省略すると1ページ目が表紙になる
     pub cover: Option<PathBuf>,
-    /// 判型と余白。長さはmm
+    /// 判型と余白の設定（単位はmm）
     #[serde(default)]
     pub page: PageSetup,
-    /// 書体スタイル。フキダシの `style` で名前を指定する。`normal` は、書かなくても使える
+    /// スタイル定義。フキダシの `style` で名前を指定する。`normal` は省略しても使用できる
     #[serde(default)]
     pub styles: BTreeMap<String, Style>,
-    /// 日本語の作品の英語版。題名と書体など、日本語版と違う所だけを書く。セリフは、ページのフキダシの `en` に書く
+    /// 日本語作品の英語版設定。タイトルやスタイルなど日本語版と異なる項目のみ記述する。セリフは各フキダシの `en` に記述する
     pub en: Option<BookEdition>,
-    /// 英語版として開いているときの、もとの作品
+    /// 英語版として開いているときの元作品
     #[serde(skip)]
     pub original: Option<Arc<Book>>,
 }
 
-/// 英語版の、作品全体の設定。省略した項目は、日本語版と同じ
+/// 英語版の全体設定。省略した項目は日本語版の設定を引き継ぐ
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BookEdition {
     /// 英語版の作品名
     pub title: Option<String>,
-    /// 英語版の作者の名前
+    /// 英語版の作者名
     pub authors: Option<Vec<String>>,
-    /// 英語版の電子書籍の表紙の絵
+    /// 英語版の電子書籍表紙画像
     pub cover: Option<PathBuf>,
-    /// 英語版の文字。`[en.styles.normal]` のように、日本語版のスタイルの名前で書く。色や線は日本語版と同じになる
+    /// 英語版のスタイル上書き。`[en.styles.normal]` のように日本語版のスタイル名で指定する。色や枠線は日本語版と共通
     #[serde(default)]
     pub styles: BTreeMap<String, StyleEdition>,
 }
 
-/// 英語版の書体スタイル。省略すると、日本語版のスタイルから決める
+/// 英語版のスタイル設定。省略した項目は日本語版のスタイルから自動算出される
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StyleEdition {
-    /// 書体。省略すると、日本語版が gothic なら bangers、ほかは comic
+    /// フォント。省略すると日本語版が gothic なら bangers、それ以外は comic
     pub font: Option<String>,
-    /// 文字の大きさ（級）。省略すると、日本語版の0.7倍。12級より小さくはしない
+    /// 文字サイズ（級）。省略すると日本語版の0.7倍（下限12級）
     pub size: Option<f32>,
-    /// 行送り。省略すると1.15
+    /// 行送り（文字サイズに対する倍率）。省略すると 1.15
     pub line_height: Option<f32>,
-    /// 字間に足す長さ（文字の大きさに対する割合）。省略すると0
+    /// 字間（文字サイズに対する割合）。省略すると 0
     #[schemars(range(min = -0.5, max = 3.0))]
     pub letter_spacing: Option<f32>,
-    /// 英字を全部大文字で出す。省略すると `true`
+    /// 英字をすべて大文字で描画する。省略すると `true`
     pub uppercase: Option<bool>,
-    /// `**言葉**` と書いて強調した所の書体や大きさ。省略すると斜体
+    /// `**語句**` で強調した部分のフォントとサイズ。省略すると斜体
     pub emphasis: Option<FacePart>,
 }
 
-/// 作品の言葉
+/// 作品の言語
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -127,14 +127,14 @@ pub struct PageSetup {
     pub border_color: Color,
     /// フキダシの線の色。省略すると `border_color` と同じ
     pub balloon_border_color: Option<Color>,
-    /// 紙の色。絵のないコマと、絵の透明な所にも出る。ページごとに変えるときは、ページの `[layout]` に書く
+    /// ページの背景色（紙の色）。画像のないコマや透過部分にも表示される。ページ単位で変える場合は `[layout]` に指定する
     pub background_color: Color,
-    /// ページ番号（ノンブル）を下の余白に入れる。`true` か、`{ start = 1, position = "outer" }` のように書く
+    /// ページ番号（ノンブル）を下の余白に表示する。`true` または `{ start = 1, position = "outer" }` で指定する
     pub page_number: Option<PageNumber>,
-    /// 1ページ目を、見開きの左右どちらに置くか。省略すると、1ページ目が1人で始まる冊子の置き方
-    /// （右から読むなら `left`、左から読むなら `right`）
+    /// 1ページ目を見開きの左右どちらに配置するか。省略すると1ページ目が単独で始まる冊子形式
+    /// （右から左へ読む場合は `left`、左から右へ読む場合は `right`）
     pub first_side: Option<Side>,
-    /// 読む向き。`rtl` は右から左、`ltr` は左から右。省略すると、日本語の作品は `rtl`、英語の作品は `ltr`
+    /// 読む方向。`rtl` は右から左、`ltr` は左から右。省略すると日本語作品は `rtl`、英語作品は `ltr`
     #[serde(rename = "direction")]
     pub written_direction: Option<Direction>,
     /// 省略したときの値も決めた、読む向き
@@ -216,11 +216,11 @@ impl PageNumber {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct NumberSetup {
-    /// `pages/001.toml` に入れる番号
+    /// `pages/001.toml` の開始番号
     pub start: u32,
-    /// 置く所。どれも下の余白
+    /// 配置位置（いずれも下の余白）
     pub position: NumberPosition,
-    /// 書体スタイルの名前。省略すると、紙の色に合わせた黒か白の、12級の文字
+    /// スタイル名。省略すると背景色に応じた黒または白の12級で描画される
     pub style: Option<String>,
 }
 
@@ -244,9 +244,9 @@ pub enum NumberPosition {
     Outer,
     /// 中央
     Center,
-    /// 見開きの内側（とじる側）
+    /// 見開きの内側（のど・綴じ側）
     Inner,
-    /// 隠しノンブル。ふだんは出さず、`komagumi export --for` などで印刷用に書き出すときだけ、とじる側の端に小さく入れる
+    /// 隠しノンブル。通常は非表示で、`komagumi export --for` などの印刷用出力時のみ、のど側の端に小さく配置する
     Hidden,
 }
 
@@ -294,66 +294,66 @@ pub enum Direction {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
-    /// 内蔵書体の名前（antique / gothic。英語では comic / comic-italic / bangers）か、作品フォルダからのフォントファイルのパス
+    /// 内蔵フォント名（antique / gothic、英語用は comic / comic-italic / bangers）または作品フォルダからの相対パス
     pub font: String,
-    /// 文字の大きさ（級。1級 = 0.25mm）
+    /// 文字サイズ（級。1級 = 0.25mm）
     pub size: f32,
-    /// 行送り（文字の大きさに対する倍率）
+    /// 行送り（文字サイズに対する倍率）
     #[serde(default = "default_line_height")]
     pub line_height: f32,
-    /// 文字の色。`"#384250"` のように書く。`["#ff9a3c", "#ff5277"]` のように2つ書くと、上から下へ色が移る
+    /// 文字色。`"#384250"` のように指定する。`["#ff9a3c", "#ff5277"]` のように2色指定すると上下グラデーションになる
     #[serde(default)]
     pub color: TextColor,
-    /// 文字のまわりのフチの太さ（mm）
+    /// 文字フチの太さ（mm）
     #[serde(default)]
     pub outline: f32,
     /// フチの色
     #[serde(default = "white")]
     pub outline_color: Color,
-    /// フチの外側に重ねる、もう1つのフチの太さ（mm）
+    /// フチの外側に重ねる二重フチの太さ（mm）
     #[serde(default)]
     pub outer_outline: f32,
-    /// 外側のフチの色
+    /// 外側フチの色
     #[serde(default = "black")]
     pub outer_outline_color: Color,
-    /// 文字の影。`{ offset = [0.6, 0.6], color = "#384250", opacity = 0.3 }` のように書く
+    /// 文字の影。`{ offset = [0.6, 0.6], color = "#384250", opacity = 0.3 }` のように指定する
     pub shadow: Option<Shadow>,
-    /// 字間に足す長さ（文字の大きさに対する割合）。負の値で詰める
+    /// 字間（文字サイズに対する割合）。負の値で詰める
     #[serde(default)]
     #[schemars(range(min = -0.5, max = 3.0))]
     pub letter_spacing: f32,
-    /// フキダシの中の色。`shape = "none"` では使わない。下の7つも同じ
+    /// フキダシの背景色。`shape = "none"` では無視される（以降のフキダシ装飾項目も同様）
     #[serde(default = "white")]
     pub fill_color: Color,
-    /// フキダシの中の色の濃さ（0〜1）。小さいほど、下の絵が透ける
+    /// フキダシ背景の不透明度（0〜1）。小さいほど下の絵が透ける
     #[serde(default = "one")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub fill_opacity: f32,
-    /// フキダシの線の色。省略すると `[page]` の `balloon_border_color`
+    /// フキダシ枠線の色。省略すると `[page]` の `balloon_border_color` を使用
     pub border_color: Option<Color>,
-    /// フキダシの線の太さ（mm）。0で線なし
+    /// フキダシ枠線の太さ（mm）。0で枠線なし
     #[serde(default = "balloon_border")]
     pub border_width: f32,
-    /// 角の丸みの半径（mm）。`shape = "box"` だけで使う。大きくすると、両端が丸い帯になる
+    /// 角丸の半径（mm）。`shape = "box"` のみ有効。大きくするとカプセル型の帯になる
     #[serde(default)]
     pub corner_radius: f32,
-    /// 文字と線の間の余白 [横, 縦]（mm）。フキダシの `size` を省略した `shape = "box"` だけで使う。省略すると文字の大きさから決める
+    /// 文字と枠線の間の内側余白 [横, 縦]（mm）。`size` を省略した `shape = "box"` のみ有効。省略時は文字サイズから自動決定
     pub padding: Option<[f32; 2]>,
-    /// 線の内側に、もう1本の線を引く。値は線と線の間（mm）。1くらいが目安。0で引かない
+    /// 枠線の内側に引く二重線の間隔（mm）。1.0前後が目安。0で無効
     #[serde(default)]
     pub double_border: f32,
-    /// フキダシの影。書き方は `shadow` と同じ
+    /// フキダシの影。指定形式は `shadow` と同じ
     pub balloon_shadow: Option<Shadow>,
-    /// 漢字だけ書体や大きさを変える
+    /// 漢字のみフォントやサイズを変更する設定
     pub kanji: Option<FacePart>,
-    /// かなと約物だけ書体や大きさを変える
+    /// かな・約物のみフォントやサイズを変更する設定
     pub kana: Option<FacePart>,
-    /// `**言葉**` と書いて強調した所の書体や大きさ。省略すると、日本語では太いゴシック体、英語では斜体
+    /// `**語句**` で強調した部分のフォントやサイズ。省略時は日本語で太いゴシック体、英語で斜体
     pub emphasis: Option<FacePart>,
-    /// 英字を全部大文字で出す。原稿はふつうに書いておける。英語のマンガのセリフは、大文字だけで書くことが多い
+    /// 英字をすべて大文字で描画する。原稿自体は通常の大文字・小文字で記述できる
     #[serde(default)]
     pub uppercase: bool,
-    /// この形のフキダシに `style` を書かないとき、このスタイルを使う。`["burst"]` など
+    /// フキダシで `style` を省略したときに、このスタイルを自動適用する形状のリスト（例: `["burst"]`）
     #[serde(default)]
     pub shapes: Vec<Shape>,
 }
@@ -450,7 +450,7 @@ pub struct Page {
     /// 原稿形式の版。今は 1
     #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
-    /// 編集ロック。`true` なら仕上がったページとして、編集を断る。人が編集画面か `komagumi protect` で付けて外す
+    /// 編集ロック。`true` の場合、完成済みページとして変更を拒否する。エディタまたは `komagumi protect` で切り替える
     #[serde(default)]
     pub locked: bool,
     /// 段と比率によるコマ割り
@@ -476,28 +476,28 @@ pub struct Layout {
     /// 段。上から順に書く
     #[serde(default)]
     pub rows: Vec<Row>,
-    /// 1段目の上に、余白のほかに空ける高さ（mm）。題名などを置くときに使う
+    /// 1段目の上に余白とは別に追加する空きスペース（mm）。タイトル配置などに使用
     #[serde(default)]
     pub top: f32,
-    /// このページだけの紙の色。省略すると `komagumi.toml` の `background_color`
+    /// このページ固有の背景色（紙の色）。省略すると `komagumi.toml` の `background_color` を使用
     pub background_color: Option<Color>,
-    /// このページだけの、コマの間の空白（mm）。書かなかったほうは `komagumi.toml` の `gutter`
+    /// このページ固有のコマ間隔（mm）。省略した項目は `komagumi.toml` の `gutter` を使用
     #[serde(default)]
     pub gutter: PageGutter,
-    /// このページに番号を入れるか。`komagumi.toml` の `page_number` を使うときだけ効く
+    /// このページにページ番号を表示するか。`komagumi.toml` で `page_number` が有効な場合のみ効く
     #[serde(default = "yes")]
     pub page_number: bool,
-    /// このページから始まる話や章の名前。電子書籍の目次に入る
+    /// このページから始まる話・章のタイトル。電子書籍の目次に反映される
     pub chapter: Option<String>,
-    /// 英語版だけの違い
+    /// 英語版のみの上書き設定
     pub en: Option<LayoutEdition>,
 }
 
-/// 英語版の、ページごとの設定。コマ割りは日本語版と同じ
+/// 英語版のページ設定。コマ割りは日本語版と共通
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LayoutEdition {
-    /// 英語版の、話や章の名前
+    /// 英語版の話・章タイトル
     pub chapter: Option<String>,
 }
 
@@ -635,21 +635,21 @@ pub struct Panel {
     /// 画像を左右反転する。`focus` と `keepout` は、反転する前の画像の位置のまま書く
     #[serde(default)]
     pub flip: bool,
-    /// 見せたい範囲。切れたり隠れたりしたときに注意が出る。`label` はしっぽの相手としても使える
+    /// 保護領域（顔や手など隠したくない領域）。切れたり隠れたりしたときに警告が出る。`label` はしっぽの対象としても指定できる
     #[serde(default)]
     pub keepout: Vec<Keepout>,
-    /// 枠線より手前に描く、背景が透明な人物の絵。枠から飛び出させるときに使う
+    /// コマ枠より手前に描画する透過画像（人物の飛び出し表現など）
     pub cutout: Option<Cutout>,
-    /// 断ち切りにする辺。ページの外側に面した辺だけ
+    /// 断ち切りにする辺（ページ外周に面した辺のみ）
     #[serde(default)]
     pub bleed: Vec<Edge>,
-    /// 枠線を引くか
+    /// コマ枠線を描画するか
     #[serde(default = "yes")]
     pub border: bool,
-    /// 向かいのページのコマのID。そのコマの絵の続きを、谷間をまたいで描く。見開きで1枚の絵を見せるときに、片方のページにだけ書く。
-    /// `image`、`focus`、`zoom`、`flip`、`keepout` は、向かいのコマに書く
+    /// 向かいのページのコマID。そのコマの画像を見開きでのどをまたいで連結描画する（片方のページのみに指定）。
+    /// `image`、`focus`、`zoom`、`flip`、`keepout` は画像側のコマに記述する
     pub continues: Option<String>,
-    /// 段組みを使わず、頂点（ページ上のmm）で形を決める
+    /// 段組みを使わず、頂点座標（ページ左上からのmm）で自由な多角形を定義する
     pub polygon: Option<Vec<[f32; 2]>>,
 }
 
@@ -751,52 +751,52 @@ impl Edge {
 pub struct Balloon {
     /// ページ内で重複しない名前
     pub id: String,
-    /// 位置の基準にするコマのID。`header` と書くと1段目のコマより上（題名など）、`page` と書くとページ全体
+    /// 位置の基準にするコマのID。`header` で1段目の上部領域（タイトルなど）、`page` でページ全体を基準にする
     pub panel: String,
-    /// フキダシの形
+    /// フキダシの形状
     #[serde(default)]
     pub shape: Shape,
-    /// `komagumi.toml` の書体スタイルの名前。省略すると、`shapes` にこの形を書いたスタイルか、`normal`
+    /// `komagumi.toml` のスタイル名。省略すると `shapes` でこの形状に割り当てたスタイル、なければ `normal`
     #[serde(default)]
     pub style: String,
-    /// `style` を省略したので、形に合わせて選んだ
+    /// `style` を省略したため形状に応じて自動選択されたか
     #[serde(skip)]
     pub style_by_shape: bool,
-    /// 中心の位置。`panel` に対する割合（左上が0,0、右下が1,1）
+    /// 中心位置。`panel` に対する割合（左上が 0,0、右下が 1,1）
     pub at: [f32; 2],
-    /// 大きさ [幅, 高さ]（mm）。省略すると文字量から決める
+    /// サイズ [幅, 高さ]（mm）。省略すると文字量から自動計算される
     pub size: Option<[f32; 2]>,
-    /// しっぽの先。同じコマの `keepout` の `label` か、`at` と同じ基準の位置 [横, 縦]。省略するとしっぽなし
+    /// しっぽの先端。同じコマの `keepout` の `label` または `at` と同じ基準の座標 [横, 縦]。省略するとしっぽなし
     pub tail_to: Option<TailTo>,
-    /// しっぽの先と `keepout` の間（mm）。`tail_to` に `label` を書いたときだけ効く。省略すると、相手の大きさから決める。
-    /// フキダシが近くて描けないときは、自動で詰める
+    /// しっぽの先端と `keepout` の間隔（mm）。`tail_to` に `label` を指定した場合のみ有効。省略時は対象サイズから自動算出。
+    /// フキダシが近すぎて描画できない場合は自動で詰める
     #[schemars(range(min = 0.0, max = 30.0))]
     pub tail_gap: Option<f32>,
-    /// つなぐ相手のフキダシのID。同じ人が続けて話すときに、2つを1つの形にする。塗りと線は、先に書いたほうのスタイルになる
+    /// 連結先のフキダシID。同じ話者が続けて話すときに2つを一体化する。背景色と枠線は連結元のスタイルが適用される
     pub connect_to: Option<String>,
-    /// コマの枠の中だけに描く。枠からはみ出す所は、枠線の内側で切れる。つないだものは、先に書いたほうに合わせる
+    /// コマ枠の内側のみに描画する（枠からはみ出す部分は枠線の内側でクリップされる）。連結したフキダシは先頭の指定に合わせる
     #[serde(default)]
     pub clip: bool,
-    /// 文字の倍率
+    /// 文字サイズの倍率
     #[serde(default = "one")]
     pub font_scale: f32,
-    /// 1行の字数の上限。0で自動の改行をやめる。省略すると、改行のない長い文だけを折る
+    /// 1行の文字数上限。0で自動改行を無効化。省略時は改行のない長い文のみ自動折り返し
     pub wrap: Option<u32>,
-    /// 横書きにする。行は中央にそろえる。省略すると、日本語の作品は縦書き、英語の作品は横書き
+    /// 横書きにする（行は中央揃え）。省略時は日本語作品が縦書き、英語作品が横書き
     #[serde(rename = "horizontal")]
     pub written_horizontal: Option<bool>,
-    /// 省略したときの値も決めた、横書きか
+    /// 省略時の既定値を反映した横書きフラグ
     #[serde(skip)]
     pub horizontal: bool,
-    /// 文字を回す角度（度）。正の値で時計回り。`shape = "none"` のときだけ使える
+    /// 文字の回転角度（度、正の値で時計回り）。`shape = "none"` のみ有効
     #[serde(default)]
     #[schemars(range(min = -180.0, max = 180.0))]
     pub angle: f32,
-    /// セリフ。改行した所で行が変わる。ルビは `｜漢字《かんじ》`、強調は `**言葉**`
+    /// セリフ本文。改行位置でそのまま改行される。ルビは `｜漢字《かんじ》`、強調は `**語句**`
     pub text: String,
-    /// この言葉の版だけに出す。省略すると、日本語版と英語版の両方に出す
+    /// 指定した言語版のみに表示する。省略時は日本語版・英語版の両方に表示
     pub only: Option<Language>,
-    /// 英語版のセリフと、日本語版と違う所
+    /// 英語版のセリフおよび日本語版との差分設定
     pub en: Option<BalloonEdition>,
     /// 英語版で開いているときの、もとのセリフ。英語版だけのフキダシにはない
     #[serde(skip)]
@@ -820,14 +820,14 @@ pub struct BalloonEdition {
     pub panel: Option<String>,
     /// フキダシの形
     pub shape: Option<Shape>,
-    /// 書体スタイルの名前
+    /// スタイル名
     pub style: Option<String>,
-    /// しっぽの先。`""` と書くと、日本語版にしっぽがあっても付けない
+    /// しっぽの先端。`""` を指定すると、日本語版にしっぽがあっても表示しない
     pub tail_to: Option<TailTo>,
-    /// しっぽの先と `keepout` の間（mm）
+    /// しっぽの先端と保護領域 `keepout` の間隔（mm）
     #[schemars(range(min = 0.0, max = 30.0))]
     pub tail_gap: Option<f32>,
-    /// つなぐ相手のフキダシのID。`""` と書くと、日本語版でつないでいてもつながない
+    /// 連結する相手のフキダシ ID。`""` を指定すると、日本語版で連結していても解除する
     pub connect_to: Option<String>,
     /// コマの枠の中だけに描く
     pub clip: Option<bool>,
@@ -1055,7 +1055,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
         return Err(invalid(
             path,
             format!(
-                "cover の画像 {cover} は作品フォルダの外にあります。中にコピーして、そこからの相対パスを書いてください"
+                "cover の画像 {cover} は作品フォルダ外にあります。フォルダ内にコピーし、そこからの相対パスを指定してください"
             ),
         ));
     }
@@ -1083,7 +1083,7 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
     }
     if let Some(en) = &book.en {
         if book.language == Language::En {
-            return Err(invalid(path, "作品の言葉が英語なので、英語版の [en] は要りません。[en] を消してください"));
+            return Err(invalid(path, "作品の言語が英語のため、英語版設定 [en] は不要です。[en] を削除してください"));
         }
         if let Some(name) = en.styles.keys().find(|name| !book.styles.contains_key(*name)) {
             return Err(invalid(
@@ -1138,7 +1138,7 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
             return Err(invalid(
                 path,
                 format!(
-                    "styles.{other} と styles.{name} の shapes に、同じ形「{shape}」があります。1つの形に使えるスタイルは1つなので、片方から消してください"
+                    "styles.{other} と styles.{name} の shapes に同じ形「{shape}」が重複しています。1つの形に割り当てられるスタイルは1つだけのため、片方から削除してください"
                 ),
             ));
         }
@@ -1148,14 +1148,14 @@ fn check_styles(book: &Book, path: &str) -> Result<()> {
 }
 
 fn known_styles(book: &Book) -> String {
-    format!("使えるもの: {}", book.styles.keys().map(String::as_str).collect::<Vec<_>>().join(", "))
+    format!("使用可能なスタイル: {}", book.styles.keys().map(String::as_str).collect::<Vec<_>>().join(", "))
 }
 
 /// ページの原稿に書かれた、別の所に書く項目の案内
 fn misplaced(message: &str) -> Option<String> {
     if message.contains("unknown variant `double`") {
         return Some(format!(
-            "二重の線は形ではなく、{BOOK_FILE} の [styles.名前] に double_border = 1.0 と書きます。どの形でも使えます"
+            "二重線は shape ではなく、{BOOK_FILE} の [styles.<名前>] に double_border = 1.0 のように指定します。どの形でも使用できます"
         ));
     }
     const STYLE: [&str; 17] = [
@@ -1180,14 +1180,14 @@ fn misplaced(message: &str) -> Option<String> {
     let key = message.split_once("unknown field `")?.1.split_once('`')?.0;
     if STYLE.contains(&key) {
         return Some(format!(
-            "{key} は、{BOOK_FILE} の [styles.名前] に書く項目です。フキダシには style = \"名前\" と書いてください"
+            "{key} は {BOOK_FILE} の [styles.<名前>] に記述する項目です。フキダシには style = \"<名前>\" を指定してください"
         ));
     }
     match key {
-        "gap_below" | "gap_between" => return Some(format!("{key} は、layout.rows の段の中に書いてください")),
+        "gap_below" | "gap_between" => return Some(format!("{key} は layout.rows の各段の中に記述してください")),
         "gutter" => {
             return Some(format!(
-                "gutter は、[layout] か {BOOK_FILE} の [page] に書いてください。1か所だけ変えるなら、段に gap_below か gap_between と書きます"
+                "gutter は [layout] または {BOOK_FILE} の [page] に記述してください。特定の箇所だけ変える場合は、段に gap_below または gap_between を指定します"
             ));
         }
         _ => {}
@@ -1199,11 +1199,13 @@ fn misplaced(message: &str) -> Option<String> {
 fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
     let find = |id: &str| balloons.iter().find(|o| o.id == id);
     let Some(other) = find(to) else {
-        return Some(format!("connect_to の指すフキダシ「{to}」がありません。connect_to を消すか、書き直してください"));
+        return Some(format!(
+            "connect_to で指定されたフキダシ「{to}」が見つかりません。connect_to を削除するか修正してください"
+        ));
     };
     if let Some(wrong) = [b, other].into_iter().find(|o| !o.shape.joins()) {
         return Some(format!(
-            "「{}」は shape = \"{}\" なので、connect_to でつなげません。shape を変えるか、connect_to を消してください",
+            "「{}」は shape = \"{}\" のため connect_to で連結できません。shape を変更するか connect_to を削除してください",
             wrong.id,
             wrong.shape.name()
         ));
@@ -1214,7 +1216,7 @@ fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
         match next {
             Some(o) if o.id == b.id => {
                 return Some(format!(
-                    "connect_to が「{to}」との間で輪になっています。続けて話すほうにだけ書いてください"
+                    "connect_to が「{to}」との間で循環しています。後から話す側のみに指定してください"
                 ));
             }
             Some(o) => next = o.connect_to.as_deref().and_then(find),
@@ -1257,7 +1259,7 @@ fn check_rows<'a>(
                 Cell::Panel(id) if !placed.insert(id) => return Err(format!("{at}: コマ「{id}」が2回出てきます")),
                 Cell::Panel(_) => {}
                 Cell::Rows(stack) if stack.rows.is_empty() => {
-                    return Err(format!("{at}の{}番目: 中の rows に、段を1つ以上書いてください", k + 1));
+                    return Err(format!("{at}の{}番目: 入れ子の rows に1つ以上の段を記述してください", k + 1));
                 }
                 Cell::Rows(stack) => check_rows(page, &stack.rows, &format!("{at}の{}番目の中の", k + 1), placed)?,
             }
@@ -1295,11 +1297,11 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     let setup = &book.page;
     let usable = setup.size[1] - setup.margin.top - setup.margin.bottom;
     if !(0.0..usable).contains(&page.layout.top) {
-        return Err(invalid(path, format!("layout.top は、0以上で{usable}mmより小さい数にしてください")));
+        return Err(invalid(path, format!("layout.top は0以上かつ{usable}mm未満の数値を指定してください")));
     }
     let gutter = page.layout.gutter(setup);
     if ![gutter.rows, gutter.panels].iter().all(|v| v.is_finite() && *v >= 0.0) {
-        return Err(invalid(path, "layout.gutter の rows と panels は、0以上の数（mm）にしてください"));
+        return Err(invalid(path, "layout.gutter の rows と panels は0以上の数値（mm）を指定してください"));
     }
     let mut placed = HashSet::new();
     check_rows(&page, &page.layout.rows, "layout.rows の", &mut placed).map_err(|e| invalid(path, e))?;
@@ -1365,7 +1367,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             return Err(invalid(
                 path,
                 format!(
-                    "フキダシ「{}」: コマの上に空きがありません。[layout] に top = 13 のように書いて空けてください",
+                    "フキダシ「{}」: コマの上部に空きがありません。[layout] に top = 13 などを指定して余白を確保してください",
                     b.id
                 ),
             ));
@@ -1374,7 +1376,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             return Err(invalid(
                 path,
                 format!(
-                    "フキダシ「{}」: コマ「{}」がありません。コマの上を基準にするなら \"{HEADER}\"、ページ全体なら \"{WHOLE_PAGE}\" と書いてください",
+                    "フキダシ「{}」: コマ「{}」が見つかりません。コマ上部を基準にする場合は \"{HEADER}\"、ページ全体の場合は \"{WHOLE_PAGE}\" を指定してください",
                     b.id, b.panel
                 ),
             ));
@@ -1383,7 +1385,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             return Err(invalid(
                 path,
                 format!(
-                    "フキダシ「{}」: clip は、コマの中のフキダシだけで使えます。clip を消すか、panel にコマのIDを書いてください",
+                    "フキダシ「{}」: clip はコマ内のフキダシのみ使用できます。clip を削除するか、panel にコマのIDを指定してください",
                     b.id
                 ),
             ));
@@ -1394,7 +1396,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         if b.angle != 0.0 && b.shape != Shape::None {
             return Err(invalid(
                 path,
-                format!("フキダシ「{}」: angle は shape = \"none\"（文字だけ）のときだけ使えます", b.id),
+                format!("フキダシ「{}」: angle は shape = \"none\"（文字のみ）の場合のみ使用できます", b.id),
             ));
         }
         if let Some(problem) = b.connect_to.as_ref().and_then(|to| unjoinable(&page.balloons, b, to)) {
@@ -1407,9 +1409,9 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
             let known: Vec<_> = panel.iter().flat_map(|p| p.keepouts()).map(|k| k.label.as_str()).collect();
             let problem = match known.iter().filter(|k| *k == label).count() {
                 1 => None,
-                0 if known.is_empty() => Some("ありません（ここには keepout がありません）".into()),
-                0 => Some(format!("ありません（使えるもの: {}）", known.join(", "))),
-                _ => Some("2つ以上あります。label を別の名前にしてください".into()),
+                0 if known.is_empty() => Some("見つかりません（keepout が定義されていません）".into()),
+                0 => Some(format!("見つかりません（使用可能: {}）", known.join(", "))),
+                _ => Some("重複しています。label を別の名前にしてください".into()),
             };
             if let Some(problem) = problem {
                 return Err(invalid(
@@ -1478,7 +1480,7 @@ mod tests {
         for (inner, expected) in [
             ("{ rows = [{ height = 1, panels = [\"p9\"] }] }", "1段目の2番目の中の1段目: コマ「p9」"),
             ("{ rows = [{ height = 1, panels = [\"p1\"] }] }", "「p1」が2回"),
-            ("{ rows = [] }", "段を1つ以上"),
+            ("{ rows = [] }", "1つ以上の段"),
             ("{ rows = [{ height = 0, panels = [\"p1\"] }] }", "height は正の数"),
             ("{ rows = [{ panels = [\"p1\"] }] }", "height"),
             ("{ row = [] }", "unknown field `row`"),
@@ -1504,9 +1506,9 @@ mod tests {
         assert_eq!(read("\"顔\""), Some(TailTo::Keepout("顔".into())));
 
         let e = error(&page(&one, "\"手\""));
-        assert!(e.contains("b1") && e.contains("「手」") && e.contains("使えるもの: 顔"), "{e}");
-        assert!(error(&page("", "\"顔\"")).contains("ここには keepout がありません"));
-        assert!(error(&page(&format!("keepout = [{face}, {face}]"), "\"顔\"")).contains("2つ以上"));
+        assert!(e.contains("b1") && e.contains("「手」") && e.contains("使用可能: 顔"), "{e}");
+        assert!(error(&page("", "\"顔\"")).contains("keepout が定義されていません"));
+        assert!(error(&page(&format!("keepout = [{face}, {face}]"), "\"顔\"")).contains("重複しています"));
         let e = error(&page(&one, "0.5"));
         assert!(e.contains("line 11") && e.contains("keepout の label"), "{e}");
     }
@@ -1550,7 +1552,7 @@ mod tests {
         let e = error(&format!(
             "{ONE}[[balloon]]\nid = \"b\"\npanel = \"p1\"\nat = [0, 0]\ntext = \"a\"\nfill_color = \"#fff\"\n"
         ));
-        assert!(e.contains("styles.名前") && e.contains("style = "), "{e}");
+        assert!(e.contains("styles.<名前>") && e.contains("style = "), "{e}");
         assert!(error(&format!("background_color = \"#000\"\n{ONE}")).contains("[layout]"));
     }
 
@@ -1580,9 +1582,9 @@ mod tests {
         for links in [["", "b0", "b1"], ["b1", "b2", ""], ["", "b0", "b0"]] {
             parse_page(&page(links, "box"), "p", &book()).unwrap();
         }
-        assert!(error(&page(["", "b7", ""], "box")).contains("「b7」がありません"));
+        assert!(error(&page(["", "b7", ""], "box")).contains("「b7」が見つかりません"));
         for links in [["b0", "", ""], ["b1", "b0", ""], ["b1", "b2", "b0"]] {
-            assert!(error(&page(links, "box")).contains("輪になって"), "{links:?}");
+            assert!(error(&page(links, "box")).contains("循環して"), "{links:?}");
         }
         for shape in ["none", "flash"] {
             assert!(error(&page(["b2", "", ""], shape)).contains(shape));
@@ -1599,7 +1601,7 @@ mod tests {
         assert_eq!(setup("true").unwrap().position, NumberPosition::Outer);
         assert_eq!(setup("{ start = 3, position = \"center\" }").unwrap().start, 3);
         assert!(read("{ position = \"top\" }").unwrap_err().to_string().contains("center"));
-        assert!(read("{ style = \"none\" }").unwrap_err().to_string().contains("使えるもの"));
+        assert!(read("{ style = \"none\" }").unwrap_err().to_string().contains("使用可能"));
     }
 
     #[test]
@@ -1611,7 +1613,7 @@ mod tests {
         assert!(error(&title("tail_to = \"顔\"\n")).contains("keepout"));
         assert!(error(&title("angle = 10\n")).contains("none"));
         assert!(error(&title("shape = \"none\"\nangle = 200\n")).contains("180"));
-        assert!(error(&title("clip = true\n")).contains("clip を消すか"));
+        assert!(error(&title("clip = true\n")).contains("clip を削除するか"));
         assert!(error(&ONE.replace("[layout]", "[layout]\ntop = 229")).contains("layout.top"));
         assert!(error(&ONE.replace("[layout]", "[layout]\ntop = -1")).contains("layout.top"));
     }

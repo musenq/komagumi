@@ -49,8 +49,8 @@ impl Work {
         let area = area.pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(space.center_bottom() - vec2(0.0, 4.0));
         area.show(ctx, |ui| {
             ui.set_max_width((space.width() - 24.0).clamp(160.0, 520.0));
-            let about = "コマの端から端へ線を引くと、2つに切れます（Escで終わる）";
-            if message(ui, icons::KNIFE, PICKED, about, Some("終わる")) {
+            let about = "コマの端から端へドラッグして線を引くと分割されます（Escで終了）";
+            if message(ui, icons::KNIFE, PICKED, about, Some("終了")) {
                 self.cutting = None;
             }
         });
@@ -101,10 +101,12 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("templates")).show(ctx, |ui| {
             ui.set_width((THUMB + 12.0) * ACROSS as f32 + 24.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{}ページのコマ割り", self.selected)).strong().size(18.0));
+                ui.label(RichText::new(format!("{}ページのコマ割りテンプレート", self.selected)).strong().size(18.0));
                 close = button(ui, icons::X, "閉じる").clicked();
             });
-            ui.weak("押すと、今のコマを、読む順にそのまま当てはめます。足りないコマは足し、余った空のコマは消します");
+            ui.weak(
+                "クリックすると現在のコマを読む順に当てはめます。不足するコマは追加され、余った空のコマは削除されます",
+            );
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
                 .max_height(height)
@@ -140,7 +142,9 @@ impl Work {
                                 let response = response.on_hover_text(if able {
                                     template.name.to_owned()
                                 } else {
-                                    format!("絵やフキダシの入ったコマが{filled}つあるので、{count}コマにはできません")
+                                    format!(
+                                        "画像やフキダシの入ったコマが{filled}個あるため、{count}コマには変更できません"
+                                    )
                                 });
                                 if able && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                     chosen = Some(*i);

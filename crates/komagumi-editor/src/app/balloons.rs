@@ -29,7 +29,7 @@ fn line(text: &str) -> &str {
 /// 入れる所の名前
 fn home(id: &str, panels: &[String]) -> String {
     match id {
-        HEADER if !panels.iter().any(|p| p == id) => "コマの上の空き".into(),
+        HEADER if !panels.iter().any(|p| p == id) => "コマ上部（ヘッダー）".into(),
         WHOLE_PAGE if !panels.iter().any(|p| p == id) => "ページ全体".into(),
         id => format!("コマ {id}"),
     }
@@ -44,12 +44,12 @@ impl Work {
         let mut size = held.unwrap_or(now.map(|v| (v * 10.0).round() / 10.0));
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label("大きさ").on_hover_text("ページの上で、選んだフキダシの角をドラッグしても変えられます");
+            ui.label("サイズ").on_hover_text("ページ上でフキダシの角ハンドルをドラッグしても変更できます");
             changed |= amount(ui, &mut size[0], 4.0..=300.0, 0.2, "mm");
             ui.label("×");
             changed |= amount(ui, &mut size[1], 4.0..=300.0, 0.2, "mm");
             if b.size.is_some() {
-                let about = "セリフの量に合わせて、自動で決まる大きさに戻します";
+                let about = "文字量に応じた自動サイズに戻します";
                 if ui.button("自動").on_hover_text(about).clicked() {
                     *act = Some(Act::Set(b.id.clone(), vec![("size", Value::Null)]));
                 }
@@ -64,8 +64,8 @@ impl Work {
     pub(super) fn wrap_form(&self, ui: &mut egui::Ui, b: &Balloon, act: &mut Option<Act>) -> Option<Edit> {
         let mut edit = None;
         ui.horizontal(|ui| {
-            let about = "長いセリフを、何字で折り返すかです。セリフの中で改行した所では、いつも行が変わります";
-            let (auto, never, own) = ("自動", "しない", "字数を決める");
+            let about = "長いセリフの自動折り返し設定です（セリフ内の手動改行は常に反映されます）";
+            let (auto, never, own) = ("自動", "折り返さない", "文字数を指定");
             let shown = match b.wrap {
                 None => auto,
                 Some(0) => never,
@@ -100,8 +100,8 @@ impl Work {
         let mut edit = None;
         ui.horizontal(|ui| {
             let mut own = b.tail_gap.is_some();
-            let about = "しっぽの先と、相手の範囲の間を決めます。付けないと、相手の大きさから決まります";
-            if ui.checkbox(&mut own, "相手との間を決める").on_hover_text(about).changed() {
+            let about = "しっぽの先端と保護領域の間隔を指定します（オフの場合は対象サイズから自動算出されます）";
+            if ui.checkbox(&mut own, "対象との間隔を指定").on_hover_text(about).changed() {
                 let value = if own { json!(GAP) } else { Value::Null };
                 *act = Some(Act::Set(b.id.clone(), vec![("tail_gap", value)]));
             }
@@ -121,7 +121,7 @@ impl Work {
         let (sheet, page) = self.pages.get(&self.selected)?.placed.as_ref()?;
         let panels: Vec<_> = page.panels.iter().map(|p| p.id.clone()).collect();
         let mut chosen = None;
-        let menu = egui::ComboBox::from_id_salt("home").selected_text(format!("入れる所：{}", home(&b.panel, &panels)));
+        let menu = egui::ComboBox::from_id_salt("home").selected_text(format!("配置先：{}", home(&b.panel, &panels)));
         let menu = menu.show_ui(ui, |ui| {
             for id in sheet.homes() {
                 if ui.selectable_label(id == b.panel, home(id, &panels)).clicked() && id != b.panel {
@@ -130,7 +130,7 @@ impl Work {
             }
         });
         menu.response.on_hover_text(
-            "位置の基準にするコマです。離れたコマを選ぶと、そのコマの空いた所へ移ります。読む順も、そのコマに合わせます",
+            "位置の基準となるコマを選択します。別のコマを選ぶとそのコマの空き領域へ移動し、読む順も合わせて調整されます",
         );
         chosen
     }
@@ -142,19 +142,19 @@ impl Work {
         if list.len() < 2 {
             return None;
         }
-        section(ui, icons::LIST_NUMBERS, "読む順");
-        ui.weak("上から順に読みます。下のものほど、重なったときに手前に出ます。ドラッグで並べ替えられます");
+        section(ui, icons::LIST_NUMBERS, "読む順・重なり順");
+        ui.weak("上から順に読みます。下にある要素ほど前面に表示されます（ドラッグで並べ替え可能）");
         if self.edition.is_some() {
-            ui.weak("順番は共通なので、変えると日本語版も変わります");
+            ui.weak("順番は共通のため、変更すると日本語版にも反映されます");
         }
         let (mut act, mut clicked) = (None, None);
         if let Some(at) = now.and_then(|id| list.iter().position(|l| l.0 == id)) {
             ui.horizontal(|ui| {
-                if ui.add_enabled(at > 0, egui::Button::new((icon(icons::ARROW_UP), "先に読む"))).clicked() {
+                if ui.add_enabled(at > 0, egui::Button::new((icon(icons::ARROW_UP), "前へ"))).clicked() {
                     act = Some(Act::Order(list[at].0.clone(), at - 1));
                 }
                 let last = at + 1 == list.len();
-                if ui.add_enabled(!last, egui::Button::new((icon(icons::ARROW_DOWN), "あとに読む"))).clicked() {
+                if ui.add_enabled(!last, egui::Button::new((icon(icons::ARROW_DOWN), "後ろへ"))).clicked() {
                     act = Some(Act::Order(list[at].0.clone(), at + 1));
                 }
             });
@@ -202,7 +202,7 @@ impl Work {
 
     /// 名前（ID）の横の、変えるボタン
     pub(super) fn rename_button(&mut self, ui: &mut egui::Ui, id: &str) {
-        if tool(ui, icons::TAG, "ID（AIに場所を伝えるときの名前）を変えます", true).clicked() {
+        if tool(ui, icons::TAG, "IDを変更（AIへの指示や原稿で使われる識別名）", true).clicked() {
             self.start_renaming(id);
         }
     }
@@ -220,8 +220,8 @@ impl Work {
             }
             ime.keep_undo(ui.ctx(), field);
             done = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            done |= ui.button("変える").clicked();
-            cancel = ui.button("やめる").clicked();
+            done |= ui.button("変更").clicked();
+            cancel = ui.button("キャンセル").clicked();
         });
         let text = text.trim().to_owned();
         if cancel {
@@ -241,7 +241,7 @@ impl Work {
 
     /// フキダシの順番、入れる所
     pub(super) fn place_form(&mut self, ui: &mut egui::Ui, b: &Balloon) -> Option<Act> {
-        section(ui, icons::LAYOUT, "入れる所");
+        section(ui, icons::LAYOUT, "配置先・表示版");
         let home = self.home_form(ui, b);
         let only = self.only_form(ui, b);
         self.order_list(ui, Some(&b.id)).or(only).or(home)
@@ -263,8 +263,7 @@ impl Work {
         if usable.is_empty() {
             return None;
         }
-        ui.label("隣のコマと入れ替える")
-            .on_hover_text("コマの大きさは場所のほうに残り、中の絵とフキダシが入れ替わります");
+        ui.label("隣のコマと入れ替え").on_hover_text("コマ枠のサイズはそのままに、中の画像とフキダシを入れ替えます");
         look::edges(ui, "swap", &[], &usable).map(|edge| Act::Swap(id.to_owned(), edge))
     }
 }
@@ -273,10 +272,10 @@ impl Work {
 pub(super) fn order_menu(ui: &mut egui::Ui, page: &Page, id: &str) -> Option<Act> {
     let (at, count) = (page.balloons.iter().position(|b| b.id == id)?, page.balloons.len());
     let mut act = None;
-    if at > 0 && button(ui, icons::ARROW_UP, "1つ先に読む（奥へ）").clicked() {
+    if at > 0 && button(ui, icons::ARROW_UP, "読む順を1つ前へ（背面へ）").clicked() {
         act = Some(Act::Order(id.to_owned(), at - 1));
     }
-    if at + 1 < count && button(ui, icons::ARROW_DOWN, "1つあとに読む（手前へ）").clicked() {
+    if at + 1 < count && button(ui, icons::ARROW_DOWN, "読む順を1つ後ろへ（前面へ）").clicked() {
         act = Some(Act::Order(id.to_owned(), at + 1));
     }
     act

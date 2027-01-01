@@ -109,39 +109,39 @@ impl Work {
         let stop = |panel: &str| Act::Set(panel.into(), vec![("continues", Value::Null)]);
         match (sheet.joint(id), continues) {
             (Some(joint), None) => {
-                ui.label(format!("{}ページの {} に続いています", joint.page, joint.other));
-                let about = "向かいのページのコマを、絵のないコマに戻します。このコマの絵は残ります";
-                if button(ui, icons::X, "続けるのをやめる").on_hover_text(about).clicked() {
+                ui.label(format!("{}ページの {} と見開き連結中", joint.page, joint.other));
+                let about = "向かいのページのコマを空に戻します（このコマの画像は保持されます）";
+                if button(ui, icons::X, "見開き連結を解除").on_hover_text(about).clicked() {
                     chosen.act = Some((joint.page, stop(&joint.other)));
                 }
             }
             (joint, Some(owner)) => {
                 let Some(joint) = joint else {
-                    ui.colored_label(ERROR, format!("続きにする絵のコマ {owner} が、向かいのページに見つかりません"));
-                    if button(ui, icons::X, "続きを描くのをやめる").clicked() {
+                    ui.colored_label(ERROR, format!("連結元のコマ {owner} が向かいのページに見つかりません"));
+                    if button(ui, icons::X, "見開き連結を解除").clicked() {
                         chosen.act = Some((self.selected, stop(id)));
                     }
                     return chosen;
                 };
-                ui.label(format!("{}ページの {owner} の絵の続きです", joint.page));
-                ui.weak("見せる位置、拡大率、隠したくない範囲は、絵のあるコマのほうで変えます");
+                ui.label(format!("{}ページの {owner} から見開き連結中", joint.page));
+                ui.weak("表示位置・拡大率・保護領域は連結元のコマで調整します");
                 ui.horizontal_wrapped(|ui| {
-                    if button(ui, icons::IMAGE, "絵のあるコマを選ぶ").clicked() {
+                    if button(ui, icons::IMAGE, "連結元のコマを選択").clicked() {
                         chosen.go = Some((joint.page, owner.to_owned()));
                     }
-                    if button(ui, icons::X, "続きを描くのをやめる").clicked() {
+                    if button(ui, icons::X, "見開き連結を解除").clicked() {
                         chosen.act = Some((self.selected, stop(id)));
                     }
                 });
             }
             (None, None) if sheet.can_join(id) => {
                 let other = self.facing();
-                let about = "1枚の絵を、見開きの2ページにまたがる大きさで見せます。\
-                             向かいのページの隣り合うコマが、続きを描くコマになります";
-                let join = egui::Button::new((icon(icons::BOOK_OPEN), "向かいのページへ続ける"));
+                let about = "1枚の画像を見開き2ページにまたがらせて表示します。\
+                             向かいのページの隣接するコマが連結先になり、段の高さもそろいます";
+                let join = egui::Button::new((icon(icons::BOOK_OPEN), "見開きで連結"));
                 let join = ui.add_enabled(other.is_some(), join).on_hover_text(about);
                 let join =
-                    join.on_disabled_hover_text("向かい合うページが、まだありません。左上の「ページ」で足せます");
+                    join.on_disabled_hover_text("向かい合うページがありません。左上の「ページ追加」で追加できます");
                 if join.clicked() {
                     chosen.act = other.map(|n| (n, Act::Join(self.selected, id.to_owned())));
                 }

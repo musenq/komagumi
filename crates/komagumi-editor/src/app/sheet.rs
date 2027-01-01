@@ -57,7 +57,7 @@ impl Work {
         ui.horizontal(|ui| {
             ui.label(icon(icons::FILE).color(PICKED));
             ui.label(RichText::new(format!("{}ページ", self.selected)).strong());
-            ui.weak("このページだけの設定");
+            ui.weak("ページ個別設定");
         });
         ui.add_space(4.0);
         let layout = &page.layout;
@@ -66,7 +66,7 @@ impl Work {
         let mut named = None;
         let held = |key: &str| self.previewing(LAYOUT, key);
         egui::Grid::new("sheet").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-            ui.label("コマの上の空き").on_hover_text("1段目のコマの上に、余白のほかに空ける高さです。題名を置けます");
+            ui.label("上部空き（ヘッダー）").on_hover_text("1段目の上に余白とは別に追加する高さです。タイトル配置などに使用します");
             let mut top = held("top").and_then(Value::as_f64).map_or(layout.top, |v| v as f32);
             let most = (setup.size[1] - setup.margin.top - setup.margin.bottom - 30.0).max(1.0);
             if amount(ui, &mut top, 0.0..=most, 0.3, "mm") {
@@ -77,8 +77,8 @@ impl Work {
 
             let usual = setup.gutter;
             let gaps = [
-                ("rows", "段と段の間", layout.gutter.rows, usual.rows),
-                ("panels", "横のコマとの間", layout.gutter.panels, usual.panels),
+                ("rows", "段の間隔", layout.gutter.rows, usual.rows),
+                ("panels", "コマの間隔", layout.gutter.panels, usual.panels),
             ];
             for (key, name, own, usual) in gaps {
                 ui.label(name);
@@ -101,18 +101,18 @@ impl Work {
                         edit = Some(with(Some(value)));
                     }
                     if now.is_some() {
-                        if ui.button("作品の設定に戻す").on_hover_text(format!("{usual}mm に戻します")).clicked()
+                        if ui.button("既定に戻す").on_hover_text(format!("作品設定（{usual}mm）に戻します")).clicked()
                         {
                             act = Some(Act::Set(LAYOUT.into(), with(None)));
                         }
                     } else {
-                        ui.weak("（作品の設定）");
+                        ui.weak("（既定）");
                     }
                 });
                 ui.end_row();
             }
 
-            ui.label("紙の色");
+            ui.label("背景色（紙の色）");
             ui.horizontal(|ui| {
                 let now = held("background_color").map_or(layout.background_color, color);
                 let mut own = now.is_some();
@@ -120,16 +120,16 @@ impl Work {
                 if ui.add_enabled_ui(own, |ui| swatch(ui, &mut value).changed()).inner {
                     edit = Some(vec![("background_color", hex(Color(value)))]);
                 }
-                let about = "付けないと、作品の設定の紙の色になります";
-                if ui.checkbox(&mut own, "別の色にする").on_hover_text(about).changed() {
+                let about = "オフの場合は作品設定の背景色を使用します";
+                if ui.checkbox(&mut own, "個別設定").on_hover_text(about).changed() {
                     let value = if own { hex(setup.background_color) } else { Value::Null };
                     act = Some(Act::Set(LAYOUT.into(), vec![("background_color", value)]));
                 }
             });
             ui.end_row();
 
-            ui.label("話の名前")
-                .on_hover_text("ここから始まる話の名前です。電子書籍の目次に入ります。続きのページには書きません");
+            ui.label("話タイトル")
+                .on_hover_text("このページから始まる話・章のタイトルです。電子書籍の目次に反映されます（続きのページは空欄のままにします）");
             let now = typed.as_deref().or(layout.chapter.as_deref()).unwrap_or_default();
             named = Some(chapter_field(ui, self.selected, now, ime));
             ui.end_row();
@@ -140,21 +140,21 @@ impl Work {
         let numbered = setup.page_number.as_ref().is_some_and(|n| n.setup().is_some());
         let mut shown = layout.page_number;
         let about = if numbered {
-            "外すと、このページだけ番号を入れません。番号は数えたままです"
+            "オフにすると、このページのみノンブルを非表示にします（ページ数自体はカウントされます）"
         } else {
-            "「作品の設定」でページ番号を入れると、ページごとに消せます"
+            "「作品設定」でページ番号を有効にすると、ページごとの表示・非表示を切り替えられます"
         };
-        let number = ui.add_enabled(numbered, egui::Checkbox::new(&mut shown, "このページにページ番号を入れる"));
+        let number = ui.add_enabled(numbered, egui::Checkbox::new(&mut shown, "このページにページ番号を表示"));
         if number.on_hover_text(about).on_disabled_hover_text(about).changed() {
             let value = if shown { Value::Null } else { json!(false) };
             act = Some(Act::Set(LAYOUT.into(), vec![("page_number", value)]));
         }
-        let about = "段や縦長のコマの並べ方を、見本から選びます。入れた絵とフキダシは、そのまま残ります";
-        if button(ui, icons::SQUARES_FOUR, "コマ割りのひな形…").on_hover_text(about).clicked() {
+        let about = "テンプレートからコマ割りを適用します（配置済みの画像やフキダシは保持されます）";
+        if button(ui, icons::SQUARES_FOUR, "コマ割りテンプレート…").on_hover_text(about).clicked() {
             self.choosing = true;
         }
-        let about = "原稿（TOML）の全文を、そのまま書き換えます。写して、次のページにすることもできます";
-        let write = button(ui, icons::FILE_CODE, "原稿を直接書く…").on_hover_text(about).clicked();
+        let about = "ページ原稿（TOML）のソースを直接編集します。複製して次ページに追加することもできます";
+        let write = button(ui, icons::FILE_CODE, "原稿（TOML）を編集…").on_hover_text(about).clicked();
         act = self.order_list(ui, None).or(act);
         self.unseen_form(ui, &page);
         self.lock_form(ui);
@@ -168,6 +168,6 @@ impl Work {
         if write {
             self.open_source(ui.ctx());
         }
-        section(ui, icons::CURSOR_CLICK, "使い方");
+        section(ui, icons::CURSOR_CLICK, "操作ガイド");
     }
 }

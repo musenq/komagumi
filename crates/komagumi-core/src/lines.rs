@@ -221,7 +221,7 @@ pub fn replace(
     dry_run: bool,
 ) -> std::result::Result<Done, ApplyError> {
     if query.chars().all(|c| matches!(c, '\n' | '\r')) {
-        return Err(error("探す文が空です").into());
+        return Err(error("検索する文字列が空です").into());
     }
     let (mut plans, mut locked) = (vec![], vec![]);
     for n in &pages.iter().copied().collect::<BTreeSet<_>>() {
@@ -241,12 +241,12 @@ pub fn replace(
         let source = apply_request(project, page, &request, dry_run).map_err(|e| {
             let before = done.iter().map(|d| d.page.to_string()).collect::<Vec<_>>().join("、");
             let before = if before.is_empty() {
-                "どのページも変えていません".into()
+                "どのページも変更していません".into()
             } else {
-                format!("{before}ページは置き換えました")
+                format!("{before}ページは置換しました")
             };
             ApplyError::from(error(format!(
-                "{page}ページを置き換えられません: {e}\n{before}。残りは、もう一度置き換えると続けられます"
+                "{page}ページを置換できません: {e}\n{before}。残りのページは、もう一度置換を実行すると続行できます"
             )))
         })?;
         done.push(Replaced { page, version: version(&source), changes });

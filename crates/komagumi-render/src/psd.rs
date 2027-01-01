@@ -218,23 +218,23 @@ impl Kind<'_> {
     /// まとめるフォルダの名前
     fn folder(&self) -> Option<&'static str> {
         match self {
-            Self::Image(_) => Some("コマの絵"),
-            Self::Cutout(_) => Some("飛び出す絵"),
-            Self::Shape(Part::Balloon(_)) | Self::Text(Part::Balloon(_)) => Some("フキダシと文字"),
+            Self::Image(_) => Some("コマ画像"),
+            Self::Cutout(_) => Some("飛び出し画像"),
+            Self::Shape(Part::Balloon(_)) | Self::Text(Part::Balloon(_)) => Some("フキダシ・文字"),
             _ => None,
         }
     }
 
     fn name(&self) -> String {
         match self {
-            Self::Image(id) => format!("{id} 絵"),
-            Self::Cutout(id) => format!("{id} 飛び出す絵"),
+            Self::Image(id) => format!("{id} 画像"),
+            Self::Cutout(id) => format!("{id} 飛び出し"),
             Self::Shape(Part::Balloon(id)) => format!("{id} フキダシ"),
             Self::Text(Part::Balloon(id)) => format!("{id} 文字"),
             Self::Shape(Part::Border) | Self::Text(Part::Border) => "枠線".into(),
             Self::Shape(Part::Number) | Self::Text(Part::Number) => "ページ番号".into(),
             Self::Shape(Part::Marks) | Self::Text(Part::Marks) => "トンボ".into(),
-            Self::Shape(Part::Guide) | Self::Text(Part::Guide) => "確認用の表示".into(),
+            Self::Shape(Part::Guide) | Self::Text(Part::Guide) => "ガイド表示".into(),
         }
     }
 }

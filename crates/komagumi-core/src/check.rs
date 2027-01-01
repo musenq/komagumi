@@ -50,8 +50,8 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
             out.push(Diagnostic::new(
                 Rule::Untranslated,
                 placed.target(),
-                "英語のセリフがまだないので、日本語のまま出しています",
-                "英語版として text を書いてください。英語版に出さないなら only = \"ja\" と書きます",
+                "英語のセリフが未翻訳のため、日本語のまま表示されています",
+                "英語版として text を入力してください。英語版に表示しない場合は only = \"ja\" を指定します",
             ));
         }
         text(a, placed, source, &mut out);
@@ -123,12 +123,12 @@ fn image<'a>(
                 Rule::FocusStopped,
                 id,
                 format!(
-                    "画像の端に達したため、focus = [{:.2}, {:.2}] をコマの中心に置けません。\
-                     見えているのは画像の横{:.2}〜{:.2}、縦{:.2}〜{:.2}です",
+                    "画像の端に達したため、focus = [{:.2}, {:.2}] をコマの中心に配置できません。\
+                     表示範囲は画像の横{:.2}〜{:.2}、縦{:.2}〜{:.2}です",
                     panel.focus[0], panel.focus[1], v[0], v[2], v[1], v[3]
                 ),
                 format!(
-                    "動かすには zoom を上げてください。このままでよければ focus = [{:.2}, {:.2}] と書いてください",
+                    "さらに移動するには zoom を上げてください。現在の表示で問題なければ focus = [{:.2}, {:.2}] に変更してください",
                     shown[0], shown[1]
                 ),
             )
@@ -146,8 +146,8 @@ fn image<'a>(
             out.push(Diagnostic::new(
                 Rule::KeepoutCut,
                 id,
-                format!("keepout「{}」がコマかページの端で切れています", k.label),
-                "focus を寄せる、zoom を下げる、コマを広げる、bleed を外す、のどれかで直してください",
+                format!("保護領域 keepout「{}」がコマまたはページの端で切れています", k.label),
+                "focus を寄せる、zoom を下げる、コマを広げる、bleed を外すのいずれかで調整してください",
             ));
         }
         keepouts.push(Keepout { panel: id, label: &k.label, rect });
@@ -169,7 +169,7 @@ fn image<'a>(
                 Rule::LowResolution,
                 id,
                 format!("画像の解像度が低めです（仕上がりで約{dpi:.0}dpi、目安は{MIN_DPI:.0}dpi以上）"),
-                format!("{smaller}、{w:.0}×{h:.0}px以上の画像に替えてください"),
+                format!("{smaller}、{w:.0}×{h:.0}px以上の画像に差し替えてください"),
             )
             .fix(fix),
         );
@@ -188,8 +188,8 @@ fn joint_step(a: &Arrangement, placed: &PlacedPanel, joint: &Joint, out: &mut Ve
     out.push(Diagnostic::new(
         Rule::SpreadStep,
         &placed.id,
-        format!("見開きの絵が、谷間で食い違っています。向かいの{page}ページの「{other}」より、{}です", parts.join("、")),
-        "2つのページで、段の height と gap_below、slant、コマの bleed、[layout] の top をそろえてください。わざと段を付けるなら、このままで構いません",
+        format!("見開きの画像がのど側でずれています。向かいの{page}ページの「{other}」より{}にずれています", parts.join("、")),
+        "左右のページで段の height、gap_below、slant、コマの bleed、[layout] の top をそろえてください。意図的に段差を付ける場合はそのままで問題ありません",
     ));
 }
 
@@ -220,8 +220,8 @@ fn cutout<'a>(
         out.push(Diagnostic::new(
             Rule::CutoutOpaque,
             id,
-            format!("cutout の画像 {} に透明な所がないので、四角いまま枠に重なります", source.image.display()),
-            "人物だけを切り抜いて、背景を透明にしたPNGかWebPに替えてください。切り抜いていない絵は image に書きます",
+            format!("cutout の画像 {} に透過領域がないため、矩形のまま枠に重なります", source.image.display()),
+            "人物などを切り抜いて背景を透過したPNGまたはWebPに差し替えてください。通常の画像は image に指定します",
         ));
         return;
     }
@@ -234,8 +234,8 @@ fn cutout<'a>(
             Diagnostic::new(
                 Rule::CutoutCut,
                 id,
-                format!("枠から飛び出した所が、{} の辺の延長で、まっすぐ切れています", names.join(" と ")),
-                "cutout の edges にその辺も書くか、at と height で、飛び出す所がコマの幅に収まるようにしてください",
+                format!("枠から飛び出した部分が {} の辺の延長線上で直線的に切れています", names.join(" と ")),
+                "cutout の edges にその辺を追加するか、at と height を調整してコマ幅に収めてください",
             )
             .fix(change(Cutout { edges, ..source.clone() })),
         );
@@ -269,10 +269,10 @@ fn cutout<'a>(
                 Rule::CoversKeepout,
                 id,
                 format!(
-                    "飛び出した絵が、コマ「{panel}」の keepout「{label}」を{:.0}%隠しています",
+                    "飛び出し画像がコマ「{panel}」の保護領域「{label}」を{:.0}%隠しています",
                     hides(&cut.clip, *rect) * 100.0
                 ),
-                "cutout の at か height で飛び出す所を小さくするか、edges から辺を外すか、隣のコマの focus を寄せてください",
+                "cutout の at や height で飛び出し量を抑えるか、edges から辺を外すか、隣のコマの focus を調整してください",
             )
             .fix(fix.take().flatten()),
         );
@@ -284,8 +284,8 @@ fn cutout<'a>(
             out.push(Diagnostic::new(
                 Rule::KeepoutCut,
                 id,
-                format!("cutout の keepout「{}」が枠かページの端で切れています", k.label),
-                "cutout の at と height を変えるか、edges に切れている側の辺を書いてください",
+                format!("cutout の保護領域「{}」がコマ枠またはページの端で切れています", k.label),
+                "cutout の at と height を調整するか、edges に切れている側の辺を追加してください",
             ));
         }
         keepouts.push(Keepout { panel: id, label: &k.label, rect });
@@ -302,8 +302,8 @@ fn cutout<'a>(
             Diagnostic::new(
                 Rule::LowResolution,
                 id,
-                format!("cutout の画像の解像度が低めです（仕上がりで約{dpi:.0}dpi、目安は{MIN_DPI:.0}dpi以上）"),
-                format!("height を{enough:.2}以下に下げるか、大きい画像に替えてください"),
+                format!("cutout 画像の解像度が低めです（仕上がりで約{dpi:.0}dpi、目安は{MIN_DPI:.0}dpi以上）"),
+                format!("height を{enough:.2}以下に下げるか、より高解像度の画像に差し替えてください"),
             )
             .fix((own && enough > 0.0).then(|| change(smaller))),
         );
@@ -345,13 +345,13 @@ fn text(a: &Arrangement, b: &PlacedBalloon, source: &Balloon, out: &mut Vec<Diag
                 Rule::TextOverflow,
                 &target,
                 format!(
-                    "文字がフキダシからはみ出しています（今の大きさは{:.1}×{:.1}mm、余白を含めて必要なのは{:.1}×{:.1}mm）",
+                    "文字がフキダシからはみ出しています（現在のサイズは{:.1}×{:.1}mm、余白を含め必要なサイズは{:.1}×{:.1}mm）",
                     b.radius[0] * 2.0,
                     b.radius[1] * 2.0,
                     need[0],
                     need[1]
                 ),
-                "size を広げるか省く、font_scale を下げる、改行を変える、のどれかで直してください",
+                "size を広げる（または省略する）、font_scale を下げる、改行位置を調整するのいずれかで修正してください",
             )
             .fix(set(&b.id, "size", json!([round(need[0], 1), round(need[1], 1)])))
             .fix((scale > 0.0).then(|| set(&b.id, "font_scale", json!(round(scale, 2))))),
@@ -364,8 +364,8 @@ fn text(a: &Arrangement, b: &PlacedBalloon, source: &Balloon, out: &mut Vec<Diag
             out.push(Diagnostic::new(
                 Rule::MissingGlyph,
                 &target,
-                format!("書体「{}」にない文字があります: {chars}", font.name),
-                "別の文字に言い換えるか、その文字を持つ書体のスタイルを使ってください",
+                format!("フォント「{}」に収録されていない文字が含まれています: {chars}", font.name),
+                "別の表記に言い換えるか、その文字を収録しているフォントのスタイルを指定してください",
             ));
         }
     }
@@ -440,8 +440,8 @@ fn near_edge(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
         Diagnostic::new(
             Rule::BalloonNearEdge,
             b.target(),
-            format!("フキダシの形がページの端から{SAFE}mm以内にあり、裁断で欠けるおそれがあります"),
-            "at を内側に動かすか、font_scale や size で小さくしてください。わざと紙の外へ出すなら、このままで構いません",
+            format!("フキダシがページの端から{SAFE}mm以内にあり、裁断で欠けるおそれがあります"),
+            "at を内側に動かすか、font_scale や size で小さくしてください。意図的にページ外へ出す場合はそのままで問題ありません",
         )
         .fix(inward(a, b)),
     );
@@ -474,8 +474,8 @@ fn across_border(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) 
         out.push(Diagnostic::new(
             Rule::TextAcrossPanel,
             b.target(),
-            format!("文字がコマ「{}」の枠にかかっています", panel.id),
-            "at を動かすか、layout の top を増やしてコマの上を空けてください。わざとまたがせるなら、このままで構いません",
+            format!("文字がコマ「{}」の枠に重なっています", panel.id),
+            "at を動かすか、layout の top を増やしてコマの上部余白を広げてください。意図的にまたがせる場合はそのままで問題ありません",
         ));
     }
 }
@@ -501,7 +501,7 @@ fn across_panel(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Kee
             b.target(),
             format!("文字がコマ「{}」の{what}", b.panel),
             format!(
-                "at を内側に動かすか、font_scale で小さくするか、angle を小さくしてください。わざと{meant}なら、このままで構いません"
+                "at を内側に動かすか、font_scale で小さくするか、angle を調整してください。意図的に{meant}場合はそのままで問題ありません"
             ),
         )
         .fix(move_away(a, index, keepouts))
@@ -523,7 +523,7 @@ fn cut_text(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<D
             Rule::TextCut,
             b.target(),
             format!("文字がコマ「{}」の枠で切れています", first.panel),
-            "at を内側に動かすか、改行や font_scale で小さくするか、clip を消して枠の外へも出してください",
+            "at を内側に動かすか、改行や font_scale で小さくするか、clip を解除して枠外にも描画されるようにしてください",
         )
         .fix(move_away(a, index, keepouts))
         .fix(set(&first.id, "clip", Value::Null)),
@@ -573,10 +573,10 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
                     Rule::TailTarget,
                     target,
                     format!(
-                        "tail_to の「{label}」が、向かいの{}ページの「{}」の keepout にないので、しっぽを描けません（使えるもの: {known}）",
+                        "tail_to で指定された「{label}」が向かいの{}ページの「{}」の keepout に見つからないため、しっぽを描画できません（使用可能: {known}）",
                         joint.page, joint.other
                     ),
-                    "向かいのコマの keepout の label か、[横, 縦] で書いてください",
+                    "向かいのコマの keepout の label か、[横, 縦] の座標を指定してください",
                 )
                 .fix(remove),
             );
@@ -588,8 +588,8 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
                 Diagnostic::new(
                     Rule::TailTarget,
                     target,
-                    format!("コマに画像がないため、keepout「{label}」の位置が決まらず、しっぽを描けません"),
-                    "コマに image を書くか、tail_to を [横, 縦] で書いてください",
+                    format!("コマに画像がないため、keepout「{label}」の位置を算出できず、しっぽを描画できません"),
+                    "コマに image を設定するか、tail_to を [横, 縦] の座標で指定してください",
                 )
                 .fix(remove),
             );
@@ -601,8 +601,8 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
             Diagnostic::new(
                 Rule::TailTarget,
                 target,
-                "文字だけの形（shape = \"none\"）には、しっぽを描けません",
-                "tail_to を消すか、shape を変えてください",
+                "文字のみ（shape = \"none\"）のフキダシにはしっぽを描画できません",
+                "tail_to を削除するか、shape を変更してください",
             )
             .fix(remove),
         );
@@ -613,11 +613,11 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
             Diagnostic::new(
                 Rule::TailTarget,
                 target,
-                "しっぽの先がフキダシの中にあるため、しっぽを描けません",
+                "しっぽの先端がフキダシの内側にあるため描画できません",
                 if b.toward.is_some() {
-                    "at を動かしてフキダシを相手から離すか、tail_to を消してください"
+                    "at を動かしてフキダシを対象から離すか、tail_to を削除してください"
                 } else {
-                    "tail_to を話す人の口の近くに動かすか、消してください"
+                    "tail_to を話者の口元付近に移動するか、削除してください"
                 },
             )
             .fix(b.toward.and_then(|_| move_away(a, index, keepouts)))
@@ -646,11 +646,11 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
             Rule::TailTarget,
             target,
             if a.panel(&b.panel).is_some() {
-                format!("しっぽの先がコマ「{}」の外に出ています", b.panel)
+                format!("しっぽの先端がコマ「{}」の外に出ています", b.panel)
             } else {
-                "しっぽの先がページの外に出ています".into()
+                "しっぽの先端がページの外に出ています".into()
             },
-            "tail_to を話す人の口の近くに動かしてください",
+            "tail_to を話者の口元付近に移動してください",
         )
         .fix(inside.map(|p| set(&b.id, "tail_to", pair(ratio(base, p))))),
     );
@@ -732,7 +732,7 @@ fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout],
             Diagnostic::new(
                 Rule::CoversKeepout,
                 b.target(),
-                format!("コマ「{}」の keepout「{}」を{:.0}%隠しています", k.panel, k.label, c * 100.0),
+                format!("コマ「{}」の保護領域 keepout「{}」を{:.0}%隠しています", k.panel, k.label, c * 100.0),
                 "at を動かすか、font_scale や size で小さくしてください",
             )
             .fix(fix.take()),
@@ -761,11 +761,11 @@ fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout],
             Diagnostic::new(
                 Rule::CoversKeepout,
                 b.target(),
-                format!("しっぽがコマ「{}」の keepout「{}」の中央にかかっています", k.panel, k.label),
+                format!("しっぽがコマ「{}」の保護領域 keepout「{}」の中央にかかっています", k.panel, k.label),
                 if own {
-                    "tail_to を手前で止めてください。tail_to に keepout の label を書くと、手前で止まる位置が自動で決まります"
+                    "tail_to を手前で止めてください。tail_to に keepout の label を指定すると、手前で止まる位置が自動で決まります"
                 } else {
-                    "at か tail_to を動かして、しっぽが横切らないようにしてください"
+                    "at または tail_to を調整し、しっぽが横切らないようにしてください"
                 },
             )
             .fix(if own && !already { stop } else { move_clear(a, index, keepouts, 0, crossed(a, index, b, b.center, b.tip).len()) }),
@@ -901,8 +901,8 @@ fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Di
             Diagnostic::new(
                 Rule::BalloonOverlap,
                 b.target(),
-                format!("つないだ「{}」と、文字が重なっています", a.balloons[*j].target()),
-                "どちらかの at を動かして、文字を離してください。フキダシどうしは重なったままで構いません",
+                format!("連結先の「{}」と文字が重なっています", a.balloons[*j].target()),
+                "どちらかの at を動かして文字が重ならないようにしてください。フキダシ本体どうしは重なって問題ありません",
             )
             .fix(move_away(a, index, keepouts)),
         );
@@ -928,7 +928,7 @@ fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Di
             Rule::BalloonOverlap,
             b.target(),
             format!("「{}」と重なっています", under.target()),
-            "どちらかの at を動かすか、font_scale や size で小さくしてください。わざと重ねるなら、このままで構いません",
+            "どちらかの at を動かすか、font_scale や size で小さくしてください。意図的に重ねる場合はそのままで問題ありません",
         )
         .fix(move_away(a, index, keepouts)),
     );
@@ -951,16 +951,18 @@ fn neck(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagn
         None => o.lines.iter().any(|l| l.overlaps(&neck)),
     });
     let (rule, what) = match (face, crossed) {
-        (Some(k), _) => (Rule::CoversKeepout, format!("コマ「{}」の keepout「{}」を隠しています", k.panel, k.label)),
-        (None, Some((o, _))) => (Rule::TailCrossesBalloon, format!("「{}」にかかっています", o.target())),
+        (Some(k), _) => {
+            (Rule::CoversKeepout, format!("コマ「{}」の保護領域 keepout「{}」を隠しています", k.panel, k.label))
+        }
+        (None, Some((o, _))) => (Rule::TailCrossesBalloon, format!("「{}」に重なっています", o.target())),
         (None, None) => return,
     };
     out.push(
         Diagnostic::new(
             rule,
             b.target(),
-            format!("「{to}」とつないだ所が、{what}"),
-            "2つの at を近づけるか、間にあるものを動かしてください。つなぐのをやめるなら connect_to を消します",
+            format!("「{to}」との連結部分が{what}"),
+            "2つの at を近づけるか、間にある要素を移動してください。連結を解除する場合は connect_to を削除します",
         )
         .fix(set(&b.id, "connect_to", Value::Null)),
     );
@@ -1056,8 +1058,8 @@ fn many_panels(page: &Page, out: &mut Vec<Diagnostic>) {
         out.push(Diagnostic::new(
             Rule::ManyPanels,
             "page",
-            format!("コマが{count}個あり、1つずつが小さく読みにくくなります（目安は{MANY}個まで）"),
-            "見せ場のほかのコマを減らすか、次のページに分けてください。わざと細かく刻むなら、このままで構いません",
+            format!("コマ数が{count}個あり、1コマあたりが小さく読みにくくなります（目安は{MANY}個以下）"),
+            "コマ数を減らすか、次のページに分割してください。意図的に細かく割っている場合はそのままで問題ありません",
         ));
     }
 }
@@ -1097,8 +1099,8 @@ fn gap_order(page: &Page, setup: &PageSetup, out: &mut Vec<Diagnostic>) {
         Diagnostic::new(
             Rule::GapOrder,
             "layout",
-            format!("{row}は、コマの間（{panels}mm）が段の間（{rows}mm）より広く、隣より先に下のコマを読まれるおそれがあります"),
-            "gutter の rows か gap_below を広げるか、panels か gap_between を狭めてください。わざと間を空けるなら、このままで構いません",
+            format!("{row}では横のコマ間隔（{panels}mm）が段の間隔（{rows}mm）より広く、隣より先に下のコマへ視線が移るおそれがあります"),
+            "gutter の rows や gap_below を広げるか、panels や gap_between を狭めてください。意図的に間を空けている場合はそのままで問題ありません",
         )
         .fix(fix),
     );
@@ -1116,8 +1118,8 @@ fn on_fold(a: &Arrangement, out: &mut Vec<Diagnostic>) {
                 out.push(Diagnostic::new(
                     Rule::KeepoutFold,
                     &p.id,
-                    format!("keepout「{label}」が、見開きの谷間にかかっています。本では、綴じ目に入って見えにくくなります"),
-                    "focus を左右に動かすか zoom を変えて、谷間から5mm以上離してください。画面で読むだけなら、このままで構いません",
+                    format!("保護領域 keepout「{label}」が見開きののど付近にかかっています。製本時に綴じ目に入って見えにくくなります"),
+                    "focus を左右に動かすか zoom を調整し、のどから5mm以上離してください。電子表示のみの場合はそのままで問題ありません",
                 ));
             }
         }
@@ -1144,11 +1146,11 @@ fn bleed_binding(page: &Page, setup: &PageSetup, a: &Arrangement, out: &mut Vec<
             Diagnostic::new(
                 Rule::BleedBinding,
                 &p.id,
-                format!("{side}はとじる側なので、断ち切りにした絵が、本の谷間に隠れて見えにくくなります"),
+                format!("{side}辺はのど（綴じ側）のため、断ち切りにした絵が綴じ目に隠れて見えにくくなります"),
                 if fix.is_some() {
-                    "bleed からこの辺を外してください。1枚の絵を見開きの2ページに続けるなら、bleed ではなく、向かいのページのコマに continues を書きます"
+                    "bleed からこの辺を外してください。1枚の絵を見開き2ページにまたがらせる場合は、bleed ではなく向かいのページのコマに continues を指定します"
                 } else {
-                    "polygon の頂点を、余白の内側に動かしてください。わざと広げるなら、このままで構いません"
+                    "polygon の頂点を余白の内側に移動してください。意図的に広げている場合はそのままで問題ありません"
                 },
             )
             .fix(fix),
@@ -1172,8 +1174,8 @@ fn in_margin(a: &Arrangement, b: &PlacedBalloon, setup: &PageSetup, out: &mut Ve
         Diagnostic::new(
             Rule::TextInMargin,
             b.target(),
-            format!("セリフが余白に{over:.1}mmはみ出しています。印刷や製本のずれで、端に寄って見えるか、切れるおそれがあります"),
-            "断ち切りのコマでも、セリフは余白の内側に置くのが安全です。at を内側に動かしてください",
+            format!("セリフが余白に{over:.1}mmはみ出しています。印刷や製本のずれで端に寄りすぎたり切れたりするおそれがあります"),
+            "断ち切りのコマであっても、セリフは余白の内側に配置するのが安全です。at を内側に動かしてください",
         )
         .fix(moved_into(a, b, room, [b.text.width / 2.0, b.text.height / 2.0])),
     );
@@ -1190,9 +1192,9 @@ fn page_count(project: &Project, page: &Page, out: &mut Vec<Diagnostic>) {
     out.push(Diagnostic::new(
         Rule::PageCount,
         "page",
-        format!("全部で{count}ページあります。本文のページ数は、4か8の倍数にそろえる印刷所が多くあります"),
+        format!("合計{count}ページです。多くの印刷所では本文ページ数を4または8の倍数にする必要があります"),
         format!(
-            "あと{}ページ足して{next}ページにするか、印刷所の決まりを確かめてください。表紙を別に作るなら、表紙を除いて数えます",
+            "あと{}ページ追加して{next}ページにするか、印刷所の規定を確認してください。表紙を別途作成する場合は表紙を除いて数えます",
             next - count
         ),
     ));
@@ -1230,13 +1232,13 @@ fn order(a: &Arrangement, direction: Direction, out: &mut Vec<Diagnostic>) {
                 Diagnostic::new(
                     Rule::ReadingOrder,
                     later.target(),
-                    format!("原稿では「{}」のあとなのに、先に読まれる位置にあります", earlier.id),
+                    format!("原稿上は「{}」より後ですが、先に読まれる位置に配置されています", earlier.id),
                     format!(
-                        "先に読ませたいなら原稿の順を入れ替え、そうでなければ「{}」より{}か下に動かしてください{}",
+                        "先に読ませたい場合は原稿の順序を入れ替え、そうでなければ「{}」より{}か下に移動してください{}",
                         earlier.id,
                         if direction == Direction::Rtl { "左" } else { "右" },
                         if swapped {
-                            "。先に話す人が、絵ではあとに読む側にいます。コマに flip = true と書いて絵を左右反転し、\
+                            "。先に話す人物が絵の中で後に読む側に配置されています。コマに flip = true を指定して画像を左右反転し、\
                              フキダシの左右も入れ替える方法もあります"
                         } else {
                             ""

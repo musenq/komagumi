@@ -32,17 +32,17 @@ use tone::Tone;
 pub enum Error {
     #[error("{panel}: 画像 {path} を読み込めません: {message}")]
     Image { panel: String, path: String, message: String },
-    #[error("この大きさでは描けません（{width}×{height}px）。dpiを下げてください")]
+    #[error("このサイズでは描画できません（{width}×{height}px）。dpi を下げてください")]
     TooLarge { width: f32, height: f32 },
     #[error("{path}: 保存できません: {message}")]
     Save { path: String, message: String },
-    #[error("画像を作れません: {0}")]
+    #[error("画像を生成できません: {0}")]
     Encode(String),
-    #[error("PDFを作れません: {0}")]
+    #[error("PDF を生成できません: {0}")]
     Pdf(String),
-    #[error("電子書籍（EPUB）を作れません: {0}")]
+    #[error("EPUB を生成できません: {0}")]
     Epub(String),
-    #[error("PSDを作れません: {0}")]
+    #[error("PSD を生成できません: {0}")]
     Psd(String),
     #[error("{0}")]
     Export(String),
@@ -428,7 +428,7 @@ impl Rendered {
             }
             Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut data).encode(&self.rgb, w, h, Rgb8),
             Format::Psd | Format::PsdFlat => {
-                return Err(Error::Psd("描き終わった1枚の絵からは、レイヤーを分けられません".into()));
+                return Err(Error::Psd("合成済みの1枚画像からはレイヤーを分離できません".into()));
             }
         };
         encoded.map_err(|e| Error::Encode(e.to_string()))?;

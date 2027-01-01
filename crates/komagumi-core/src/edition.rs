@@ -36,7 +36,7 @@ impl Book {
             return Ok(self.clone());
         }
         if language != Language::En {
-            return Err(error("作れるのは、日本語の作品の英語版だけです。英語の作品の日本語版は作れません"));
+            return Err(error("作成できるのは日本語作品の英語版のみです。英語作品の日本語版には対応していません"));
         }
         let BookEdition { title, authors, cover, styles } = self.en.clone().unwrap_or_default();
         let style = |(name, style): (&String, &Style)| {
@@ -166,14 +166,14 @@ pub(crate) fn hide(page: &mut Page, book: &Book) {
 pub(crate) fn localized(doc: &DocumentMut, edit: &Edit, language: Language) -> Result<Edit> {
     let shared = |what: &str| {
         Err(error(format!(
-            "{what}は日本語版と共通なので、英語版としては変えられません。edition を付けずに（画面では「日本語」に切り替えて）編集してください。日本語版も変わります"
+            "{what}は日本語版と共通のため、英語版からは変更できません。edition を外して（エディタでは「日本語」に切り替えて）編集してください。変更は日本語版にも反映されます"
         )))
     };
     let code = language.code();
     Ok(match edit {
         Edit::Set { target, values } if target == "layout" => {
             if values.keys().any(|key| key != "chapter") {
-                return shared("コマ割りと、ページの設定");
+                return shared("コマ割りとページ設定");
             }
             set(target, [(KEY, Json::Object(values.clone()))])
         }

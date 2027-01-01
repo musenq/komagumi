@@ -10,7 +10,7 @@ use crate::font::Fonts;
 use crate::{Error, Result};
 
 pub const LOCK_FILE: &str = "fonts.lock";
-const HEADER: &str = "# 使ったフォントの記録。komagumi が書くので、手で直さない\n";
+const HEADER: &str = "# 使用フォントの記録（komagumi が自動生成するため手動編集しないでください）\n";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,10 +54,10 @@ pub fn check(root: &Path, fonts: &Fonts) -> Vec<Diagnostic> {
                 Rule::FontChanged,
                 target(&f.name),
                 format!(
-                    "フォント「{}」の中身が、{LOCK_FILE} の記録と違います。字の形や位置が変わることがあります",
+                    "フォント「{}」の内容が {LOCK_FILE} の記録と異なります。字形や配置が変わるおそれがあります",
                     f.name
                 ),
-                "元のフォントに戻すか、このままでよければ komagumi lock で記録し直してください",
+                "元のフォントに戻すか、現在のフォントで問題なければ komagumi lock で記録を更新してください",
             )
         })
         .collect()

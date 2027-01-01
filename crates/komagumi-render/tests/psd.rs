@@ -32,9 +32,9 @@ fn stacked_layers_look_the_same_as_png() {
     let names: Vec<_> = layers.iter().map(|l| l.name()).collect();
     let expected = [
         "紙",
-        "p1 絵",
-        "p3 絵",
-        "p5 絵",
+        "p1 画像",
+        "p3 画像",
+        "p5 画像",
         "枠線",
         "b1 フキダシ",
         "b1 文字",
@@ -52,7 +52,7 @@ fn stacked_layers_look_the_same_as_png() {
     assert_eq!(names, expected);
     let mut folders: Vec<_> = psd.groups().values().map(|g| g.name().to_owned()).collect();
     folders.sort();
-    assert_eq!(folders, ["コマの絵", "フキダシと文字"]);
+    assert_eq!(folders, ["コマ画像", "フキダシ・文字"]);
 
     let mut stacked = vec![0.0f32; (width * height * 3) as usize];
     for layer in layers {
@@ -94,8 +94,8 @@ fn a_figure_out_of_its_frame_gets_its_own_layer() {
 
     let psd = Psd::from_bytes(&data).unwrap();
     let names: Vec<_> = psd.layers().iter().rev().map(|l| l.name()).collect();
-    assert_eq!(names, ["紙", "枠線", "p2 飛び出す絵"]);
-    let layer = psd.layers().iter().find(|l| l.name() == "p2 飛び出す絵").unwrap();
+    assert_eq!(names, ["紙", "枠線", "p2 飛び出し"]);
+    let layer = psd.layers().iter().find(|l| l.name() == "p2 飛び出し").unwrap();
     let inside = layer.rgba().chunks(4).filter(|p| p[3] > 0).count();
 
     // 選んだ1人だけが、PNGと同じ大きさで入る

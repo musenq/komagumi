@@ -109,7 +109,7 @@ pub fn apply_to_page(project: &Project, number: u32, source: &str, edits: &[Edit
 pub enum ApplyError {
     /// 読んだあとに原稿が変わっていた
     #[error(
-        "原稿が、読んだときから変わっています（指定された版は {given}、今の版は {}）。今の内容を読み直してから編集してください",
+        "原稿が読み込み時から変更されています（指定された版は {given}、現在の版は {}）。最新の内容を読み直してから編集してください",
         version(current)
     )]
     Stale { given: String, current: String },
@@ -146,7 +146,7 @@ pub fn replace_page(
     let current = project.page_source(number)?;
     stale_unless(given, &current)?;
     unlocked(number, &current)?;
-    project.parse_page(number, source).map_err(|e| error(format!("この原稿は読めません: {e}")))?;
+    project.parse_page(number, source).map_err(|e| error(format!("原稿にエラーがあります: {e}")))?;
     check_other(project, number, &current, source)?;
     if !dry_run && source != current {
         history::save(&project.root, Target::Page(number), &current, source, "全文を書き換え")?;
@@ -292,11 +292,11 @@ fn insert(
     after: Option<&str>,
 ) -> Result<()> {
     let index = match (before, after) {
-        (Some(_), Some(_)) => return Err(error("before と after は、どちらか1つにしてください")),
+        (Some(_), Some(_)) => return Err(error("before と after はどちらか一方のみ指定してください")),
         (Some(id), None) | (None, Some(id)) => {
             let (found, i) = find(doc, id)?;
             if found != kind {
-                return Err(error(format!("「{id}」は種類が違うので、並びの目印にできません")));
+                return Err(error(format!("「{id}」は要素の種類が異なるため、移動先の基準にできません")));
             }
             Some(i + usize::from(after.is_some()))
         }
@@ -421,7 +421,7 @@ fn listed(v: &Json) -> bool {
 
 fn to_toml(v: &Json, depth: usize) -> std::result::Result<Value, String> {
     Ok(match v {
-        Json::Null => return Err("null は項目そのものを消すときだけ使えます".into()),
+        Json::Null => return Err("null は項目自体を削除するときのみ指定できます".into()),
         Json::Bool(b) => (*b).into(),
         Json::Number(n) => match (n.as_i64(), n.as_f64()) {
             (Some(i), _) => i.into(),
@@ -587,7 +587,7 @@ text = """
         ]));
         assert!(e.contains("2番目") && e.contains("b9"), "{e}");
         assert!(fail(json!([{ "op": "add" }])).contains("panel か balloon"));
-        assert!(fail(json!([{ "op": "move", "target": "b1", "before": "p1" }])).contains("種類が違う"));
+        assert!(fail(json!([{ "op": "move", "target": "b1", "before": "p1" }])).contains("種類が異なる"));
         assert!(fail(json!([{ "op": "move", "target": "b1", "before": "b1" }])).contains("b1"));
     }
 

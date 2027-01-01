@@ -70,28 +70,28 @@ impl Work {
 
         let mut angle = (border.tilt / border.span).atan().to_degrees();
         let most = angle.abs().max(MAX_ANGLE);
-        let turned = ui.add(slider(&mut angle, -most..=most, 0.5, "角度").suffix("°"));
-        if turned.on_hover_text("右に動かすと「／」、左に動かすと「＼」の向きに傾きます").changed()
+        let turned = ui.add(slider(&mut angle, -most..=most, 0.5, "傾き").suffix("°"));
+        if turned.on_hover_text("右に動かすと「／」、左に動かすと「＼」方向に傾きます").changed()
         {
             let tilt = angle.to_radians().tan() * border.span;
             self.change_border(|sheet| sheet.tilt_border(place, tilt));
         }
         let mut gap = border.gap;
-        let spaced = ui.add(slider(&mut gap, 0.0..=border.gap.max(MAX_GAP), 0.5, "空白").suffix("mm"));
-        if spaced.on_hover_text("0にすると、コマがくっつきます").changed() {
+        let spaced = ui.add(slider(&mut gap, 0.0..=border.gap.max(MAX_GAP), 0.5, "間隔").suffix("mm"));
+        if spaced.on_hover_text("0mm にするとコマどうしが接します").changed() {
             self.change_border(|sheet| sheet.space_border(place, gap));
         }
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
-            if border.tilt != 0.0 && ui.button("まっすぐにする").clicked() {
+            if border.tilt != 0.0 && ui.button("水平・垂直に戻す").clicked() {
                 act = Some(Act::Straighten(place.clone()));
             }
-            if (border.gap - usual).abs() > 0.05 && ui.button(format!("いつもの空白（{usual}mm）に戻す")).clicked()
+            if (border.gap - usual).abs() > 0.05 && ui.button(format!("既定の間隔（{usual}mm）に戻す")).clicked()
             {
                 act = Some(Act::UsualGap(place.clone()));
             }
         });
-        ui.weak("ページの上で、線をドラッグすると位置を動かせ、端の丸い印をドラッグすると傾けられます");
+        ui.weak("ページ上で境界線をドラッグすると位置を移動でき、端のハンドルをドラッグすると傾けられます");
         self.settle_preview(ui);
         if let Some(act) = act {
             self.act(ui.ctx(), act);

@@ -492,7 +492,7 @@ fn load(
             read(Some(Drawn { size: scene.size, thumb, picture, marks, sheet, page, changes }), diagnostics)
         }
         Err(e) => {
-            let hint = "画像を開けるか確かめて、書き出し直してください";
+            let hint = "画像ファイルが開けるか確認し、再度書き出してください";
             diagnostics.insert(0, Diagnostic::new(Rule::ImageUnreadable, "page", e.to_string(), hint));
             read(None, diagnostics)
         }

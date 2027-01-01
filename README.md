@@ -1,60 +1,60 @@
 # komagumi
 
-AIと人が同じ原稿を扱えるマンガ組版ツール。イラストとセリフから、コマ割り、フキダシ、縦書きの写植までをコマンドだけで仕上げます。できたページは、画面でも直せます。
+AIと人が同じ原稿ファイルを扱えるマンガ組版ツールです。イラストとセリフを用意すれば、コマ割り・フキダシ配置・縦書き写植までをコマンドまたはAIから仕上げられ、専用のGUIエディタで微調整できます。
 
 ![見本ページ](examples/sample/preview.png)
 
-原稿は[TOMLファイル](examples/sample/pages/001.toml)です。Claude Codeなどが直接書き換えて、描いて、画像を見て直せます。
+原稿はシンプルな[TOMLファイル](examples/sample/pages/001.toml)で管理します。Claude CodeなどのAIクライアントが原稿を直接編集・描画し、出力画像を確認しながらレイアウトを調整できます。
 
-初めて使う人は[説明書](docs/manual.md)へ。インストールから、最初の1ページ、AIへの頼み方、書き出しまでを順に説明しています。
+初めて使う方は[マニュアル](docs/manual.md)をご覧ください。インストールから最初の1ページの作成、AIとの連携、書き出しまでを順に解説しています。
 
 ## インストール
 
-[Releases](https://github.com/musenq/komagumi/releases)から、Windows、macOS、Linux用のファイルをダウンロードできます。入れ方は[説明書](docs/manual.md#2-インストール)にあります。
+[Releases](https://github.com/musenq/komagumi/releases)から、Windows・macOS・Linux向けのバイナリをダウンロードできます。導入手順は[マニュアルのインストール手順](docs/manual.md#2-インストール)を参照してください。
 
-自分でビルドするには、[Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要です（rustupの案内に従えば入ります）。
+ソースからビルドする場合は[Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要になります（rustupの案内に従って導入できます）。
 
 ```sh
 cargo install --path crates/komagumi-cli      # komagumi コマンド
-cargo install --path crates/komagumi-editor   # 編集画面
+cargo install --path crates/komagumi-editor   # GUIエディタ
 ```
 
-## 使い方
+## 基本的な使い方
 
 ```sh
-komagumi new my-manga             # 作品フォルダを作る
-komagumi -p my-manga render       # 全ページを out/ に書き出す
-komagumi -p my-manga export --for print-mono      # 印刷所に出すPSD（600dpi、塗り足し込み）
-komagumi -p my-manga export       # 全ページを1冊のPDFにする
-komagumi -p my-manga export --format epub   # 電子書籍（EPUB）にする
-komagumi -p my-manga overview     # 全ページを見開きの形に並べた画像にする
-komagumi -p my-manga check        # 文字のはみ出しなどを検査する（--json でAI向け）
-komagumi -p my-manga show 1       # 計算後の位置を見る
-komagumi -p my-manga apply 1 edits.json   # 編集命令をまとめて適用する
-komagumi -p my-manga undo         # 編集を元に戻す（redo でやり直す、history で履歴を見る）
-komagumi -p my-manga add          # ページを足す
-komagumi -p my-manga move 5 2     # 5ページ目を2ページ目へ動かす（消すのは remove 3）
-komagumi format                   # 原稿の書き方
-komagumi schema page              # 原稿形式のJSON Schema（エディタの補完用）
+komagumi new my-manga                       # 新しい作品フォルダを作成
+komagumi -p my-manga render                 # 全ページを out/ に画像として書き出し
+komagumi -p my-manga export --for print-mono # 印刷所入稿用PSDを書き出し（600dpi・塗り足し込み）
+komagumi -p my-manga export                 # 全ページを1冊のPDFに書き出し
+komagumi -p my-manga export --format epub   # 固定レイアウト電子書籍（EPUB）を書き出し
+komagumi -p my-manga overview               # 全ページを見開き一覧画像として書き出し
+komagumi -p my-manga check                  # 文字はみ出し等を自動検査（--json でAI向け出力）
+komagumi -p my-manga show 1                 # 計算後のレイアウト座標を表示
+komagumi -p my-manga apply 1 edits.json     # 編集コマンド（JSON）を一括適用
+komagumi -p my-manga undo                   # 編集を元に戻す（redo でやり直し、history で履歴表示）
+komagumi -p my-manga add                    # ページを追加
+komagumi -p my-manga move 5 2               # 5ページ目を2ページ目に移動（削除は remove 3）
+komagumi format                             # 原稿フォーマットの解説を表示
+komagumi schema page                        # 原稿フォーマットのJSON Schemaを出力（エディタ補完用）
 ```
 
-確認用に、`render 1 --panel p2` でコマ1つを拡大し、`render 1 --ids` でコマとフキダシのIDを重ねられます。
+レイアウト確認用として、`render 1 --panel p2` で特定コマを拡大描画したり、`render 1 --ids` でコマ・フキダシのIDを重ねて表示したりできます。
 
-見本を描くには `komagumi -p examples/sample render`。
+付属のサンプルを描画するには `komagumi -p examples/sample render` を実行します。
 
-できたページをマウスで直すには、`komagumi-editor my-manga` で編集画面を開きます。操作は[説明書](docs/manual.md#5-画面で直す)にあります。
+作成したページをマウスで編集するには、`komagumi-editor my-manga` でエディタを起動します。操作方法は[マニュアルの「エディタで編集する」](docs/manual.md#5-エディタで編集する)を参照してください。
 
-原稿の全項目は[format.md](crates/komagumi-core/src/format.md)にあります。
+原稿フォーマットの全項目は[format.md](crates/komagumi-core/src/format.md)にまとめています。
 
-## AIのアプリから使う（MCP）
+## AIクライアントとの連携（MCP）
 
-`komagumi -p <作品フォルダ> mcp` が、標準入出力で動くMCPサーバーになります。Claude Codeなら、次のように登録します。
+`komagumi -p <作品フォルダ> mcp` を実行すると、標準入出力（stdio）ベースのMCPサーバーとして動作します。Claude Codeでは次のように登録します。
 
 ```sh
 claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 ```
 
-設定ファイルに書くアプリでは、次のようにします。Windowsのパスは `C:\\Users\\…` のように `\` を2つ重ねます。
+設定ファイル（JSON）で登録するクライアントの場合は次のように記述します。Windowsのパスは `C:\\Users\\…` のようにバックスラッシュを二重にします。
 
 ```json
 {
@@ -67,48 +67,43 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 }
 ```
 
-登録したら「1ページ目の3コマ目をもっと大きくして」のように頼めます。komagumiが読み書きするのは、指定した作品フォルダの中だけです（書体だけは、`komagumi.toml` に書けば外のものも使えます）。
+登録すると、「1ページ目の3コマ目をもっと大きくして」といった自然言語で指示を出せます。komagumiが読み書きするのは指定した作品フォルダ内のみです（フォントファイルに限り、`komagumi.toml` に直接記述すれば外部パスも利用できます）。
 
-## 今できること
+## 主な機能
 
-- 段と比率によるコマ割り。斜めの枠、断ち切り、多角形のコマ
-- 画像の配置（注目点、拡大率、左右反転）
-- フキダシ：楕円、トゲ、雲、四角、文字だけ。大きさは文字量から自動で決まる
-- 縦書き：縦中横、漢字がゴシックでかながアンチックの書体を内蔵。絵の上に置く文字には白フチを付けられる
-- ルビ、文節で折る自動改行（禁則つき）、漢字とかなの書体の使い分け
-- 英語の作品：横書き、左から右への読む向き、英語のコミック用の書体。大文字での組み、`**` での強調、フキダシの形に合わせた改行をする。英語の台本も読める
-- 日本語の作品の英語版：絵とコマ割りを共通にして、セリフと、フキダシの位置や形だけを言葉ごとに持つ。本は右から左へ読む形のまま
-- PNG、JPEG、WebP、PDFと、レイヤーの分かれたPSDの書き出し。印刷所に出すときは、塗り足し、トンボ、隠しノンブルを付けられ、白黒2値にもできる。白黒の絵はグレースケールになる。PDFの文字は文字のまま埋め込む。PSDをお絵描きソフトで開くことと、EPUBを電子書籍のアプリで開くことは、まだ試していない（未確認）
-- 全ページを見開きの形に並べた一覧
-- コメントを残したままの編集。人が先に直していたら上書きしない
-- 編集の履歴。人とAIの編集も、ページを足す、動かす、消す操作も、元に戻してやり直せる
-- フォントの記録。中身が変わったら知らせる
-- 文字のはみ出し、隠れた文字、収録のない文字、見せたい範囲の切れ、低解像度の画像などの検査。直し方の候補も返す
-- MCP：AIのアプリから、ページを足す、動かす、消す、読む、直す、検査する、描いて見る、書き出すまでができる
-- 編集画面：セリフ、フキダシ、しっぽ、絵の位置と拡大率、枠から飛び出す人物、コマの境界、紙の大きさや書体などの設定を直す。AIが直すと、すぐに画面も変わる
+- **コマ割り**：段と比率による柔軟なレイアウト、斜め枠線、断ち切り、自由多角形（ポリゴン）コマ、段またぎ縦長コマ、見開き連結に対応
+- **画像配置**：注目点（`focus`）、拡大率（`zoom`）、左右反転、コマ枠外への飛び出し画像（透過PNG/WebP）
+- **フキダシ**：楕円・トゲ・雲・ゆれ・フラッシュ・四角・文字のみの7種類。文字量に応じた自動サイズ調整、フキダシ連結、コマ枠内クリップに対応
+- **日本語・英語の組版**：縦書き・縦中横・ルビ・文節単位の自動改行（禁則処理付き）・漢字／かな混植・白フチや影の装飾。英語作品（横書き・左開き・アメコミ用フォント・オールキャップス・フキダシ形状に合わせた自動折り返し）および日本語作品の英語版管理にも対応
+- **多彩な書き出し**：PNG・JPEG・WebP・PDF（フォント埋め込み）・固定レイアウトEPUB・レイヤー分けPSD／レイヤー統合PSD。印刷所入稿向けの塗り足し・トンボ・隠しノンブル・グレースケール・モノクロ2値（網点化）にも対応（※PSDのペイントソフト読み込みおよびEPUBのリーダー表示は未確認）
+- **見開き一覧・自動検査**：全ページを見開きで俯瞰する `overview`、文字はみ出し・重なり・保護領域の干渉・解像度不足などを修正候補付きで検出する `check`
+- **安全な編集と履歴管理**：コメントや並び順を保ったTOML編集、楽観ロックによる上書き事故防止、ページ編集・設定変更・ページ構成変更の履歴管理（Undo/Redo）、完成ページの編集ロック
+- **フォント整合性チェック**：`fonts.lock` で使用フォントを記録し、環境差やファイル変更を検出
+- **MCPサーバー**：AIクライアントからページ操作・編集・検査・プレビュー描画・書き出しまで一貫して実行可能
+- **GUIエディタ（`komagumi-editor`）**：セリフ編集、フキダシ・しっぽ・画像・コマ境界のドラッグ調整、コマ分割・テンプレート適用、セリフ一覧・台本流し込み、作品設定・スタイル編集。AIによる変更もリアルタイムに反映
 
-## 構成
+## クレート構成
 
 | crate | 役割 |
 | --- | --- |
-| `komagumi-core` | 原稿の読み込みと編集、コマ割り、組版、検査。結果は描画に依存しない「シーン」 |
-| `komagumi-render` | シーンをPNG、PDF、PSDなどに書き出す |
-| `komagumi-cli` | `komagumi` コマンド |
-| `komagumi-editor` | 編集画面 |
+| `komagumi-core` | 原稿の読み込み・編集、コマ割り、組版、自動検査（描画非依存の `Scene` を生成） |
+| `komagumi-render` | `Scene` からPNG・JPEG・WebP・PDF・PSD・EPUBへ書き出し |
+| `komagumi-cli` | `komagumi` CLIコマンドおよびMCPサーバー |
+| `komagumi-editor` | GUIエディタ |
 
-設計は[docs/design.md](docs/design.md)、次の作業は[docs/roadmap.md](docs/roadmap.md)にあります。
+設計の詳細は[docs/design.md](docs/design.md)、開発状況と今後の予定は[docs/roadmap.md](docs/roadmap.md)を参照してください。
 
-テストは `cargo test`。見本ページを基準画像と比べます。見た目を意図して変えたときは、`UPDATE_GOLDEN=1` を付けて実行すると基準画像を更新します。
+テストは `cargo test` で実行できます。サンプルページの出力を基準画像（ゴールデン画像）と比較して検証します。見た目を意図的に変更した場合は、`UPDATE_GOLDEN=1` を付けてテストを実行すると基準画像を更新できます。
 
 ## ライセンス
 
-プログラムは[MIT](LICENSE-MIT)と[Apache-2.0](LICENSE-APACHE)のどちらかを選べます。
+ソースコードは[MIT](LICENSE-MIT)と[Apache-2.0](LICENSE-APACHE)のデュアルライセンスです。
 
-内蔵フォントは[SIL Open Font License 1.1](crates/komagumi-core/fonts)です。
+内蔵フォントは[SIL Open Font License 1.1](crates/komagumi-core/fonts)で提供されています。
 
 - [しっぽりアンチック](https://github.com/fontdasu/ShipporiAntique)
 - [Zen角ゴシック New](https://github.com/googlefonts/zen-kakugothic)
 - [Comic Neue](https://github.com/crozynski/comicneue)
 - [Bangers](https://github.com/googlefonts/bangers)
 
-自動の改行には、[BudouX](https://github.com/google/budoux)の学習済みデータ（[Apache-2.0](crates/komagumi-core/src/phrase/README.md)）を使っています。
+日本語の自動改行には[BudouX](https://github.com/google/budoux)の学習済みモデル（[Apache-2.0](crates/komagumi-core/src/phrase/README.md)）を使用しています。

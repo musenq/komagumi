@@ -50,7 +50,7 @@ pub fn move_page(
     let place = |n| numbers.iter().position(|m| *m == n).ok_or_else(|| project.no_page(n));
     let (a, b) = (place(from)?, place(to)?);
     if a == b {
-        return Err(error(format!("{from}ページは、もうその位置にあります")).into());
+        return Err(error(format!("{from}ページは既にその位置にあります")).into());
     }
     if let Some(given) = given {
         stale_unless(given, &project.page_source(from)?)?;
@@ -180,9 +180,7 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
     let leaving: Vec<u32> = shift.taken.iter().copied().chain(shift.moved.iter().map(|m| m[0])).collect();
     let arriving: Vec<u32> = shift.put.iter().copied().chain(shift.moved.iter().map(|m| m[1])).collect();
     let changed = || {
-        error(
-            "ページのファイルが、あとから直接増やされたか、消されたか、名前を変えられています。元の並びに直してからやり直してください",
-        )
+        error("ページファイルが外部で直接追加・削除またはリネームされています。元の並びに戻してからやり直してください")
     };
     if leaving.iter().any(|n| !page(*n).exists())
         || arriving.iter().any(|n| page(*n).exists() && !leaving.contains(n))
@@ -244,10 +242,10 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
 /// 並びの変更を元に戻すか、やり直す
 pub(crate) fn travel(root: &Path, given: Option<&str>, step: Step) -> std::result::Result<Moved, ApplyError> {
     let mut history = History::open(root, Target::Pages);
-    let from = history.version().ok_or_else(|| error("ページの並びを変えた記録がありません"))?;
+    let from = history.version().ok_or_else(|| error("ページ構成の変更履歴がありません"))?;
     if given.is_some_and(|given| given != from) {
         return Err(error(format!(
-            "ページの並びが、読んだときから変わっています（今の版は {from}）。get_history で確かめてください"
+            "ページの並びが読み込み時から変更されています（現在の版は {from}）。get_history で確認してください"
         ))
         .into());
     }

@@ -43,8 +43,8 @@ impl Work {
                 let base = base.clone();
                 self.put(page, &base, edits);
             }
-            None if text.is_empty() => self.notice = Some("範囲の名前を、空にはできません".into()),
-            None => self.notice = Some(format!("「{text}」は、このコマにもうあります。別の名前にしてください")),
+            None if text.is_empty() => self.notice = Some("保護領域の名前を空にはできません".into()),
+            None => self.notice = Some(format!("「{text}」はこのコマで既に使用されています。別の名前にしてください")),
         }
     }
 
@@ -55,20 +55,20 @@ impl Work {
             return None;
         }
         let faces = sheet.faces(panel);
-        section(ui, icons::SCAN_SMILEY, "隠したくない範囲");
-        ui.weak("顔や手を囲んでおくと、フキダシが隠したときや、コマの端で切れたときに知らせます");
+        section(ui, icons::SCAN_SMILEY, "保護領域（顔など）");
+        ui.weak("顔や手などを囲んでおくと、フキダシが隠したりコマ端で切れたりしたときに警告します");
         let framing = self.framing().is_some();
         ui.horizontal(|ui| {
-            let frame = egui::Button::new((icon(icons::SELECTION_PLUS), "囲んで足す")).selected(framing);
+            let frame = egui::Button::new((icon(icons::SELECTION_PLUS), "範囲をドラッグで追加")).selected(framing);
             if ui.add(frame).clicked() {
                 self.framing = (!framing).then(|| panel.to_owned());
             }
-            if framing && ui.button("やめる").clicked() {
+            if framing && ui.button("キャンセル").clicked() {
                 self.framing = None;
             }
         });
         if framing {
-            ui.colored_label(FACE, "ページの上で、囲みたい所をドラッグしてください");
+            ui.colored_label(FACE, "ページ上で保護したい範囲をドラッグして囲んでください");
         }
         let (mut act, mut done) = (None, false);
         for (i, face) in faces.iter().enumerate() {
@@ -78,20 +78,21 @@ impl Work {
                 let mut text = draft.map_or_else(|| face.label.clone(), |l| l.text.clone());
                 let id = egui::Id::unique(("face", page, panel, i));
                 let field = egui::TextEdit::singleline(&mut text).id(id).desired_width(150.0).event_filter(FILTER);
-                let field = ui.add(field).on_hover_text("フキダシの「しっぽの相手」に出る名前です");
+                let field = ui.add(field).on_hover_text("フキダシの「しっぽの対象」で選択できる名前です");
                 if field.changed() {
                     let old = face.label.clone();
                     self.label = Some(Label { page, panel: panel.to_owned(), face: i, old, text });
                 }
                 done |= field.lost_focus();
                 ime.keep_undo(ui.ctx(), id);
-                if tool(ui, icons::TRASH, "この範囲を消します。絵は変わりません", true).clicked() {
+                if tool(ui, icons::TRASH, "この保護領域を削除（画像自体は変わりません）", true).clicked()
+                {
                     act = Some(Act::RemoveFace(panel.to_owned(), i, face.label.clone()));
                 }
             });
         }
         if !faces.is_empty() {
-            ui.weak("ページの上で、枠の線をドラッグすると動き、角をドラッグすると大きさが変わります");
+            ui.weak("ページ上で緑枠の辺をドラッグすると移動、角をドラッグするとサイズを変更できます");
         }
         if done && self.label.is_some() {
             self.save(ui.ctx());
@@ -108,11 +109,11 @@ impl Work {
         }
         let shown = match &now {
             Some(name) => name.as_str(),
-            None if sheet.tip(id).is_some() => "自分で決めた位置",
+            None if sheet.tip(id).is_some() => "手動指定",
             None => "なし",
         };
         let mut chosen = None;
-        let menu = egui::ComboBox::from_id_salt("speaker").selected_text(format!("しっぽの相手：{shown}"));
+        let menu = egui::ComboBox::from_id_salt("speaker").selected_text(format!("しっぽの対象：{shown}"));
         let menu = menu.show_ui(ui, |ui| {
             for name in &names {
                 if ui.selectable_label(now.as_ref() == Some(name), name).clicked() && now.as_ref() != Some(name) {
@@ -120,8 +121,7 @@ impl Work {
                 }
             }
         });
-        let about =
-            "コマの「隠したくない範囲」に付けた名前です。選ぶと、フキダシや絵を動かしても、しっぽが付いていきます";
+        let about = "コマの「保護領域」に付けた名前です。選択するとフキダシや画像を動かしてもしっぽが追従します";
         menu.response.on_hover_text(about);
         chosen
     }

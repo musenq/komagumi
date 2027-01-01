@@ -34,23 +34,23 @@ use serde_json::{Value, json};
 use crate::work::{self, At, Kind, PageReport};
 
 const INSTRUCTIONS: &str = "\
-マンガの原稿（TOML）を組版するツール。開いている作品フォルダ1つだけを扱う。
-進め方:
-1. get_format で原稿の書き方を読む（最初に1回。書体、色、フキダシの塗りと線は section を book にして読む）
-2. get_page で原稿と計算後の位置を読み、render_page で絵を見る。ids を true にするとIDが、grid を true にすると at の目盛りが重なる
-3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す。ひな形から組み始めるときなど、全文を書き直すなら replace_page を使う。原稿のファイルを直接書き換えない
-4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
-5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
-全ページのセリフを通して読むときは get_lines、名前や表記をまとめて変えるときは replace_text を使う。
-編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
-ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
-判型、書体スタイル、色、フキダシの塗りと線と余白、影、ページ番号を変えるときは get_book と apply_book_edits を使う。
-locked が true のページは、人が仕上がったと決めて編集ロックをかけたもので、編集も、消すことも断られる。直す必要があれば、理由を人に伝えて、外してもらう。自分で外したり、ファイルを直接書き換えたりしない。
-日本語の作品を英語版にもするときは、get_lines に edition を \"en\" と渡して、もとのセリフ（original）と、まだ訳していない所を読み、\
-ページごとに apply_edits（edition は \"en\"）で text を訳文にする。check と render_page も edition を \"en\" にして確かめる。この編集は英語版だけに入り、日本語版は変わらない。\
-コマ割りと絵は共通なので、edition を付けずに直す。英語版の題名と文字の大きさは get_format の book にある。
-仕上がりは export で書き出す。1冊のPDFのほか、format で電子書籍（epub）、1ページずつの画像、レイヤーの分かれたPSDにもできる。
-書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
+マンガ原稿（TOML）を組版するツールです。起動時に指定された1つの作品フォルダのみを操作します。
+基本的な進め方:
+1. 最初に get_format で原稿フォーマットを確認する（スタイル・色・フキダシ装飾は section に \"book\" を指定）
+2. get_page で原稿と計算後のレイアウト座標を取得し、render_page で仕上がり画像を確認する（ids: true でID、grid: true で at のグリッドを重ねて表示可能）
+3. apply_edits で編集する。version には直前に取得した版をそのまま渡す。テンプレートから新規作成する場合など全文を書き換える際は replace_page を使用し、原稿ファイルは直接書き換えない
+4. check でエラーを0件にする。返される fixes の要素は apply_edits の edits にそのまま渡せる
+5. 最後に必ず render_page で目視確認し、顔や手が隠れていないか・読む順が自然かを確かめる。複数ページある場合は render_overview で見開き全体の流れも確認する
+全ページのセリフを一覧する場合は get_lines、表記の一括統一には replace_text を使用する。
+編集を取り消す際は手動で書き戻さず undo を使用する。複数ページを戻す場合は get_history で履歴を確認する。
+ページの追加は create_page、移動は move_page、削除は remove_page を使用する。途中に挿入する場合は末尾に追加してから移動する。いずれも undo（target: \"pages\"）で元に戻せる。
+判型・スタイル・色・フキダシ装飾・影・ページ番号の変更には get_book と apply_book_edits を使用する。
+locked が true のページは完成済みとして編集ロックされており、編集・削除は拒否される。修正が必要な場合はユーザーに理由を伝えてロック解除を依頼すること（自分で解除したりファイルを直接編集したりしない）。
+日本語作品の英語版を作成する場合は、get_lines（edition: \"en\"）で原文（original）と未翻訳箇所を確認し、\
+ページごとに apply_edits（edition: \"en\"）で text を訳文に更新する。確認時は check と render_page にも edition: \"en\" を指定する。これらの変更は英語版にのみ反映され、日本語版には影響しない。\
+コマ割りと画像は共通のため、変更する場合は edition を指定せずに編集する。英語版のタイトルやフォント設定は get_format（section: \"book\"）を参照。
+書き出しには export を使用する。PDFのほか、format で電子書籍（epub）・ページごとの画像・レイヤー分けPSDを出力できる。
+フォーマット解説に記載の `komagumi check` 等のコマンドは、対応するMCPツールに読み替えて使用する。";
 
 const FORMAT_URI: &str = "komagumi://format";
 const PAGE_SCHEMA_URI: &str = "komagumi://schema/page";
@@ -95,7 +95,7 @@ struct CheckArgs {
     /// ページ番号。省略すると全ページ
     #[serde(default)]
     pages: Vec<u32>,
-    /// 印刷して本にするときだけ困ることも調べるか（とじる側の断ち切り、余白のセリフ、ページ数、白黒の絵の粗さ）
+    /// 印刷・製本向けのチェックも行うか（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度）
     #[serde(default)]
     print: bool,
     /// 英語版を扱うときは en。省略すると、もとの作品
@@ -109,8 +109,8 @@ struct OverviewArgs {
     /// ページ番号。省略すると全ページ
     #[serde(default)]
     pages: Vec<u32>,
-    /// 1ページ目を置く側（left か right）。右から読む作品では、right で1と2、left で2と3が向かい合う。
-    /// 省略すると、作品の設定（komagumi.toml の first_side）
+    /// 1ページ目の配置側（left / right）。右開きでは right で1-2、left で2-3が見開きになる。
+    /// 省略時は作品設定（komagumi.toml の first_side）
     #[serde(default)]
     first_side: Option<Side>,
     /// 英語版を扱うときは en。省略すると、もとの作品
@@ -181,26 +181,26 @@ struct ReplaceTextArgs {
     edition: Option<Language>,
 }
 
-/// 書き方の説明の、どこを読むか
+/// フォーマット解説の取得セクション
 #[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Section {
-    /// ページの原稿の書き方
+    /// ページ原稿の記述方法
     Page,
-    /// komagumi.toml の書き方（判型、余白、書体、色）
+    /// komagumi.toml の記述方法（判型・余白・スタイル・色）
     Book,
-    /// 検査のルールと直し方
+    /// 自動検査のルールと修正方法
     Check,
-    /// 編集命令、元に戻す、ページの並び
+    /// 編集コマンド・履歴・ページ操作
     Edit,
-    /// 全部
+    /// すべて
     All,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FormatArgs {
-    /// 読む所。省略すると page
+    /// 取得するセクション（省略時は page）
     #[serde(default)]
     section: Option<Section>,
 }
@@ -220,10 +220,10 @@ struct ApplyBookArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateProjectArgs {
-    /// 作品の言葉。ja は日本語（省略したとき）、en は英語。en では、横書き、左から右への読む向き、アメリカのコミックスの大きさになる
+    /// 作品の言語（ja: 日本語［既定］、en: 英語／横書き・左開き・アメコミ判）
     #[serde(default)]
     language: Option<Language>,
-    /// 作品名。省略すると、仮の名前になる
+    /// 作品名（省略時はデフォルト名）
     #[serde(default)]
     title: Option<String>,
 }
@@ -267,13 +267,13 @@ struct RenderArgs {
     /// このIDのコマだけを拡大して描く
     #[serde(default)]
     panel: Option<String>,
-    /// 真なら、コマとフキダシのID、keepout の範囲と名前を重ねる
+    /// true の場合、コマ・フキダシのIDと保護領域（keepout）を重ねて表示する
     #[serde(default)]
     ids: bool,
-    /// 真なら、コマごとに at の目盛り（0.1ごとの線）を重ねる。フキダシの置き場所を決めるときに使う
+    /// true の場合、コマごとに at の座標グリッド（0.1刻み）を重ねて表示する
     #[serde(default)]
     grid: bool,
-    /// 真なら、印刷や製本で切れない、安全な範囲の線を重ねる。仕上がりから5mm、とじる側は10mm内側
+    /// true の場合、印刷・製本時の安全領域（仕上がりから5mm、のど側10mm内側）を重ねて表示する
     #[serde(default)]
     safe: bool,
     /// 英語版を扱うときは en。省略すると、もとの作品
@@ -329,38 +329,37 @@ enum Ink {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportArgs {
-    /// 提出先。書くと、形式、細かさ、塗り足し、隠しノンブルが全部決まるので、pages のほかは書かない。
-    /// 印刷所に出すときは、まずこれを使い、印刷所の決まりと違う所があるときだけ、ほかの項目で決める
+    /// 提出先プリセット。指定すると形式・解像度・塗り足し・隠しノンブルが一括設定されるため、pages 以外は指定不可。
+    /// 印刷所入稿ではまずこれを指定し、入稿規定が異なる場合のみ個別オプションで調整する
     #[serde(default, rename = "for")]
     recipient: Option<To>,
-    /// pdf、epub、png、jpeg、webp、psd のどれか。省略すると pdf。epub は、ストアに出せる固定レイアウトの電子書籍。
-    /// 作者と表紙は komagumi.toml の authors と cover、目次は各ページの layout の chapter から入る。psd は、絵、枠線、フキダシ、文字のレイヤーが分かれ、
-    /// お絵描きソフトで仕上げの加筆ができる（文字も絵になる）
+    /// 出力形式（pdf / epub / png / jpeg / webp / psd / psd-flat、省略時は pdf）。epub は固定レイアウト電子書籍（作者・表紙は komagumi.toml、目次は各ページの layout.chapter から生成）。
+    /// psd は画像・枠線・フキダシ・文字がレイヤー分けされ、ペイントソフトでの仕上げ加筆に使える（文字もラスタライズされる）
     #[serde(default)]
     format: Output,
-    /// 画像の解像度（10〜1200）。省略すると150、psd では350。Webに載せるなら150、印刷用なら350以上が目安。PDFと電子書籍には使わない
+    /// 画像解像度（10〜1200dpi、省略時は 150、psd は 350）。Web公開は 150、印刷用は 350 以上が目安。PDF・EPUBでは指定不可
     #[serde(default)]
     dpi: Option<f32>,
-    /// ページ番号。省略すると全ページ
+    /// 対象ページ番号（省略時は全ページ）
     #[serde(default)]
     pages: Vec<u32>,
-    /// 塗り足しまで含める（印刷用）
+    /// 塗り足しを含める（印刷用）
     #[serde(default)]
     bleed: bool,
-    /// トンボを付ける（印刷用）。塗り足しも入る
+    /// トンボを付ける（印刷用・塗り足しも自動的に含まれる）
     #[serde(default)]
     marks: bool,
-    /// 番号の見えないページに、隠しノンブルを入れる（印刷用）。画像のファイル名もノンブルと同じ番号になり、out/print に入る
+    /// ページ番号が非表示のページに隠しノンブルを入れる（印刷用。ファイル名もノンブル基準になり out/print に出力）
     #[serde(default)]
     hidden_numbers: bool,
-    /// 画像の色。省略すると、そのまま
+    /// カラーモード（省略時は元のまま）
     #[serde(default)]
     color: Option<Ink>,
-    /// PDFと電子書籍だけで使う。真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）。
-    /// Kindleに出す電子書籍では真にしない（JPEGしか使えないため）
+    /// PDF・EPUB専用。true で画像を無劣化のまま埋め込む（ファイルサイズ増）。省略時は高画質JPEGを使用。
+    /// Kindle向けEPUBではJPEGのみ対応のため true にしないこと
     #[serde(default)]
     lossless: bool,
-    /// 電子書籍だけで使う、ページの絵の高さ（px）。省略すると2560
+    /// EPUB専用のページ画像の高さ（px、省略時は 2560）
     #[serde(default)]
     height: Option<u32>,
     /// 英語版を扱うときは en。省略すると、もとの作品
@@ -416,16 +415,16 @@ fn guide(section: Section) -> String {
         Section::All => return FORMAT_GUIDE.into(),
         Section::Page => "pages/001.toml",
         Section::Book => "komagumi.toml",
-        Section::Check => "検査と直し方",
-        Section::Edit => "編集命令",
+        Section::Check => "検査と修正",
+        Section::Edit => "編集コマンド",
     };
     let mut parts = FORMAT_GUIDE.split("\n## ");
     let intro = parts.next().unwrap_or_default();
     let Some(body) = parts.find(|p| p.starts_with(heading)) else { return FORMAT_GUIDE.into() };
     let intro = if section == Section::Page { format!("{intro}\n") } else { String::new() };
     format!(
-        "{intro}## {body}\n---\nほかの説明は、section を変えて読む: page（ページの原稿）、book（komagumi.toml。書体、文字と枠線の色）、\
-         check（検査のルール）、edit（編集命令）\n"
+        "{intro}## {body}\n---\nその他のセクションは section を指定して取得できます: page（ページ原稿）、book（komagumi.toml：スタイル・色など）、\
+         check（自動検査のルール）、edit（編集コマンド）\n"
     )
 }
 
@@ -475,9 +474,9 @@ impl Server {
     }
 
     #[tool(
-        description = "原稿（TOML）の書き方を返す。編集する前に1回読む。section を省くとページの書き方、\
-            book で komagumi.toml（書体と色）、check で検査のルール、edit で編集命令の説明になる",
-        annotations(title = "書き方を読む", read_only_hint = true, open_world_hint = false)
+        description = "原稿（TOML）のフォーマット解説を返す。編集前に1度参照する。section 省略時はページ原稿、\
+            book で komagumi.toml（スタイルと色）、check で検査ルール、edit で編集コマンドの解説を取得できる",
+        annotations(title = "フォーマットを確認", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_format(&self, Parameters(FormatArgs { section }): Parameters<FormatArgs>) -> String {
         guide(section.unwrap_or(Section::Page))
@@ -567,18 +566,18 @@ impl Server {
     }
 
     #[tool(
-        description = "作品全体の設定（komagumi.toml）の中身（source）と版、使える書体スタイル、ページの一覧を返す",
-        annotations(title = "作品の設定を読む", read_only_hint = true, open_world_hint = false)
+        description = "作品全体の設定（komagumi.toml）のソース（source）、版、利用可能なスタイル一覧、ページ一覧を返す",
+        annotations(title = "作品設定を取得", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_book(&self) -> CallToolResult {
         self.run(|root| Ok(text(&work::book_view(root, &work::read_book(root)?)))).await
     }
 
     #[tool(
-        description = "作品全体の設定（作品名、判型、余白、書体スタイル）を編集する。全ページに効くので、\
-            全ページの検査結果（check）も返す。どれかのページが読めなくなる編集は拒否する",
+        description = "作品全体の設定（作品名・判型・余白・スタイル）を編集する。全ページに影響するため、\
+            全ページの検査結果（check）も返す。いずれかのページが読み込めなくなる変更は拒否する",
         annotations(
-            title = "作品の設定を編集する",
+            title = "作品設定を編集",
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = false,
@@ -758,17 +757,17 @@ impl Server {
     }
 
     #[tool(
-        description = "原稿を検査し、エラーと注意を、対象のIDと直し方の候補（fixes）を付けて返す",
-        annotations(title = "検査する", read_only_hint = true, open_world_hint = false)
+        description = "原稿を自動検査し、エラーと警告を対象IDおよび修正候補（fixes）付きで返す",
+        annotations(title = "自動検査を実行", read_only_hint = true, open_world_hint = false)
     )]
     async fn check(&self, Parameters(CheckArgs { pages, print, edition }): Parameters<CheckArgs>) -> CallToolResult {
         self.run(move |root| Ok(text(&serde_json::to_value(work::check(At { root, edition }, pages, print)?)?))).await
     }
 
     #[tool(
-        description = "ページを描いて画像で返す。ファイルには保存しない。panel でコマ1つを拡大し、\
-            ids でIDを、grid で at の目盛りを重ねる",
-        annotations(title = "ページを描く", read_only_hint = true, open_world_hint = false)
+        description = "ページを描画して画像で返す（ファイルには保存しない）。panel で特定コマを拡大でき、\
+            ids でID、grid で at のグリッドを重ねて表示できる",
+        annotations(title = "ページを描画", read_only_hint = true, open_world_hint = false)
     )]
     async fn render_page(&self, Parameters(args): Parameters<RenderArgs>) -> CallToolResult {
         self.run(move |root| {
@@ -819,11 +818,11 @@ impl Server {
     }
 
     #[tool(
-        description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に epub を書くと電子書籍（out/book.epub）、png、jpeg、webp、psd を書くと\
-            1ページずつの画像（out/001.png など）になる。psd はレイヤーが分かれ、お絵描きソフトで加筆できる。\
-            印刷所かAmazonのペーパーバックに出すときは for に提出先を書く。英語版（edition が en）は out/en に入る。前に書き出したものは置き換える",
+        description = "作品を out/ に書き出す。省略時は1冊のPDF（out/book.pdf）、format に epub で電子書籍（out/book.epub）、png / jpeg / webp / psd で\
+            ページごとの画像（out/001.png 等）を出力する。psd はレイヤー分けされペイントソフトで加筆可能。\
+            印刷所入稿やAmazon KDPペーパーバックの場合は for に提出先プリセットを指定する。英語版（edition: \"en\"）は out/en に出力され、既存の出力ファイルは上書きされる",
         annotations(
-            title = "書き出す",
+            title = "書き出しを実行",
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = true,
@@ -863,7 +862,7 @@ impl Server {
             let how = if let Some(to) = recipient {
                 let more = dpi.is_some() || height.is_some() || color.is_some();
                 if more || image.is_some() || format == Output::Epub || bleed || marks || hidden_numbers || lossless {
-                    bail!("for を書くと、ほかの決め方は全部決まります。pages のほかの項目を消すか、for を消してください。何も書き出していません");
+                    bail!("for を指定すると他の出力設定はすべてプリセットで決まります。pages 以外の項目を外すか、for を外してください。何も書き出していません");
                 }
                 let to = match to {
                     To::PrintMono => Recipient::PrintMono,
@@ -873,13 +872,13 @@ impl Server {
                 Export::to(to, &out)
             } else if let Some(format) = image {
                 if dpi.is_some_and(|dpi| !(10.0..=1200.0).contains(&dpi)) {
-                    bail!("dpi は10〜1200の数にしてください。何も書き出していません");
+                    bail!("dpi は 10〜1200 の範囲で指定してください。何も書き出していません");
                 }
                 let kind = work::image_kind(format, dpi, lossless, height)?;
                 work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
             } else {
                 if dpi.is_some() {
-                    bail!("dpi は画像だけで使えます。電子書籍の絵の細かさは height で、画像にするなら format に png、jpeg、webp、psd のどれかを書いてください");
+                    bail!("dpi は画像形式でのみ指定できます。電子書籍の解像度は height で指定するか、画像にする場合は format に png / jpeg / webp / psd を指定してください");
                 }
                 let kind = work::book_kind(format == Output::Epub, lossless, height)?;
                 work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
@@ -961,8 +960,8 @@ impl ServerHandler for Server {
             resource(
                 FORMAT_URI,
                 "format",
-                "原稿の書き方",
-                "原稿（TOML）の書き方、検査のルール、編集命令",
+                "原稿フォーマット解説",
+                "原稿（TOML）の記述方法、自動検査のルール、編集コマンド",
                 "text/markdown",
             ),
             resource(PAGE_SCHEMA_URI, "page-schema", "ページのJSON Schema", "pages/NNN.toml の項目と型", SCHEMA_MIME),

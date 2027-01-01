@@ -203,7 +203,7 @@ fn a_page_locked_by_a_person_is_left_alone() {
     ] {
         let refused: Value = serde_json::from_str(&c.fails(tool, arguments)).unwrap();
         assert_eq!(refused["error"]["kind"], "page-locked", "{tool}: {refused}");
-        assert!(refused["error"]["message"].as_str().unwrap().contains("人に頼んで"), "{refused}");
+        assert!(refused["error"]["message"].as_str().unwrap().contains("ユーザーがロックを解除"), "{refused}");
     }
     // まとめて置き換えるときは、飛ばして知らせる
     let done = c.ok("replace_text", json!({ "find": "セリフ", "replace": "文" }));
@@ -550,7 +550,7 @@ fn a_book_can_be_made_with_tools_alone() {
     assert_eq!(c.ok("get_book", json!({}))["all_pages"], json!([1, 2, 5]));
 
     // 今あるページと、間違った原稿は断る
-    assert!(c.fails("create_page", json!({ "page": 1 })).contains("すでに"));
+    assert!(c.fails("create_page", json!({ "page": 1 })).contains("既に"));
     assert!(c.fails("create_page", json!({ "source": "schema = 1\nなに\n" })).contains("006.toml"));
     assert!(!c.root.join("pages/006.toml").exists());
 

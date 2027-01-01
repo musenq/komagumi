@@ -61,7 +61,7 @@ const CHANGED: Color32 = Color32::from_rgb(230, 120, 0);
 const NUMBER: Color32 = Color32::from_rgb(120, 60, 170);
 /// 検査結果の重さごとの、色と印と名前
 const KINDS: [(Severity, Color32, &str, &str); 2] =
-    [(Severity::Error, ERROR, icons::X_CIRCLE, "エラー"), (Severity::Warning, WARNING, icons::WARNING, "注意")];
+    [(Severity::Error, ERROR, icons::X_CIRCLE, "エラー"), (Severity::Warning, WARNING, icons::WARNING, "警告")];
 const DONE: Color32 = Color32::from_rgb(30, 120, 60);
 
 /// 一覧の幅の、初めの値と範囲
@@ -344,10 +344,10 @@ impl App {
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if button(ui, icons::FILE_PLUS, "新しい作品…").clicked() {
+                if button(ui, icons::FILE_PLUS, "新規作成…").clicked() {
                     self.ask_new();
                 }
-                if button(ui, icons::FOLDER_OPEN, "作品を開く…").clicked() {
+                if button(ui, icons::FOLDER_OPEN, "開く…").clicked() {
                     open = self.ask_folder(window).or(open.take());
                 }
                 if let Some(work) = &mut self.work {
@@ -377,11 +377,11 @@ impl App {
                         ui.add_space((ui.available_height() * 0.3).max(20.0));
                         ui.label(icon(icons::FOLDER_OPEN).size(56.0).color(PICKED));
                         ui.add_space(8.0);
-                        ui.label(RichText::new("作品のフォルダを、ここにドラッグしてください").size(20.0));
+                        ui.label(RichText::new("作品フォルダをここにドラッグ＆ドロップしてください").size(20.0));
                         ui.add_space(12.0);
-                        ui.label("初めてなら、新しい作品を作ってください");
+                        ui.label("初めての場合は新しい作品を作成してください");
                         ui.add_space(4.0);
-                        if ui.add(primary(icons::FILE_PLUS, "新しい作品を作る")).clicked() {
+                        if ui.add(primary(icons::FILE_PLUS, "新しい作品を作成")).clicked() {
                             self.ask_new();
                         }
                     });
@@ -403,7 +403,7 @@ impl App {
     }
 
     fn ask_folder(&self, window: Option<&eframe::Frame>) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().set_title("作品のフォルダを選ぶ");
+        let mut dialog = rfd::FileDialog::new().set_title("作品フォルダを選択");
         if let Some(window) = window {
             dialog = dialog.set_parent(window);
         }
@@ -419,9 +419,9 @@ impl App {
         let (mut create, mut cancel) = (false, false);
         let shown = egui::Modal::new(egui::Id::unique("new work")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(RichText::new("新しい作品").strong().size(18.0));
+            ui.label(RichText::new("新しい作品を作成").strong().size(18.0));
             ui.add_space(8.0);
-            ui.label("作品の名前");
+            ui.label("作品名");
             let id = title_field();
             let field =
                 egui::TextEdit::singleline(&mut making.title).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
@@ -432,17 +432,18 @@ impl App {
             self.ime.keep_undo(ctx, id);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("作品の言葉");
+                ui.label("言語");
                 for language in Language::ALL {
                     let (name, about) = look::language(language);
                     ui.selectable_value(&mut making.language, language, name).on_hover_text(about);
                 }
             });
             ui.add_space(6.0);
-            ui.label("作る場所");
+            ui.label("保存先フォルダ");
             ui.horizontal(|ui| {
-                if ui.button("変える…").clicked() {
-                    let mut dialog = rfd::FileDialog::new().set_title("作る場所を選ぶ").set_directory(&making.place);
+                if ui.button("変更…").clicked() {
+                    let mut dialog =
+                        rfd::FileDialog::new().set_title("保存先フォルダを選択").set_directory(&making.place);
                     if let Some(window) = window {
                         dialog = dialog.set_parent(window);
                     }
@@ -452,14 +453,14 @@ impl App {
                 }
                 ui.add(egui::Label::new(making.place.display().to_string()).truncate());
             });
-            ui.weak("この中に、作品の名前のフォルダができます");
+            ui.weak("このフォルダ内に作品名のサブフォルダが作成されます");
             if let Some(problem) = &making.problem {
                 ui.colored_label(ERROR, problem);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                create = ui.add(primary(icons::CHECK_CIRCLE, "作る")).clicked();
-                cancel = ui.button("やめる").clicked();
+                create = ui.add(primary(icons::CHECK_CIRCLE, "作成")).clicked();
+                cancel = ui.button("キャンセル").clicked();
             });
         });
         if create {
@@ -1160,7 +1161,7 @@ impl Work {
                                 .map(|d| format!("・{}　{}", d.target, d.message.lines().next().unwrap_or_default()))
                                 .collect();
                             let about = format!(
-                                "このページの検査で見つかった{name}です。押すと、下の検査結果へ移ります\n{}",
+                                "このページの{name}です（クリックすると検査結果へ移動します）\n{}",
                                 list.join("\n")
                             );
                             if label.on_hover_text(about).on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -1243,10 +1244,10 @@ impl Work {
                 self.folded = !self.folded;
             }
             ui.label(icon(code).color(color));
-            ui.label(format!("全ページで エラー {errors}件、注意 {warnings}件"));
-            let about = "紙に印刷して本にするときだけ困ることも調べます。とじる側の断ち切り、余白にはみ出したセリフ、\
-                         ページ数、白黒の絵の粗さ";
-            if ui.checkbox(&mut self.printing, "印刷向けも調べる").on_hover_text(about).changed() {
+            ui.label(format!("全ページ：エラー {errors}件、警告 {warnings}件"));
+            let about = "印刷・製本時の問題もチェックします（のど側の断ち切り、余白へのセリフはみ出し、\
+                         ページ数、モノクロ画像の解像度）";
+            if ui.checkbox(&mut self.printing, "印刷用チェックを含める").on_hover_text(about).changed() {
                 self.worker.tell(Request::Printing(self.printing));
             }
         });
@@ -1268,7 +1269,7 @@ impl Work {
                                 if picked { &d.message } else { d.message.lines().next().unwrap_or_default() };
                             let mut text = format!("{number}ページ {}　{}", d.target, message.trim_end());
                             if picked {
-                                text += &format!("\n直し方：{}", d.hint);
+                                text += &format!("\n対処法：{}", d.hint);
                             }
                             let row = ui.add(egui::Button::selectable(picked, text).wrap());
                             if picked && std::mem::take(&mut self.show_result) {
@@ -1279,9 +1280,9 @@ impl Work {
                             }
                         });
                         if picked && d.rule == Rule::FontChanged {
-                            let about = "今のフォントを、作品が使うものとして記録し直します（fonts.lock）";
+                            let about = "現在のフォントを作品の使用フォントとして記録し直します（fonts.lock）";
                             record |=
-                                button(ui, icons::WRENCH, "今のフォントで記録し直す").on_hover_text(about).clicked();
+                                button(ui, icons::WRENCH, "現在のフォントで記録を更新").on_hover_text(about).clicked();
                         }
                         if picked && !d.fixes.is_empty() {
                             ui.horizontal_wrapped(|ui| {
@@ -1290,7 +1291,9 @@ impl Work {
                                     let button = egui::Button::new((icon(icons::WRENCH), fixing::label(fix)));
                                     let able = !self.locked(*number);
                                     let button = ui.add_enabled(able, button).on_disabled_hover_text(protect::LOCKED);
-                                    if button.on_hover_text("押すとすぐに直します。「元に戻す」で戻せます").clicked()
+                                    if button
+                                        .on_hover_text("クリックして自動修正を適用します（「元に戻す」で復元できます）")
+                                        .clicked()
                                     {
                                         chosen = Some((*number, fix.clone()));
                                     }
@@ -1351,12 +1354,12 @@ impl Work {
             ui.label(RichText::new("セリフ").strong());
             ui.label(format!("{}ページ {}", editing.page, editing.id));
             if named {
-                rename = tool(ui, icons::TAG, "ID（AIに場所を伝えるときの名前）を変えます", true).clicked();
+                rename = tool(ui, icons::TAG, "IDを変更（AIへの指示や原稿で使われる識別名）", true).clicked();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (name, about) = match edition {
-                    Some(_) => ("英語版から消す", "日本語版には残ります。「元に戻す」で戻せます"),
-                    None => ("消す", "「元に戻す」で戻せます"),
+                    Some(_) => ("英語版から削除", "日本語版には残ります（「元に戻す」で復元できます）"),
+                    None => ("削除", "「元に戻す」で復元できます"),
                 };
                 remove = button(ui, icons::TRASH, name).on_hover_text(about).clicked();
             });
@@ -1391,19 +1394,19 @@ impl Work {
                 ui.horizontal_wrapped(|ui| {
                     save |= ui
                         .add(primary(icons::FLOPPY_DISK, "保存"))
-                        .on_hover_text("ほかの場所をクリックしても保存します")
+                        .on_hover_text("入力欄の外をクリックしても自動保存されます")
                         .clicked();
-                    undo_all = ui.button("書きかけを捨てる").clicked();
+                    undo_all = ui.button("変更を破棄").clicked();
                 });
             }
             None if edition.is_some() && editing.text.trim().is_empty() => {
-                ui.colored_label(WARNING, "まだ訳していません。英語で書くと、日本語の代わりに出ます");
+                ui.colored_label(WARNING, "未翻訳です。英語を入力すると日本語の代わりに表示されます");
             }
-            None if english => _ = ui.weak("保存してあります　強調は **word**"),
-            None => _ = ui.weak("保存してあります　ルビは ｜漢字《かんじ》　強調は **言葉**"),
+            None if english => _ = ui.weak("保存済み　強調: **word**"),
+            None => _ = ui.weak("保存済み　ルビ: ｜漢字《かんじ》　強調: **語句**"),
         }
         if self.closing {
-            ui.colored_label(ERROR, "もう一度閉じると、書きかけを捨てて終わります");
+            ui.colored_label(ERROR, "未保存の変更があります。もう一度閉じると変更を破棄して終了します");
         }
         if undo_all {
             editing.discard();
@@ -1447,16 +1450,16 @@ impl Work {
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => {
-                    "この作品には、まだページがありません。左上の「ページ」で足せます"
+                    "まだページがありません。左上の「ページ」ボタンから作成できます"
                 }
                 Some(b) if b.pages.is_empty() => "",
-                _ => "読み込んでいます…",
+                _ => "読み込み中…",
             };
             ui.centered_and_justified(|ui| ui.label(message));
             return;
         };
         let Some(thumb) = &state.thumb else {
-            ui.centered_and_justified(|ui| ui.label("このページは読めません。下の検査結果を見てください"));
+            ui.centered_and_justified(|ui| ui.label("このページを読み込めません。下の検査結果を確認してください"));
             return;
         };
         let [w, h] = state.size;
@@ -1713,12 +1716,12 @@ impl Work {
             ui.ctx().set_cursor_icon(icon(grip));
         }
         if idle && matches!(grip, Some(Grip::Border(_))) {
-            let about = "ドラッグすると、コマの境界を動かせます。クリックすると、角度と空白を変えられます";
+            let about = "ドラッグでコマ境界を移動、クリックで傾きと間隔を調整できます";
             response = response.on_hover_text_at_pointer(about);
         } else if idle && matches!(grip, Some(Grip::End(..))) {
-            response = response.on_hover_text_at_pointer("ドラッグすると、境界を傾けられます");
+            response = response.on_hover_text_at_pointer("ドラッグで境界を傾けられます");
         } else if idle && matches!(grip, Some(Grip::Vertex(_, _, true))) {
-            response = response.on_hover_text_at_pointer("ドラッグすると、ここに角が増えます");
+            response = response.on_hover_text_at_pointer("ドラッグで新しい頂点を追加します");
         } else if let Some((page, mark)) = hovered
             .filter(|m| idle && m.target.rsplit('/').next() != id.as_deref())
             .map(|m| (self.selected, m))
@@ -1727,7 +1730,7 @@ impl Work {
             // 選んだものは右に出ているので、重ねて隠さない
             let text = match &mark.text {
                 Some(text) if text.is_empty() && english => {
-                    format!("{page}ページ {}\nまだ訳していません", mark.target)
+                    format!("{page}ページ {}\n（未翻訳）", mark.target)
                 }
                 Some(text) => format!("{page}ページ {}\n{text}", mark.target),
                 None => format!("{page}ページ {}", mark.target),
@@ -1794,28 +1797,25 @@ fn trouble(ui: &mut egui::Ui, editing: &mut Editing) -> (bool, bool) {
     let (mut save, mut undo_all) = (false, false);
     match editing.problem.clone() {
         Some(Problem::Changed(file)) => {
-            ui.colored_label(ERROR, "書いている間に、AIかほかのアプリが同じセリフを書き換えました。どちらを残しますか");
+            ui.colored_label(ERROR, "編集中にAIまたは他のアプリが同じセリフを変更しました。どちらを残しますか？");
             ui.group(|ui| ui.label(if file.is_empty() { "（空）" } else { &file }));
             ui.horizontal_wrapped(|ui| {
-                undo_all = ui.button("上の文にする").clicked();
-                if ui.button("自分の文で上書き").clicked() {
+                undo_all = ui.button("外部の変更を採用").clicked();
+                if ui.button("自分の編集で上書き").clicked() {
                     editing.insist();
                     save = true;
                 }
             });
         }
         Some(Problem::Gone) => {
-            ui.colored_label(
-                ERROR,
-                "書いている間に、このフキダシが消されました。要る文はコピーしてから、捨ててください",
-            );
-            undo_all = ui.button("書きかけを捨てる").clicked();
+            ui.colored_label(ERROR, "編集中にこのフキダシが削除されました。必要な文章はコピーしてから破棄してください");
+            undo_all = ui.button("変更を破棄").clicked();
         }
         Some(Problem::Failed(reason)) => {
             ui.colored_label(ERROR, format!("保存できません：{reason}"));
             ui.horizontal_wrapped(|ui| {
-                save |= ui.button("もう一度保存する").clicked();
-                undo_all = ui.button("書きかけを捨てる").clicked();
+                save |= ui.button("再試行").clicked();
+                undo_all = ui.button("変更を破棄").clicked();
             });
         }
         None => {}
@@ -2054,12 +2054,12 @@ mod tests {
         let mut s = Screen::new(&work);
         let file = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
         s.edit(1, "p2/b2");
-        s.push("つなぐ相手：なし");
+        s.push("連結先：なし");
         s.push("b1「おはよう」");
         s.reread(1);
         assert!(file().contains("connect_to = \"b1\""));
         s.send(vec![]);
-        assert!(s.find("つなぐ相手：b1「おはよう」").is_some(), "{:?}", s.texts);
+        assert!(s.find("連結先：b1「おはよう」").is_some(), "{:?}", s.texts);
         // つなげない形にすると、離れる
         s.push("フラッシュ");
         s.reread(1);
@@ -2068,7 +2068,7 @@ mod tests {
         work.write("pages/001.toml", &(PAGE.to_owned() + "connect_to = \"b1\"\n"));
         s.until(|a| page(a, 1).placed.as_ref().is_some_and(|p| p.1.balloons[1].connect_to.is_some()));
         s.edit(1, "p1/b1");
-        s.push("消す");
+        s.push("削除");
         s.reread(1);
         assert_eq!(s.texts_of(1), ["こんにちは"]);
         assert!(!file().contains("connect_to") && !page(&s.app, 1).stale);
@@ -2079,14 +2079,14 @@ mod tests {
         let work = testing::Work::new("export");
         let mut s = Screen::new(&work);
         let finish = |s: &mut Screen| {
-            s.push("書き出す");
+            s.push("書き出し");
             s.until(|a| matches!(a.work.as_ref().unwrap().exporting, Some(output::Progress::Done(_))));
             s.send(vec![]);
         };
         // 書きかけのセリフも入るよう、保存してから窓を開く
         s.edit(1, "p1/b1");
         s.write("、また");
-        s.push("書き出す…");
+        s.push("書き出し…");
         s.send(vec![]);
         assert!(std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap().contains("、また"));
         finish(&mut s);
@@ -2096,71 +2096,71 @@ mod tests {
         assert!(s.work().exporting.is_none());
 
         // 前に書き出したものを置き換えるときは、先に知らせる
-        s.push("書き出す…");
+        s.push("書き出し…");
         s.send(vec![]);
         s.send(vec![]);
-        assert!(s.find("今ある book.pdf を置き換えます").is_some(), "{:?}", s.texts);
+        assert!(s.find("既存の book.pdf を上書きします").is_some(), "{:?}", s.texts);
         s.push("PNG");
         finish(&mut s);
-        assert!(s.find("2個の画像を書き出しました").is_some(), "{:?}", s.texts);
+        assert!(s.find("2件の画像を書き出しました").is_some(), "{:?}", s.texts);
         assert!(work.0.join("out/001.png").exists() && work.0.join("out/002.png").exists());
         s.push("閉じる");
 
         // 見ているページだけを、レイヤーを分けて
-        s.push("書き出す…");
+        s.push("書き出し…");
         s.push("PSD（レイヤー分け）");
-        s.push("見ているページだけ（1ページ目）");
+        s.push("現在のページ（1ページ）");
         finish(&mut s);
         assert!(std::fs::read(work.0.join("out/001.psd")).unwrap().starts_with(b"8BPS"));
         assert!(!work.0.join("out/002.psd").exists());
         s.push("閉じる");
 
         // 提出先を選ぶと、形式の欄は消え、ノンブルと同じ名前で別のフォルダに入る
-        s.push("書き出す…");
-        s.push("決めない（形式から選ぶ）");
-        s.push("印刷所（カラーの本文）");
+        s.push("書き出し…");
+        s.push("カスタム（手動設定）");
+        s.push("印刷所入稿（カラー本文）");
         s.send(vec![]);
         assert!(s.find("塗り足しを含める").is_none() && s.find("形式").is_none(), "{:?}", s.texts);
         finish(&mut s);
         assert!(std::fs::read(work.0.join("out/print-color/001.psd")).unwrap().starts_with(b"8BPS"));
         s.push("閉じる");
         // 自分で決めるときは、トンボと2値も選べる
-        s.push("書き出す…");
-        s.push("印刷所（カラーの本文）");
-        s.push("決めない（形式から選ぶ）");
+        s.push("書き出し…");
+        s.push("印刷所入稿（カラー本文）");
+        s.push("カスタム（手動設定）");
         s.push("PNG");
         s.push("トンボ");
         s.push("隠しノンブル");
-        s.push("そのまま");
-        s.push("白黒2値（灰色は網点）");
+        s.push("カラーのまま");
+        s.push("モノクロ2値（網点化）");
         finish(&mut s);
         assert_eq!(std::fs::read(work.0.join("out/print/001.png")).unwrap()[24..26], [1, 0]);
         s.push("閉じる");
-        s.push("書き出す…");
+        s.push("書き出し…");
         s.push("トンボ");
         s.push("隠しノンブル");
-        s.push("やめる");
+        s.push("キャンセル");
 
         // 電子書籍には、作者がいないことを知らせる
-        s.push("書き出す…");
+        s.push("書き出し…");
         s.push("電子書籍（EPUB）");
-        s.push("全部");
+        s.push("すべて");
         s.send(vec![]);
-        assert!(s.find("塗り足しを含める").is_none() && s.find("絵の高さ（px）").is_some(), "{:?}", s.texts);
+        assert!(s.find("塗り足しを含める").is_none() && s.find("画像の高さ（px）").is_some(), "{:?}", s.texts);
         finish(&mut s);
         assert!(s.find("book.epub を書き出しました").is_some(), "{:?}", s.texts);
-        assert!(s.texts.iter().any(|t| t.0.starts_with("作者の名前がありません")), "{:?}", s.texts);
+        assert!(s.texts.iter().any(|t| t.0.starts_with("作者名が設定されていません")), "{:?}", s.texts);
         assert!(work.0.join("out/book.epub").exists());
         s.push("閉じる");
 
         // 書けないときは、理由を出す
-        s.push("書き出す…");
+        s.push("書き出し…");
         s.push("PSD（レイヤー分け）");
-        s.push("見ているページだけ（1ページ目）");
-        s.push("やめる");
+        s.push("現在のページ（1ページ）");
+        s.push("キャンセル");
         std::fs::remove_file(work.0.join("out/001.psd")).unwrap();
         std::fs::create_dir(work.0.join("out/001.psd")).unwrap();
-        s.push("書き出す…");
+        s.push("書き出し…");
         finish(&mut s);
         assert!(s.texts.iter().any(|t| t.0.starts_with("書き出せませんでした")), "{:?}", s.texts);
     }
@@ -2385,7 +2385,7 @@ text = "うう"
         assert_eq!(s.work().group(), ["a", "b"]);
         assert!(s.work().editing.is_none());
         s.send(vec![]);
-        assert!(s.find("フキダシ 2個").is_some(), "{:?}", s.texts);
+        assert!(s.find("フキダシ 2個を選択中").is_some(), "{:?}", s.texts);
         s.with_shift(|s| s.click(s.at(c)));
         s.with_shift(|s| s.click(s.at(b)));
         assert_eq!(s.work().group(), ["a", "c"]);
@@ -2505,7 +2505,7 @@ text = "うう"
         let target = page(&s.app, 2).rect_of("p2").unwrap();
         let to = [target[0] + 15.0, target[1] + 30.0];
         s.click_with(s.at(to), PointerButton::Secondary);
-        s.push("ここにフキダシを貼り付ける");
+        s.push("ここにフキダシを貼り付け");
         s.added();
         let pasted = s.work().group();
         assert_eq!((read(&work, 2).balloons.len(), pasted.len()), (6, 2));
@@ -2626,9 +2626,9 @@ text = "うう"
         let mut s = Screen::new(&work);
         let count = |a: &App| page(a, 2).diagnostics.iter().filter(|d| d.rule == Rule::PageCount).count();
         assert_eq!(count(&s.app), 0);
-        s.push("印刷向けも調べる");
+        s.push("印刷用チェックを含める");
         s.until(|a| count(a) == 1);
-        s.push("印刷向けも調べる");
+        s.push("印刷用チェックを含める");
         s.until(|a| count(a) == 0);
     }
 
@@ -2653,7 +2653,7 @@ text = "うう"
         let [l, t, ..] = page(&s.app, 1).rect_of("p1").unwrap();
         s.click(s.at([l + 5.0, t + 5.0]));
         assert_eq!(s.work().picked, Some((1, "p1".into())));
-        s.push("フキダシを足す");
+        s.push("フキダシを追加");
         s.added();
         // 足したフキダシが選ばれ、すぐに書き換えられる
         assert_eq!(s.editing().id, "b3");
@@ -2668,13 +2668,13 @@ text = "うう"
         s.added();
         let b = read(&work, 1).balloons.into_iter().find(|b| b.id == "b3").unwrap();
         assert_eq!((b.shape.name(), b.text.as_str(), b.panel.as_str()), ("burst", "ただいま", "p1"));
-        for (name, clip) in [("枠から出さない", true), ("枠から出す", false)] {
+        for (name, clip) in [("枠内に収める", true), ("枠外にはみ出す", false)] {
             s.push(name);
             s.reread(1);
             s.added();
             assert_eq!(read(&work, 1).balloons.iter().find(|b| b.id == "b3").unwrap().clip, clip);
         }
-        s.push("消す");
+        s.push("削除");
         s.reread(1);
         assert!(s.work().editing.is_none());
         assert_eq!(read(&work, 1).balloons.len(), 2);
@@ -2714,7 +2714,7 @@ text = "うう"
         assert_eq!(read(&work, 1).panels[0].bleed.len(), 1);
         s.send(vec![]);
         s.scroll(-2000.0);
-        let heading = s.find("隣にコマを足す").unwrap().bottom();
+        let heading = s.find("隣にコマを追加").unwrap().bottom();
         let below = s.texts.iter().find(|t| t.0 == "下" && t.1.top() > heading).unwrap().1;
         s.click(below.center());
         s.added();
@@ -2722,7 +2722,7 @@ text = "うう"
         assert_eq!(now.layout.rows.iter().map(|r| r.ids().join(",")).collect::<Vec<_>>(), ["p1,p2", "p3"]);
         assert!(now.panels[0].bleed.is_empty());
         assert_eq!(s.work().picked, Some((1, "p3".into())));
-        s.push("コマを消す");
+        s.push("コマを削除");
         s.reread(1);
         assert_eq!(read(&work, 1).layout.rows.len(), 1);
         assert!(s.work().picked.is_none() && s.work().notice.is_none());
@@ -2751,7 +2751,7 @@ text = "うう"
         s.app.work.as_mut().unwrap().take_images(&s.ctx, &[work.0.join("assets/cut.png")]);
         s.reread(1);
         assert!(s.work().told.is_none());
-        s.push("絵を外す");
+        s.push("画像を解除");
         s.reread(1);
         assert_eq!(read(&work, 1).panels[0].image, None);
     }
@@ -2791,8 +2791,8 @@ text = "うう"
         let after = sheet(&s).cutout_rect("p2").unwrap();
         assert!((after[0] - before[0] - 12.0).abs() < 1.0 && (after[1] - before[1] + 9.0).abs() < 1.0, "{after:?}");
         s.send(vec![]);
-        assert!(s.find("人物の高さ").is_some() && s.work().notice.is_none());
-        s.push("人物を外す");
+        assert!(s.find("高さ").is_some() && s.work().notice.is_none());
+        s.push("解除");
         s.reread(1);
         assert_eq!(cutout(), None);
     }
@@ -2811,7 +2811,7 @@ text = "うう"
         let pos = s.at(spot);
         s.click_with(pos, PointerButton::Secondary);
         assert_eq!(s.work().picked, Some((1, "p2".into())));
-        s.push("ここにフキダシを足す");
+        s.push("ここにフキダシを追加");
         s.added();
         let added = read(&work, 1).balloons.into_iter().find(|b| b.id == "b4").unwrap();
         assert!(
@@ -2821,7 +2821,7 @@ text = "うう"
         // フキダシの上では、フキダシのメニューになる
         let pos = s.at(s.center("p2/b4"));
         s.click_with(pos, PointerButton::Secondary);
-        s.push("このフキダシを消す");
+        s.push("このフキダシを削除");
         s.reread(1);
         assert!(read(&work, 1).balloons.iter().all(|b| b.id != "b4"));
     }
@@ -2848,9 +2848,9 @@ text = "うう"
         assert!(shown(&s));
         s.push("検査結果");
         s.send(vec![]);
-        assert!(!shown(&s) && s.find("全ページで エラー 0件、注意 1件").is_some());
+        assert!(!shown(&s) && s.find("全ページ：エラー 0件、警告 1件").is_some());
         // 一覧の件数を押すと、開いて見せる
-        s.push("注意 1件");
+        s.push("警告 1件");
         s.send(vec![]);
         assert!(shown(&s));
     }
@@ -2875,7 +2875,7 @@ text = "うう"
         assert_eq!((s.work().selected, s.work().pages.len()), (2, 2));
         for pages in [3, 3, 2] {
             s.until(|a| a.work.as_ref().unwrap().order.undo.is_some());
-            s.push("並びを戻す");
+            s.push("構成を戻す");
             s.reread_all();
             assert_eq!(s.work().pages.len(), pages);
         }
@@ -2891,11 +2891,11 @@ text = "うう"
         let mut s = Screen::new(&work);
         let count = page(&s.app, 2).count(Severity::Warning);
         assert_eq!(count, 2);
-        s.push("注意 2件");
+        s.push("警告 2件");
         assert_eq!(s.work().selected, 2);
         assert_eq!(s.work().picked.as_ref().unwrap().1, page(&s.app, 2).diagnostics[0].target);
         s.send(vec![]);
-        assert!(s.find("全ページで エラー 0件、注意 2件").is_some());
+        assert!(s.find("全ページ：エラー 0件、警告 2件").is_some());
     }
 
     #[test]
@@ -2906,7 +2906,7 @@ text = "うう"
         let working = komagumi_core::activity::start(&work.0, "原稿を編集する", Some(2), false);
         s.until(|a| a.work.as_ref().unwrap().activity.is_some());
         s.send(vec![]);
-        assert!(s.find("AIが操作中：原稿を編集する（2ページ）").is_some() && s.find("AI").is_some());
+        assert!(s.find("AI操作中：原稿を編集する（2ページ）").is_some() && s.find("AI").is_some());
         drop(working);
     }
 
@@ -2941,11 +2941,11 @@ text = "うう"
         ai_edits(&mut s, &work, 2);
         assert_eq!(s.work().selected, 2);
         // 切ってあれば移らない
-        s.push("AIを追う");
+        s.push("AIに追従");
         ai_edits(&mut s, &work, 1);
         assert_eq!(s.work().selected, 2);
         // 付け直すと、そのとき直しているページへ移る
-        s.push("AIを追う");
+        s.push("AIに追従");
         s.send(vec![]);
         assert_eq!(s.work().selected, 1);
     }
@@ -2982,7 +2982,7 @@ text = "うう"
         let work = testing::Work::new("english");
         work.write(BOOK_FILE, "schema = 1\ntitle = \"Trial\"\nlanguage = \"en\"\n");
         let mut s = Screen::new(&work);
-        s.push("題名");
+        s.push("タイトル");
         s.added();
         let written = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
         assert!(written().contains("text = \"Title\""), "{}", written());
@@ -3000,7 +3000,7 @@ text = "うう"
     fn title_is_added_and_turned_sideways() {
         let work = testing::Work::new("title");
         let mut s = Screen::new(&work);
-        s.push("題名");
+        s.push("タイトル");
         s.added();
         assert_eq!(s.editing().id, "t1");
         let title = |work: &testing::Work| read(work, 1).balloons.into_iter().find(|b| b.id == "t1").unwrap();
@@ -3028,19 +3028,19 @@ text = "うう"
     fn new_work_is_made_and_opened() {
         let work = testing::Work::new("new");
         let mut s = Screen::new(&work);
-        s.push("新しい作品…");
+        s.push("新規作成…");
         s.app.making.as_mut().unwrap().place = work.0.clone();
         s.send(vec![]);
-        s.push("作る");
+        s.push("作成");
         assert!(s.app.making.as_ref().unwrap().problem.is_some(), "名前がない");
         s.send(vec![]);
-        let field = s.find("作品の名前").unwrap();
+        let field = s.find("作品名").unwrap();
         s.click(field.center() + vec2(0.0, 22.0));
         s.write("雨の日");
         // 後ろの作品には触れない
         s.key_with(Key::Z, Modifiers::COMMAND);
         s.write("雨の日");
-        s.push("作る");
+        s.push("作成");
         assert!(s.app.making.is_none());
         s.until(App::ready);
         assert_eq!(s.work().book.as_ref().unwrap().title, "雨の日");
@@ -3120,7 +3120,7 @@ text = "うう"
             [(l + r) / 2.0, (t + b) / 2.0]
         };
         let b1 = center(&s, "b1");
-        s.push("このページの編集をロックする");
+        s.push("このページをロック");
         s.reread(1);
         assert!(file(1).contains("locked = true"));
         let locked = file(1);
@@ -3144,12 +3144,12 @@ text = "うう"
         w.open_lines(&ctx);
         w.lines.as_mut().unwrap().set_words("おはよう", "こんばんは");
         s.send(vec![]);
-        s.push("1か所を全部置き換える");
+        s.push("1か所をすべて置換");
         s.reread(2);
         assert!(file(1).contains("おはよう") && file(2).contains("こんばんは"));
         s.push("閉じる");
         // 外すと、元どおりになって、また直せる
-        s.push("ロックを外す");
+        s.push("ロックを解除");
         s.reread(1);
         assert_eq!(file(1), before);
         s.click(s.at(b1));
@@ -3270,7 +3270,7 @@ text = "うう"
         let mut s = Screen::new(&work);
         for target in ["p1/b1", "p2/b2"] {
             s.edit(1, target);
-            assert!(s.find("文字の倍率").is_some() && s.work().moving.is_none(), "{target}");
+            assert!(s.find("文字倍率").is_some() && s.work().moving.is_none(), "{target}");
         }
         let ctx = s.ctx.clone();
         assert!(s.app.work.as_mut().unwrap().leave(&ctx));
@@ -3298,7 +3298,7 @@ text = "うう"
         s.click(pos);
         s.send(vec![]);
         assert_eq!((s.work().place(), border(&s).gap), (Some(place.clone()), 6.0));
-        assert!(s.find("段の境界").is_some() && s.find("角度").is_some() && s.find("空白").is_some());
+        assert!(s.find("段の境界").is_some() && s.find("傾き").is_some() && s.find("間隔").is_some());
         // 端をつかむと傾く
         s.drag(border(&s).line[0], [0.0, 5.0]);
         s.reread(1);
@@ -3322,7 +3322,7 @@ text = "うう"
         assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::CHANGED)));
         s.reread(1);
         // 押すだけで元に戻せる
-        for name in ["まっすぐにする", "いつもの空白（6mm）に戻す"] {
+        for name in ["水平・垂直に戻す", "既定の間隔（6mm）に戻す"] {
             s.push(name);
             s.reread(1);
             s.send(vec![]);
@@ -3395,9 +3395,9 @@ text = "うう"
         let book = || std::fs::read_to_string(work.0.join(BOOK_FILE)).unwrap();
         let first = book();
         s.edit(1, "p1/b1");
-        s.push("作品の設定");
+        s.push("作品設定");
         assert!(s.work().settings.is_some() && s.work().editing.is_none());
-        s.push("B5（雑誌、同人誌）");
+        s.push("B5（雑誌・同人誌）");
         s.push("A5");
         s.reread_all();
         assert!(book().contains("size = [148, 210]"), "{}", book());
@@ -3447,11 +3447,11 @@ text = "うう"
         let work = testing::Work::new("authors");
         let mut s = Screen::new(&work);
         let read = |name: &str| std::fs::read_to_string(work.0.join(name)).unwrap();
-        s.push("作品の設定");
+        s.push("作品設定");
         s.send(vec![]);
-        s.push("名前、名前");
+        s.push("原作者、作画者");
         s.write("原作の人、作画の人");
-        s.push("作品の設定");
+        s.push("作品設定");
         s.reread_all();
         assert!(read(BOOK_FILE).contains("authors = [\"原作の人\", \"作画の人\"]"), "{}", read(BOOK_FILE));
 
@@ -3476,23 +3476,23 @@ text = "うう"
         };
         s.app.set_up(&s.ctx, "styles.normal");
         s.send(vec![]);
-        s.push("新しく作る");
+        s.push("新規作成");
         s.send(vec![]);
         s.send(vec![]);
         s.write("大声");
-        s.push("作る");
+        s.push("作成");
         s.reread_all();
         assert_eq!(style(&s, "大声").map(|s| (s.font, s.size)), Some(("antique".into(), 20.0)));
         // 作ったものが選ばれ、続けて直せる
         s.send(vec![]);
-        s.push("アンチック体（ふつうのセリフ）");
-        s.push("太いゴシック体（叫び、題名）");
+        s.push("アンチック体（通常のセリフ）");
+        s.push("太ゴシック体（叫び・タイトル）");
         s.reread_all();
         assert_eq!(
             (style(&s, "大声").unwrap().font, style(&s, "normal").unwrap().font),
             ("gothic".into(), "antique".into())
         );
-        s.push("2色");
+        s.push("グラデーション");
         s.reread_all();
         assert!(matches!(style(&s, "大声").unwrap().color, komagumi_core::manuscript::TextColor::Gradient(_)));
         assert!(s.work().settings.as_ref().unwrap().drawn(), "見本が出ている");
@@ -3526,7 +3526,7 @@ text = "うう"
         let pencil = s.find(icons::PENCIL_SIMPLE).unwrap();
         s.click(pencil.center());
         s.send(vec![]);
-        assert!(s.find("文字のフチと影").is_some(), "{:?}", s.texts);
+        assert!(s.find("文字フチ・影").is_some(), "{:?}", s.texts);
     }
 
     #[test]
@@ -3543,7 +3543,7 @@ text = "うう"
             assert_eq!(s.work().picked, Some((1, "p1".into())));
         };
         pick(&mut s);
-        s.push("囲んで足す");
+        s.push("範囲をドラッグで追加");
         // 押しただけでは、選んだものも、囲む用意も変わらない
         s.click(s.at([l + 30.0, t + 30.0]));
         assert!(s.work().framing().is_some() && s.work().picked_id() == Some("p1"));
@@ -3584,7 +3584,7 @@ text = "うう"
         let shown = |t: &&(String, Rect)| t.0 == "少女" && t.1.expand(12.0).contains(corner);
         assert!(s.texts.iter().any(|t| shown(&t)), "{corner:?} {:?}", s.texts);
         s.edit(1, "p1/b1");
-        s.push("しっぽの相手：なし");
+        s.push("しっぽの対象：なし");
         s.push("少女");
         s.added();
         assert!(file(&work, 1).contains("tail_to = \"少女\""), "{}", file(&work, 1));
@@ -3616,7 +3616,7 @@ text = "うう"
         let mut s = Screen::new(&work);
         let ids = |s: &Screen| page(&s.app, 1).placed.as_ref().unwrap().0.order().collect::<Vec<_>>().join(" ");
         s.edit(1, "p2/b2");
-        s.push("先に読む");
+        s.push("前へ");
         s.added();
         assert_eq!(ids(&s), "b2 b1");
         // 何も選んでいなければ、ページの欄に一覧が出る。行をドラッグしても並べ替えられる
@@ -3636,7 +3636,7 @@ text = "うう"
         // 角をつかんで大きくする。自動の大きさに戻せる
         s.edit(1, "p1/b1");
         s.send(vec![]);
-        let left = s.find("大きさ").unwrap().left();
+        let left = s.find("サイズ").unwrap().left();
         let corner = s.work().size_knobs().unwrap()[2];
         s.drag(corner, [8.0, 6.0]);
         s.reread(1);
@@ -3644,12 +3644,12 @@ text = "うう"
         assert!((wide[0] - corner[0] - 8.0).abs() < 0.6 && (wide[1] - corner[1] - 6.0).abs() < 0.6, "{wide:?}");
         assert!(file(&work, 1).contains("size = ["));
         // ボタンが増えても、右の欄は広がらず、ページがずれない
-        assert_eq!(s.find("大きさ").unwrap().left(), left);
+        assert_eq!(s.find("サイズ").unwrap().left(), left);
         s.push("自動");
         s.added();
         assert!(!file(&work, 1).contains("size = ["));
         s.push("折り返し：自動");
-        s.push("しない");
+        s.push("折り返さない");
         s.added();
         assert!(file(&work, 1).contains("wrap = 0"));
 
@@ -3661,11 +3661,11 @@ text = "うう"
         s.send(vec![]);
         s.key_with(Key::A, Modifiers::COMMAND);
         s.write("挨拶");
-        s.push("変える");
+        s.push("変更");
         s.added();
         assert!(file(&work, 1).contains("id = \"挨拶\"") && s.editing().id == "挨拶");
         // 別のコマに入れると、読む順も後ろになる
-        s.push("入れる所：コマ p1");
+        s.push("配置先：コマ p1");
         s.push("コマ p2");
         s.added();
         assert!(file(&work, 1).contains("panel = \"p2\"") && !file(&work, 1).contains("panel = \"p1\""));
@@ -3682,7 +3682,7 @@ text = "うう"
         let work = testing::Work::new("shapes");
         let mut s = Screen::new(&work);
         s.push("コマ");
-        s.push("コマを重ねる");
+        s.push("重ねコマを追加");
         s.added();
         let points = |s: &Screen| s.work().outline().unwrap();
         assert_eq!((s.work().picked_id(), points(&s).len()), (Some("p3"), 4));
@@ -3696,10 +3696,10 @@ text = "うう"
         s.reread(1);
         assert_eq!(points(&s).len(), 5);
         s.send(vec![]);
-        s.push("一番奥へ");
+        s.push("最背面へ");
         s.added();
         assert!(page(&s.app, 1).placed.as_ref().unwrap().1.panels[0].id == "p3");
-        s.push("段組みに戻す");
+        s.push("通常の段組みに戻す");
         s.added();
         assert!(!file(&work, 1).contains("polygon") && file(&work, 1).contains("[\"p3\"]"), "{}", file(&work, 1));
 
@@ -3709,12 +3709,12 @@ text = "うう"
         s.send(vec![]);
         assert_eq!(s.work().picked_id(), Some("p1"));
         let old = page(&s.app, 1).rect_of("p1").unwrap();
-        let heading = s.find("隣のコマと入れ替える").unwrap().bottom();
+        let heading = s.find("隣のコマと入れ替え").unwrap().bottom();
         let left = s.texts.iter().find(|t| t.0 == "左" && t.1.top() > heading).unwrap().1.center();
         s.click(left);
         s.added();
         assert!(page(&s.app, 1).rect_of("p1").unwrap()[0] < old[0] - 20.0);
-        s.push("角を動かせる形にする");
+        s.push("自由変形（多角形）に変換");
         s.added();
         assert_eq!(file(&work, 1).matches("polygon").count(), 3);
         assert!(s.work().outline().is_some() && !page(&s.app, 1).stale);
@@ -3726,7 +3726,7 @@ text = "うう"
         let mut s = Screen::new(&work);
         s.send(vec![]);
         // 空きを、数を打って決める
-        let label = s.find("コマの上の空き").unwrap();
+        let label = s.find("上部空き（ヘッダー）").unwrap();
         let value = s.texts.iter().find(|t| t.0 == "0" && (t.1.center().y - label.center().y).abs() < 6.0);
         s.click(value.unwrap().1.center());
         s.key_with(Key::A, Modifiers::COMMAND);
@@ -3734,7 +3734,7 @@ text = "うう"
         s.key(Key::Enter);
         s.added();
         assert!(file(&work, 1).contains("top = 20"), "{}", file(&work, 1));
-        s.push("別の色にする");
+        s.push("個別設定");
         s.added();
         assert!(file(&work, 1).contains("background_color = \"#ffffff\""));
         // 番号を入れる作品では、ページごとに消せる
@@ -3743,13 +3743,13 @@ text = "うう"
             a.work.as_ref().unwrap().book.as_ref().unwrap().setting.as_ref().unwrap().book.page.page_number.is_some()
         });
         s.reread_all();
-        s.push("このページにページ番号を入れる");
+        s.push("このページにページ番号を表示");
         s.added();
         assert!(file(&work, 1).contains("page_number = false"));
         // 重ねて見る表示は、ファイルを変えない
         let before = file(&work, 1);
-        s.push("重ねて見る");
-        for name in ["ID", "目盛り", "読む順の番号"] {
+        s.push("ガイド");
+        for name in ["ID・保護領域", "グリッド", "読む順"] {
             s.push(name);
         }
         s.until(|a| a.work.as_ref().unwrap().worker.updates().count() == 0);
@@ -3773,7 +3773,7 @@ text = "うう"
         s.push(icons::CLOCK_COUNTER_CLOCKWISE);
         s.send(vec![]);
         s.send(vec![]);
-        let rows: Vec<_> = s.texts.iter().filter(|t| t.0 == "この版にする").map(|t| t.1).collect();
+        let rows: Vec<_> = s.texts.iter().filter(|t| t.0 == "この版へ戻す").map(|t| t.1).collect();
         assert_eq!(rows.len(), 4, "{:?}", s.texts);
         // 新しい順なので、最後が初めの原稿
         s.click(rows[3].center());
@@ -3785,10 +3785,10 @@ text = "うう"
         s.click(rows[1].center());
         s.reread(1);
         assert!(file(&work, 1).contains("二"), "{}", file(&work, 1));
-        s.push("ページの並び");
-        s.push("全部");
+        s.push("ページ構成");
+        s.push("すべて");
         s.send(vec![]);
-        assert!(s.find("編集の履歴").is_some());
+        assert!(s.find("編集履歴").is_some());
         s.push(icons::CLOCK_COUNTER_CLOCKWISE);
         assert!(s.work().past.is_none());
     }
@@ -3797,7 +3797,7 @@ text = "うう"
     fn a_page_is_written_by_hand_and_copied() {
         let work = testing::Work::new("source");
         let mut s = Screen::new(&work);
-        s.push("原稿を直接書く…");
+        s.push("原稿（TOML）を編集…");
         s.send(vec![]);
         // 読めない原稿は保存できない
         s.app.work.as_mut().unwrap().source.as_mut().unwrap().set_text("schema = ");
@@ -3816,13 +3816,13 @@ text = "うう"
         s.send(vec![]);
         s.send(vec![]);
         assert!(file(&work, 1).contains("AI"));
-        s.push("自分の原稿で上書きする");
+        s.push("自分の編集で上書き保存");
         s.reread_all();
         assert!(s.work().source.is_none() && file(&work, 1) == mine);
         // 書いた原稿を、次のページとして足す
-        s.push("原稿を直接書く…");
+        s.push("原稿（TOML）を編集…");
         s.send(vec![]);
-        s.push("次のページとして足す");
+        s.push("次ページとして追加");
         s.reread_all();
         assert_eq!((s.work().selected, s.app.work.as_ref().unwrap().pages.len()), (2, 3));
         assert_eq!((file(&work, 2), file(&work, 3)), (mine.clone(), PAGE.to_owned()));
@@ -3835,7 +3835,7 @@ text = "うう"
         let mut s = Screen::new(&work);
         s.push(icons::SQUARES_FOUR);
         s.send(vec![]);
-        s.push("画像に残す");
+        s.push("画像として保存");
         s.until(|_| work.0.join("out/overview.png").exists());
         s.until(|a| a.work.as_ref().unwrap().spread.as_ref().is_some_and(spread::Spread::kept));
         s.send(vec![]);
@@ -3874,13 +3874,13 @@ text = "うう"
         s.app.pick(&s.ctx, 1, "fonts/antique");
         s.send(vec![]);
         s.send(vec![]);
-        s.push("今のフォントで記録し直す");
+        s.push("現在のフォントで記録を更新");
         s.reread_all();
         assert!(!changed(&s));
 
         s.push(icons::ARROWS_DOWN_UP);
         s.send(vec![]);
-        s.push("3ページの位置へ");
+        s.push("3ページ目へ");
         s.reread_all();
         assert!(s.work().selected == 3 && file(&work, 2).contains("三") && file(&work, 3) == PAGE);
     }
@@ -3893,7 +3893,7 @@ text = "うう"
         let before = rows();
         let [l, t, r, b] = page(&s.app, 1).rect_of("p1").unwrap();
         let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
-        s.push("切る");
+        s.push("分割");
         s.send(vec![]);
         assert!(s.work().cutting.is_some());
         // 引いている間は、保存しない
@@ -3933,7 +3933,7 @@ text = "うう"
     fn a_template_keeps_what_is_in_the_panels() {
         let work = testing::Work::new("template");
         let mut s = Screen::new(&work);
-        s.push("コマ割りのひな形…");
+        s.push("コマ割りテンプレート…");
         (0..3).for_each(|_| s.send(vec![]));
         // 2つのコマにセリフがあるので、1コマにはできない。2コマの最初のものを選ぶ
         let heading = s.find("2コマ").unwrap();
@@ -3997,7 +3997,7 @@ text = "うう"
         s.click_with(there, PointerButton::Secondary);
         s.send(vec![]);
         assert_eq!((s.work().selected, s.work().picked_id()), (3, Some("c")));
-        assert!(s.find("ここにフキダシを足す").is_some());
+        assert!(s.find("ここにフキダシを追加").is_some());
         s.key(Key::Escape);
         // めくると、次と前の見開きへ移る
         assert_eq!((s.work().next_page(-1), s.work().next_page(1)), (Some(1), None));
@@ -4014,7 +4014,7 @@ text = "うう"
         s.app.work.as_mut().unwrap().pair(true);
         s.key(Key::ArrowDown);
         s.send(vec![]);
-        s.push("切る");
+        s.push("分割");
         let by = s.work().beside().unwrap().1;
         s.drag([by + 2.0, 100.0], [178.0, 0.0]);
         s.reread(3);
@@ -4028,15 +4028,15 @@ text = "うう"
         let file = |n: u32| std::fs::read_to_string(work.0.join(format!("pages/00{n}.toml"))).unwrap();
         let mut s = Screen::new(&work);
         s.app.pick(&s.ctx.clone(), 2, "p1");
-        s.push("向かいのページへ続ける");
+        s.push("見開きで連結");
         s.added();
         s.reread(2);
         // 書き換えたページへ移るので、すぐに元へ戻せる
         assert_eq!((s.work().selected, s.work().picked_id(), s.work().paired), (3, Some("c"), true));
         assert!(file(3).contains("continues = \"p1\""), "{}", file(3));
         assert!(s.work().told.as_ref().is_some_and(|t| t.contains("3ページの c")), "{:?}", s.work().notice);
-        assert!(s.find("2ページの p1 の絵の続きです").is_some());
-        assert!(s.find("絵を選ぶ…").is_none());
+        assert!(s.find("2ページの p1 から見開き連結中").is_some());
+        assert!(s.find("画像を選択…").is_none());
         let joined = file(3);
         s.key_with(Key::Z, Modifiers::COMMAND);
         s.reread(3);
@@ -4048,7 +4048,7 @@ text = "うう"
         s.until(|a| page(a, 2).placed.as_ref().unwrap().0.joint("p1").is_some());
 
         // 絵のあるコマの名前を変えると、続きのほうも付いてくる
-        s.push("絵のあるコマを選ぶ");
+        s.push("連結元のコマを選択");
         assert_eq!((s.work().selected, s.work().picked_id()), (2, Some("p1")));
         s.app.work.as_mut().unwrap().act(&s.ctx.clone(), Act::Rename("p1".into(), "sky".into()));
         s.added();
@@ -4059,7 +4059,7 @@ text = "うう"
 
         // 絵のあるほうからもやめられる
         s.app.pick(&s.ctx.clone(), 2, "sky");
-        s.push("続けるのをやめる");
+        s.push("見開き連結を解除");
         s.reread(3);
         assert!(!file(3).contains("continues") && file(2).contains("a.png"));
         assert_eq!((s.work().selected, s.work().picked_id()), (3, Some("c")));
@@ -4077,7 +4077,7 @@ text = "うう"
         let work = testing::Work::new("lines");
         let file = |n: u32| std::fs::read_to_string(work.0.join(format!("pages/00{n}.toml"))).unwrap();
         let mut s = Screen::new(&work);
-        s.push("セリフの一覧");
+        s.push("セリフ一覧");
         s.send(vec![]);
         assert!(s.find("1ページ").is_some() && s.texts.iter().filter(|t| t.0 == "こんにちは").count() == 2);
         // 欄の中で書いて、外を押すと保存する
@@ -4086,7 +4086,7 @@ text = "うう"
         s.write("！");
         s.send(vec![]);
         assert!(!file(1).contains("おはよう！"));
-        s.click(s.find("セリフの一覧").unwrap().center());
+        s.click(s.find("セリフ一覧").unwrap().center());
         s.reread(1);
         assert!(file(1).contains("おはよう！") && !file(2).contains("おはよう！"));
 
@@ -4099,17 +4099,17 @@ text = "うう"
         let before = [file(1), file(2)];
         words(&mut s, "おはよう", "やあ");
         assert!(s.find("こんにちは").is_none());
-        s.click(s.find("2か所を全部置き換える").unwrap().center());
+        s.click(s.find("2か所をすべて置換").unwrap().center());
         s.reread_all();
         assert!(file(1).contains("やあ！") && file(2).contains("やあ\""));
         words(&mut s, "", "");
-        assert!(s.find("「おはよう」を2か所、「やあ」に置き換えました").is_some(), "{:?}", s.texts);
+        assert!(s.find("「おはよう」2か所を「やあ」に置換しました").is_some(), "{:?}", s.texts);
         s.click(s.find("まとめて元に戻す").unwrap().center());
         s.reread_all();
         assert_eq!([file(1), file(2)], before);
         // 1つだけ置き換える
         words(&mut s, "こんにちは", "では");
-        s.click(s.find("置き換える").unwrap().center());
+        s.click(s.find("置換").unwrap().center());
         s.reread_all();
         assert!(file(1).contains("では") && file(2) == before[1]);
 
@@ -4121,7 +4121,7 @@ text = "うう"
         work.write("pages/002.toml", &before[1].replace("おはよう", "やっほー"));
         s.until(|a| a.work.as_ref().unwrap().lines.as_ref().unwrap().drafts_in_trouble());
         s.send(vec![]);
-        s.click(s.find("自分の文で上書き").unwrap().center());
+        s.click(s.find("自分の編集で上書き").unwrap().center());
         s.reread_all();
         assert!(file(2).contains("おはようございます"), "{}", file(2));
 
@@ -4141,19 +4141,19 @@ text = "うう"
         let mut s = Screen::new(&work);
         s.key_with(Key::F, Modifiers::COMMAND);
         s.send(vec![]);
-        s.click(s.find("台本を流し込む…").unwrap().center());
+        s.click(s.find("台本流し込み…").unwrap().center());
         let text = "2ページ\n1コマ目\n太郎「来たよ」\n歩いてくる\n3ページ\n1コマ目\n「ひとつ」\n4コマ目\nN「おわり」";
         s.app.work.as_mut().unwrap().lines.as_mut().unwrap().pour.as_mut().unwrap().set_text(text);
         // 窓の大きさが決まるまで待つ
         (0..4).for_each(|_| s.send(vec![]));
         // 足りないページは、コマの数に合わせて足せる
-        assert!(s.find("台本のページが、1ページ足りません").is_some() && s.find("歩いてくる").is_some());
-        s.click(s.find("足りないページを足す").unwrap().center());
+        assert!(s.find("ページが1ページ不足しています").is_some() && s.find("歩いてくる").is_some());
+        s.click(s.find("不足ページを追加").unwrap().center());
         s.until(|a| a.work.as_ref().unwrap().pages.get(&3).is_some_and(|p| p.placed.is_some()));
         s.reread_all();
         s.send(vec![]);
         let before = file(2);
-        s.click(s.find("3個のセリフを流し込む").unwrap().center());
+        s.click(s.find("3件のセリフを流し込む").unwrap().center());
         s.reread_all();
         assert_eq!(s.texts_of(2), ["おはよう", "来たよ", "こんにちは"]);
         assert_eq!(s.texts_of(3), ["ひとつ", "おわり"]);
@@ -4173,8 +4173,8 @@ text = "うう"
         let before = japanese(1);
         let mut s = Screen::new(&work);
         assert!(s.find("英語版").is_none(), "作るまでは、切り替えを出さない");
-        s.push("作品の設定");
-        s.push("英語版を作る");
+        s.push("作品設定");
+        s.push("英語版を作成");
         s.reread_all();
         assert!(book().contains("[en]") && s.work().edition == Some(Language::En));
         // 題名を書いて、ほかの所を押すと保存する。初めは日本語の題名を薄く出しておく
@@ -4212,7 +4212,7 @@ text = "うう"
         assert_eq!(file(&work, 1), source);
         // コマを選ぶと、日本語に切り替えて直せる
         s.app.work.as_mut().unwrap().pick(&s.ctx, Some("p1".into()));
-        s.push("日本語に切り替えて直す");
+        s.push("日本語版に切り替えて編集");
         s.reread_all();
         assert_eq!((s.work().edition, s.work().picked_id()), (None, Some("p1")));
         assert_eq!(s.texts_of(1), ["おはよう", "こんにちは"]);
@@ -4226,13 +4226,13 @@ text = "うう"
         s.push("英語版");
         s.reread_all();
         s.edit(1, "p1/b1");
-        s.push("英語版から消す");
+        s.push("英語版から削除");
         s.reread(1);
         assert!(file(&work, 1).contains("only = \"ja\""), "{}", file(&work, 1));
         assert_eq!(page(&s.app, 1).marks.iter().filter(|m| m.balloon().is_some()).count(), 1);
         // 消したものは、一覧から戻せる
         s.send(vec![]);
-        s.push("両方に出す");
+        s.push("両方に表示");
         s.reread(1);
         assert_eq!(file(&work, 1), PAGE);
 
@@ -4245,7 +4245,7 @@ text = "うう"
         s.push("日本語");
         s.reread_all();
         assert!(!page(&s.app, 1).marks.iter().any(|m| m.balloon() == Some(&id)));
-        s.push("両方に出す");
+        s.push("両方に表示");
         s.reread(1);
         assert!(page(&s.app, 1).marks.iter().any(|m| m.balloon() == Some(&id)));
         assert!(!file(&work, 1).contains("only") && file(&work, 1).contains("en = { text ="), "{}", file(&work, 1));
@@ -4260,25 +4260,25 @@ text = "うう"
         s.reread_all();
         s.key_with(Key::F, Modifiers::COMMAND);
         (0..3).for_each(|_| s.send(vec![]));
-        assert!(s.find("訳したセリフ 0/4").is_some() && s.find("おはよう").is_some(), "{:?}", s.texts);
+        assert!(s.find("翻訳済み 0/4").is_some() && s.find("おはよう").is_some(), "{:?}", s.texts);
         // もとのセリフのすぐ下の欄に書く
         let original = s.find("おはよう").unwrap();
         s.click(original.left_bottom() + vec2(20.0, 16.0));
         s.write("Hello");
-        s.click(s.find("セリフの一覧").unwrap().center());
+        s.click(s.find("セリフ一覧").unwrap().center());
         s.reread_all();
         (0..3).for_each(|_| s.send(vec![]));
-        assert!(s.find("訳したセリフ 1/4").is_some(), "{:?}", s.texts);
+        assert!(s.find("翻訳済み 1/4").is_some(), "{:?}", s.texts);
         assert!(file(&work, 1).contains("en = { text = \"Hello\" }"), "{}", file(&work, 1));
-        s.click(s.find("まだ訳していないものだけを出す").unwrap().center());
+        s.click(s.find("未翻訳のみ表示").unwrap().center());
         (0..3).for_each(|_| s.send(vec![]));
         assert!(s.find("Hello").is_none());
         // 台本を流し込むと、訳していないものに入る
-        s.click(s.find("台本を流し込む…").unwrap().center());
+        s.click(s.find("台本流し込み…").unwrap().center());
         let text = "PAGE ONE\nPanel 2\nMIA: Good evening!";
         s.app.work.as_mut().unwrap().lines.as_mut().unwrap().pour.as_mut().unwrap().set_text(text);
         (0..4).for_each(|_| s.send(vec![]));
-        s.click(s.find("1個のセリフを流し込む").unwrap().center());
+        s.click(s.find("1件のセリフを流し込む").unwrap().center());
         s.reread_all();
         assert_eq!(s.texts_of(1), ["Hello", "Good evening!"]);
         assert!(file(&work, 1).contains("こんにちは"), "{}", file(&work, 1));
@@ -4293,13 +4293,13 @@ text = "うう"
         let mut s = Screen::new(&work);
         s.push("英語版");
         s.reread_all();
-        s.push("作品の設定");
-        s.push("書体");
+        s.push("作品設定");
+        s.push("スタイル");
         s.until(|a| a.work.as_ref().unwrap().settings.as_ref().unwrap().drawn());
-        s.push("全部大文字にする");
+        s.push("すべて大文字");
         s.reread_all();
         assert!(book().contains("[en.styles.normal]\nuppercase = false"), "{}", book());
-        s.push("自動で決めた値に戻す");
+        s.push("自動算出に戻す");
         s.reread_all();
         assert!(!book().contains("uppercase"), "{}", book());
         assert!(book().contains(&first[first.find("[styles.normal]").unwrap()..]), "{}", book());
@@ -4332,13 +4332,13 @@ text = "うう"
         s.reread(1);
         s.until(|a| page(a, 1).placed.as_ref().unwrap().1.balloons[0].style == "loud");
         s.send(vec![]);
-        s.push("書体：loud（形に合わせて）");
+        s.push("スタイル：loud（自動）");
         s.push("normal");
         s.reread(1);
         let written = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
         assert!(written().contains("style = \"normal\""));
-        s.push("書体：normal");
-        s.push("形に合わせる（loud）");
+        s.push("スタイル：normal");
+        s.push("形に応じて自動（loud）");
         s.reread(1);
         assert!(!written().contains("style ="));
     }

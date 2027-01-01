@@ -190,9 +190,9 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("lines")).show(ctx, |ui| {
             ui.set_width((screen.x - 80.0).min(860.0));
             ui.horizontal(|ui| {
-                ui.label(RichText::new("セリフの一覧").strong().size(18.0));
-                let about = "書いてある台本を貼り付けて、フキダシに順に入れます";
-                if button(ui, icons::ARTICLE, "台本を流し込む…").on_hover_text(about).clicked() {
+                ui.label(RichText::new("セリフ一覧").strong().size(18.0));
+                let about = "台本テキストを貼り付けて、フキダシにまとめて流し込みます";
+                if button(ui, icons::ARTICLE, "台本流し込み…").on_hover_text(about).clicked() {
                     lines.pour = Some(Pour::default());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -212,19 +212,19 @@ impl Work {
                     }
                     field
                 };
-                let about = "ふりがなと改行は無視して探します。ふりがなの付いた言葉は、読みごと置き換わります";
-                let first = field(ui, "find", &mut lines.find, "探す言葉").on_hover_text(about);
+                let about = "ルビと改行を無視して検索します（ルビ付きの語句はルビごと置換されます）";
+                let first = field(ui, "find", &mut lines.find, "検索").on_hover_text(about);
                 if !std::mem::replace(&mut lines.ready, true) {
                     first.request_focus();
                 }
                 ui.label("→");
-                field(ui, "to", &mut lines.to, "置き換える言葉");
+                field(ui, "to", &mut lines.to, "置換後");
                 if !lines.find.is_empty() {
                     let count: usize =
                         rows.iter().filter(|r| !r.locked).map(|r| find(&r.text, &lines.find).len()).sum();
-                    let all = egui::Button::new((icon(icons::SWAP), format!("{count}か所を全部置き換える")));
+                    let all = egui::Button::new((icon(icons::SWAP), format!("{count}か所をすべて置換")));
                     let able = count > 0 && ready && lines.find != lines.to;
-                    let about = "全部のページをまとめて書き換えます。あとで、まとめて元に戻せます";
+                    let about = "全ページを一括置換します（直後ならまとめて元に戻せます）";
                     if ui.add_enabled(able, all).on_hover_text(about).clicked() {
                         chosen = Some(Do::SwapAll);
                     }
@@ -232,8 +232,8 @@ impl Work {
             });
             if let Some([done, all]) = translated {
                 ui.horizontal(|ui| {
-                    ui.label(format!("訳したセリフ {done}/{all}"));
-                    ui.checkbox(&mut lines.rest, "まだ訳していないものだけを出す");
+                    ui.label(format!("翻訳済み {done}/{all}"));
+                    ui.checkbox(&mut lines.rest, "未翻訳のみ表示");
                 });
             }
             if let Some(batch) = &self.batch {
@@ -241,7 +241,8 @@ impl Work {
                     ui.label(icon(icons::CHECK_CIRCLE).color(DONE));
                     ui.colored_label(DONE, &batch.what);
                     let back = button(ui, icons::ARROW_U_UP_LEFT, "まとめて元に戻す");
-                    if back.on_hover_text("そのあとで変えたページは、そのまま残します").clicked() {
+                    if back.on_hover_text("一括処理の後に個別編集されたページはスキップします").clicked()
+                    {
                         chosen = Some(Do::Back);
                     }
                 });
@@ -250,16 +251,16 @@ impl Work {
                 ui.colored_label(ERROR, notice);
             }
             if lines.leaving {
-                ui.colored_label(ERROR, "保存できていないセリフがあります。もう一度閉じると、書きかけを捨てます");
+                ui.colored_label(ERROR, "未保存のセリフがあります。もう一度閉じると変更を破棄します");
             }
             ui.separator();
             if rows.is_empty() {
                 ui.weak(if lines.find.is_empty() && lines.rest {
-                    "全部訳してあります"
+                    "すべて翻訳済みです"
                 } else if lines.find.is_empty() {
-                    "まだセリフがありません"
+                    "セリフがありません"
                 } else {
-                    "この言葉を含むセリフはありません"
+                    "一致するセリフが見つかりません"
                 });
             }
             // お知らせが出ても、窓の大きさを変えない
@@ -283,11 +284,14 @@ impl Work {
                             if page[0].locked {
                                 ui.horizontal(|ui| {
                                     ui.label(icon(icons::LOCK).color(PICKED));
-                                    ui.weak("編集ロック中なので、読むだけです。置き換えもしません");
+                                    ui.weak("編集ロック中のため閲覧のみ可能です（一括置換の対象外）");
                                 });
                             }
                             if state.stale {
-                                ui.colored_label(ERROR, "原稿を読めないので、前の内容です。直すと書き換えられます");
+                                ui.colored_label(
+                                    ERROR,
+                                    "原稿を読み込めないため前回の内容を表示しています。エラーを修正すると編集できます",
+                                );
                             }
                             for row in page {
                                 ui.horizontal_top(|ui| {
@@ -296,7 +300,7 @@ impl Work {
                                         let name = egui::Button::new(&row.id).frame(false);
                                         let name = ui.add(name).on_hover_cursor(CursorIcon::PointingHand);
                                         ui.label(RichText::new(&row.about).weak().size(11.0));
-                                        name.on_hover_text("押すと、このフキダシをページの上で選びます")
+                                        name.on_hover_text("クリックしてページ上でこのフキダシを選択します")
                                     });
                                     if name.inner.clicked() {
                                         chosen = Some(Do::Go(row.page, row.target.clone()));
@@ -346,9 +350,8 @@ impl Work {
                                         }
                                     });
                                     if hit {
-                                        let swap = ui.add_enabled(ready, egui::Button::new("置き換える"));
-                                        if swap.on_hover_text("このセリフの中だけを置き換えます").clicked()
-                                        {
+                                        let swap = ui.add_enabled(ready, egui::Button::new("置換"));
+                                        if swap.on_hover_text("このセリフ内のみ置換します").clicked() {
                                             let now = lines.drafts.get(&key).map_or(&row.text, |d| &d.text).clone();
                                             chosen = Some(Do::Swap(row.page, row.id.clone(), now));
                                         }
@@ -360,7 +363,7 @@ impl Work {
                     });
                     ui.separator();
                 }
-                ui.weak("欄の外を押すと、自動で保存します。1つの欄が、1つのフキダシです");
+                ui.weak("入力欄の外をクリックすると自動保存されます（1欄＝1フキダシ）");
             });
         });
         let closing = shown.should_close() && !shown.backdrop_response.clicked() && !ime.converting();
@@ -431,8 +434,8 @@ impl Work {
                 break;
             }
         }
-        let to = if to.is_empty() { "消しました".into() } else { format!("「{to}」に置き換えました") };
-        self.batched(format!("「{query}」を{count}か所、{to}"), done);
+        let to = if to.is_empty() { "削除しました".into() } else { format!("「{to}」に置換しました") };
+        self.batched(format!("「{query}」{count}か所を{to}"), done);
     }
 
     /// まとめて書き換えたことを覚える
@@ -463,7 +466,7 @@ impl Work {
         if !kept.is_empty() {
             let pages = kept.join("、");
             self.notice = Some(format!(
-                "{pages}ページは、そのあとで変わったので、戻していません。ページを開いて「元に戻す」を使ってください"
+                "{pages}ページはその後に変更されたためスキップしました。ページを開いて「元に戻す」から操作してください"
             ));
         }
     }

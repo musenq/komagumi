@@ -5,17 +5,17 @@ use komagumi_core::protect::set_locked;
 use super::*;
 use crate::look::section;
 
-pub(super) const LOCKED: &str = "このページは編集ロック中です。直すときは、ロックを外します";
-const ABOUT: &str = "仕上がったページを、誤って変えたり消したりしないようにします。AIも変えられなくなります";
+pub(super) const LOCKED: &str = "このページは編集ロック中です。編集するにはロックを解除してください";
+const ABOUT: &str = "完成済みページの誤編集や削除を防ぎます（AIによる変更もブロックされます）";
 
 /// 縮小したページの右下の鍵。押したら `true`
 pub(super) fn badge(ui: &mut egui::Ui, page: u32, thumb: Rect, locked: bool) -> bool {
     let size = egui::Vec2::splat(24.0);
     let place = Rect::from_min_size(thumb.max - size, size);
     let about = if locked {
-        "編集ロック中です。押すと外します".into()
+        "編集ロック中（クリックで解除）".into()
     } else {
-        format!("編集をロックします。{ABOUT}")
+        format!("編集をロック：{ABOUT}")
     };
     let response = ui.interact(place, egui::Id::unique(("lock", page)), egui::Sense::click());
     let (fill, color, code) = match (locked, response.hovered()) {
@@ -42,7 +42,7 @@ impl Work {
             self.notice = Some(if page == self.selected {
                 LOCKED.into()
             } else {
-                format!("{page}ページは編集ロック中なので、変えられません")
+                format!("{page}ページは編集ロック中のため変更できません")
             });
         }
         locked
@@ -84,10 +84,10 @@ impl Work {
             ui.label("編集ロック中");
         });
         ui.add_space(4.0);
-        ui.label("仕上がったページとして、変えたり消したりできないようにしてあります。AIも変えられません。");
-        ui.weak("書き出しと、ページの並べ替えはできます");
+        ui.label("完成済みページとして保護されており、編集・削除できません（AIによる変更もブロックされます）。");
+        ui.weak("書き出しやページの並べ替えは可能です");
         ui.add_space(6.0);
-        if ui.add(primary(icons::LOCK_OPEN, "ロックを外す")).clicked() {
+        if ui.add(primary(icons::LOCK_OPEN, "ロックを解除")).clicked() {
             self.lock(ui.ctx(), self.selected, false);
         }
     }
@@ -95,7 +95,7 @@ impl Work {
     /// ロックをかけるボタン
     pub(super) fn lock_form(&mut self, ui: &mut egui::Ui) {
         section(ui, icons::LOCK, "編集ロック");
-        if button(ui, icons::LOCK, "このページの編集をロックする").on_hover_text(ABOUT).clicked() {
+        if button(ui, icons::LOCK, "このページをロック").on_hover_text(ABOUT).clicked() {
             self.lock(ui.ctx(), self.selected, true);
         }
     }

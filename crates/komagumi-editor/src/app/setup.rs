@@ -16,27 +16,27 @@ use crate::look::{self, SHAPES, section, tool};
 use crate::setting::{self, Setting, style_target};
 
 const NORMAL: &str = "normal";
-const CAPITAL: &str = "英語のコミックの書き方です。原稿は、ふつうに大文字と小文字で書けます";
+const CAPITAL: &str = "アメコミ風のオールキャップス表示にします（原稿は通常どおり大文字・小文字で入力できます）";
 
 /// よく使う紙の大きさ（縦に使うとき）
 const PAPERS: [(&str, [f32; 2]); 9] = [
-    ("B5（雑誌、同人誌）", [182.0, 257.0]),
+    ("B5（雑誌・同人誌）", [182.0, 257.0]),
     ("A5", [148.0, 210.0]),
     ("B6（単行本）", [128.0, 182.0]),
     ("新書判（単行本）", [103.0, 182.0]),
     ("A6（文庫）", [105.0, 148.0]),
     ("A4", [210.0, 297.0]),
-    ("アメリカのコミックス", [168.275, 260.35]),
-    ("英語版のマンガ（5 × 7.5インチ）", [127.0, 190.5]),
+    ("アメコミ判", [168.275, 260.35]),
+    ("英語版マンガ（5 × 7.5インチ）", [127.0, 190.5]),
     ("6 × 9インチ", [152.4, 228.6]),
 ];
 
 const BUILTIN: [(&str, &str); 5] = [
-    ("antique", "アンチック体（ふつうのセリフ）"),
-    ("gothic", "太いゴシック体（叫び、題名）"),
-    ("comic", "Comic Neue（英語のセリフ）"),
-    ("comic-italic", "Comic Neue 斜体（英語の強調）"),
-    ("bangers", "Bangers（英語の叫び、描き文字）"),
+    ("antique", "アンチック体（通常のセリフ）"),
+    ("gothic", "太ゴシック体（叫び・タイトル）"),
+    ("comic", "Comic Neue（英語セリフ）"),
+    ("comic-italic", "Comic Neue 斜体（英語強調）"),
+    ("bangers", "Bangers（英語叫び・描き文字）"),
 ];
 
 /// 開いている設定の欄
@@ -251,8 +251,8 @@ impl Form<'_> {
                 self.hold(path, hex(Color(value)));
             }
             if ui
-                .checkbox(&mut own, "別の色にする")
-                .on_hover_text(format!("付けないと、{same}と同じ色になります"))
+                .checkbox(&mut own, "個別設定")
+                .on_hover_text(format!("オフの場合は{same}と同じ色になります"))
                 .changed()
             {
                 self.hold(path, if own { hex(usual) } else { Value::Null });
@@ -299,9 +299,9 @@ impl Form<'_> {
         }
         ui.end_row();
         let Some(now) = now else { return };
-        self.pair(ui, offset, "　ずらす量", now.offset, (-20.0..=20.0, 0.05), ["右", "下"]);
+        self.pair(ui, offset, "　オフセット", now.offset, (-20.0..=20.0, 0.05), ["右", "下"]);
         self.color(ui, tint, "　影の色", now.color);
-        self.percent(ui, opacity, "　影の濃さ", now.opacity, [0.0, 1.0]);
+        self.percent(ui, opacity, "　不透明度", now.opacity, [0.0, 1.0]);
     }
 
     /// 書体を選ぶ1行。`same` は、書かないときの名前
@@ -341,11 +341,11 @@ impl Form<'_> {
                     self.hold(path, json!(spec));
                 }
             }
-            if ui.button("フォントのファイルを選ぶ…").clicked() {
+            if ui.button("フォントファイルを選択…").clicked() {
                 self.choose = Some(path);
             }
         });
-        menu.response.on_hover_text("ファイルを選ぶと、作品の fonts フォルダにコピーして使います");
+        menu.response.on_hover_text("フォントファイルを選択すると作品の fonts フォルダにコピーされます");
         ui.end_row();
     }
 }
@@ -440,7 +440,7 @@ impl Work {
         let mut close = false;
         ui.horizontal(|ui| {
             ui.label(icon(icons::GEAR).color(PICKED));
-            let name = if self.edition.is_some() { "英語版の設定" } else { "作品の設定" };
+            let name = if self.edition.is_some() { "英語版設定" } else { "作品設定" };
             ui.label(RichText::new(name).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = tool(ui, icons::X, "設定を閉じる", true).clicked();
@@ -454,19 +454,22 @@ impl Work {
         let Some(mut state) = self.settings.take() else { return };
         // 描いている間に書き換えないよう、借りておいて、あとで戻す
         let Some(setting) = self.book.as_mut().and_then(|b| b.setting.take()) else {
-            ui.colored_label(ERROR, format!("{BOOK_FILE} を読めないので、変えられません。上のエラーを見てください"));
+            ui.colored_label(
+                ERROR,
+                format!("{BOOK_FILE} を読み込めないため変更できません。上のエラーを確認してください"),
+            );
             self.settings = Some(state);
             return;
         };
-        let paper = if self.edition.is_some() { "作品" } else { "紙とコマ" };
+        let paper = if self.edition.is_some() { "作品" } else { "ページ・コマ" };
         ui.horizontal(|ui| {
-            for (faces, code, name) in [(false, icons::FILE, paper), (true, icons::TEXT_AA, "書体")] {
+            for (faces, code, name) in [(false, icons::FILE, paper), (true, icons::TEXT_AA, "スタイル")] {
                 if ui.add(egui::Button::selectable(state.faces == faces, (icon(code), name))).clicked() {
                     state.faces = faces;
                 }
             }
         });
-        ui.weak("変えると、全部のページがすぐに変わります。上の「元に戻す」で戻せます");
+        ui.weak("変更は即座に全ページへ反映されます（ツールバーの「元に戻す」で復元可能）");
 
         let (mut change, mut choose, mut done) = (None, None, Paper::default());
         if state.faces {
@@ -549,7 +552,7 @@ impl Work {
     }
 
     fn font_dialog(&self, window: Option<&eframe::Frame>) -> rfd::FileDialog {
-        let dialog = rfd::FileDialog::new().set_title("フォントを選ぶ").add_filter("フォント", &making::FONTS);
+        let dialog = rfd::FileDialog::new().set_title("フォントを選択").add_filter("フォント", &making::FONTS);
         match window {
             Some(window) => dialog.set_parent(window),
             None => dialog,
@@ -564,27 +567,27 @@ impl Work {
     /// 紙とコマの設定
     fn paper_form(ui: &mut egui::Ui, state: &mut Settings, setting: &Setting, made: bool, ime: &mut Ime) -> Paper {
         let page = &setting.book.page;
-        section(ui, icons::BOOK_OPEN, "作品");
-        ui.label("作品の名前").on_hover_text("PDFと電子書籍の題名になります。作品のフォルダの名前は変わりません");
+        section(ui, icons::BOOK_OPEN, "作品情報");
+        ui.label("作品名").on_hover_text("PDFと電子書籍のタイトルに使用されます（フォルダ名は変わりません）");
         let (title, authors) = names(setting, None);
         let mut done = Paper { named: line(ui, "title", &mut state.title, &title, "", ime), ..Default::default() };
-        ui.label("作者").on_hover_text("PDFと電子書籍に入ります。何人もいるときは「、」で区切ります");
-        done.named |= line(ui, "authors", &mut state.authors, &authors.join("、"), "名前、名前", ime);
+        ui.label("作者名").on_hover_text("PDFと電子書籍のメタデータに反映されます（複数の場合は「、」で区切ります）");
+        done.named |= line(ui, "authors", &mut state.authors, &authors.join("、"), "原作者、作画者", ime);
 
         let mut book = Form { setting, target: "book".into(), held: &mut state.held, choose: None };
         grid(ui, "book", |ui| {
-            let about = "英語にすると、セリフが横書きになり、英語の決まりで行を分けます。書いてある設定は変わりません";
+            let about = "英語にすると横書きおよび英語用の折り返しルールが既定値になります（明示的に設定済みの項目は維持されます）";
             let all = Language::ALL.map(|l| (l, look::language(l).0, json!(l.code())));
-            book.choice(ui, "language", ("作品の言葉", about), setting.book.language, &all);
+            book.choice(ui, "language", ("言語", about), setting.book.language, &all);
         });
 
-        let about = "電子書籍の最初に1枚で見せ、本棚にも出る絵です。選ばないと、1ページ目が表紙になります";
+        let about = "電子書籍の表紙および書棚サムネイルに使用される画像です（未設定の場合は1ページ目が表紙になります）";
         ui.horizontal(|ui| {
             ui.label("電子書籍の表紙").on_hover_text(about);
-            if ui.button("絵を選ぶ…").on_hover_text(about).clicked() {
+            if ui.button("画像を選択…").on_hover_text(about).clicked() {
                 done.cover = Some(true);
             }
-            if setting.book.cover.is_some() && ui.button("使わない").clicked() {
+            if setting.book.cover.is_some() && ui.button("解除").clicked() {
                 done.cover = Some(false);
             }
         });
@@ -597,11 +600,11 @@ impl Work {
 
         let mut form = Form { setting, target: "page".into(), held: &mut state.held, choose: None };
         let mm = (0.5, "mm");
-        section(ui, icons::FILE, "紙");
+        section(ui, icons::FILE, "ページ・判型");
         grid(ui, "paper", |ui| {
-            ui.label("大きさ");
+            ui.label("判型");
             let size = PAPERS.iter().find(|p| p.1 == page.size);
-            let menu = egui::ComboBox::from_id_salt("paper size").selected_text(size.map_or("そのほか", |p| p.0));
+            let menu = egui::ComboBox::from_id_salt("paper size").selected_text(size.map_or("カスタム", |p| p.0));
             menu.show_ui(ui, |ui| {
                 for (name, size) in PAPERS {
                     if ui.selectable_label(size == page.size, name).clicked() && size != page.size {
@@ -611,20 +614,20 @@ impl Work {
             });
             ui.end_row();
             form.pair(ui, "size", "", page.size, (20.0..=1200.0, 1.0), ["幅", "高さ"]);
-            let about = "変えると、コマの並びも左右が入れ替わります";
+            let about = "変更するとコマの並び順も左右反転します";
             let directions = [
-                (Direction::Rtl, "右から左へ（縦書きの本）", json!("rtl")),
-                (Direction::Ltr, "左から右へ", json!("ltr")),
+                (Direction::Rtl, "右開き（右から左）", json!("rtl")),
+                (Direction::Ltr, "左開き（左から右）", json!("ltr")),
             ];
-            form.choice(ui, "direction", ("読む向き", about), page.direction, &directions);
-            let about = "見開きの、左右どちらに1ページ目を置くかです。ページ番号の位置と、全ページを並べた絵に使います";
+            form.choice(ui, "direction", ("綴じ方向", about), page.direction, &directions);
+            let about = "1ページ目を見開きの左右どちらに配置するかを設定します（ノンブル位置や見開き一覧に反映）";
             let sides = [
-                (None, "自動", Value::Null),
-                (Some(Side::Right), "右", json!("right")),
-                (Some(Side::Left), "左", json!("left")),
+                (None, "自動（単ページ開始）", Value::Null),
+                (Some(Side::Right), "右ページ", json!("right")),
+                (Some(Side::Left), "左ページ", json!("left")),
             ];
-            form.choice(ui, "first_side", ("1ページ目", about), page.first_side, &sides);
-            form.color(ui, "background_color", "紙の色", page.background_color);
+            form.choice(ui, "first_side", ("1ページ目の位置", about), page.first_side, &sides);
+            form.color(ui, "background_color", "背景色（紙の色）", page.background_color);
             form.number(ui, "bleed", "塗り足し", page.bleed, 0.0..=20.0, mm);
         });
 
@@ -637,25 +640,25 @@ impl Work {
             form.number(ui, "margin.right", "右", right, 0.0..=200.0, mm);
         });
 
-        section(ui, icons::LAYOUT, "コマ");
+        section(ui, icons::LAYOUT, "コマ・枠線");
         grid(ui, "panels", |ui| {
-            form.number(ui, "gutter.rows", "段と段の間", page.gutter.rows, 0.0..=60.0, (0.2, "mm"));
-            form.number(ui, "gutter.panels", "横のコマとの間", page.gutter.panels, 0.0..=60.0, (0.2, "mm"));
+            form.number(ui, "gutter.rows", "段の間隔", page.gutter.rows, 0.0..=60.0, (0.2, "mm"));
+            form.number(ui, "gutter.panels", "コマの間隔", page.gutter.panels, 0.0..=60.0, (0.2, "mm"));
             form.number(ui, "border", "枠線の太さ", page.border, 0.0..=10.0, (0.05, "mm"));
             form.color(ui, "border_color", "枠線の色", page.border_color);
-            let usual = (page.border_color, "枠線");
-            form.own_color(ui, "balloon_border_color", "フキダシの線の色", page.balloon_border_color, usual);
+            let usual = (page.border_color, "コマの枠線");
+            form.own_color(ui, "balloon_border_color", "フキダシ枠線の色", page.balloon_border_color, usual);
         });
 
-        section(ui, icons::HASH, "ページ番号");
+        section(ui, icons::HASH, "ページ番号（ノンブル）");
         let number = page.page_number.as_ref().and_then(PageNumber::setup);
         let mut on = number.is_some();
-        if ui.checkbox(&mut on, "ページ番号を入れる").changed() {
+        if ui.checkbox(&mut on, "ページ番号を表示").changed() {
             form.hold("page_number", if on { json!(true) } else { Value::Null });
         }
         if let Some(NumberSetup { start, position, style }) = number {
             grid(ui, "number", |ui| {
-                ui.label("1ページ目の番号");
+                ui.label("開始番号");
                 let mut first = form.held("page_number.start").and_then(Value::as_u64).unwrap_or(start.into());
                 let drag = egui::DragValue::new(&mut first).range(0..=9999).speed(0.1).update_while_editing(false);
                 if ui.add(drag).changed() {
@@ -663,16 +666,16 @@ impl Work {
                 }
                 ui.end_row();
                 let places = [
-                    (NumberPosition::Outer, "外側", json!("outer")),
+                    (NumberPosition::Outer, "小口側（外側）", json!("outer")),
                     (NumberPosition::Center, "中央", json!("center")),
-                    (NumberPosition::Inner, "内側（とじる側）", json!("inner")),
-                    (NumberPosition::Hidden, "隠す（印刷所に出すときだけ）", json!("hidden")),
+                    (NumberPosition::Inner, "のど側（綴じ側）", json!("inner")),
+                    (NumberPosition::Hidden, "隠しノンブル（入稿時のみ）", json!("hidden")),
                 ];
-                form.choice(ui, "page_number.position", ("置く所", ""), position, &places);
+                form.choice(ui, "page_number.position", ("配置", ""), position, &places);
                 let styles = setting.book.styles.keys().map(|s| (Some(s.as_str()), s.as_str(), json!(s)));
                 let styles: Vec<_> =
-                    std::iter::once((None, "自動（小さい黒か白）", Value::Null)).chain(styles).collect();
-                form.choice(ui, "page_number.style", ("書体", ""), style.as_deref(), &styles);
+                    std::iter::once((None, "自動（12級・背景に応じて黒/白）", Value::Null)).chain(styles).collect();
+                form.choice(ui, "page_number.style", ("スタイル", ""), style.as_deref(), &styles);
             });
         }
         done
@@ -694,15 +697,15 @@ impl Work {
                     ui.selectable_value(&mut state.style, name.clone(), name);
                 }
             });
-            let about = "今の書体スタイルを写して、新しく作ります";
-            if button(ui, icons::PLUS, "新しく作る").on_hover_text(about).clicked() {
+            let about = "現在のスタイルを複製して新しいスタイルを作成します";
+            if button(ui, icons::PLUS, "新規作成").on_hover_text(about).clicked() {
                 state.naming = Some(String::new());
             }
             let used = self.users(&state.style, setting);
             let why = match &used {
-                _ if state.style == NORMAL => "normal は、書体を選んでいないフキダシに使うので、消せません".into(),
-                Some(used) => format!("{used}で使っているので、消せません"),
-                None => "この書体スタイルを消します".to_owned(),
+                _ if state.style == NORMAL => "normal は既定スタイルのため削除できません".into(),
+                Some(used) => format!("{used}で使用中のため削除できません"),
+                None => "このスタイルを削除します".to_owned(),
             };
             if tool(ui, icons::TRASH, &why, state.style != NORMAL && used.is_none()).clicked() {
                 let target = style_target(&state.style, None);
@@ -712,10 +715,10 @@ impl Work {
         });
         let mut cancel = false;
         if let Some(name) = &mut state.naming {
-            ui.label("新しい書体スタイルの名前");
+            ui.label("新しいスタイル名");
             let id = egui::Id::unique("name of a new style");
             let field = egui::TextEdit::singleline(name).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
-            let field = ui.add(field.hint_text("大声、心の声 など"));
+            let field = ui.add(field.hint_text("shout、narration など"));
             if name.is_empty() && ui.memory(|m| m.focused().is_none()) {
                 field.request_focus();
             }
@@ -723,7 +726,7 @@ impl Work {
             let name = name.trim().to_owned();
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.horizontal(|ui| {
-                let make = ui.add_enabled(!name.is_empty(), primary(icons::CHECK_CIRCLE, "作る")).clicked();
+                let make = ui.add_enabled(!name.is_empty(), primary(icons::CHECK_CIRCLE, "作成")).clicked();
                 if make || (entered && !name.is_empty()) {
                     let mut written = setting.table(&style_target(&state.style, None)).as_object().cloned();
                     // 1つの形に使えるスタイルは、1つだけ
@@ -733,7 +736,7 @@ impl Work {
                         values: written.unwrap_or_else(|| usual_style(setting.book.language)),
                     });
                 }
-                cancel = ui.button("やめる").clicked();
+                cancel = ui.button("キャンセル").clicked();
             });
         }
         if cancel {
@@ -766,16 +769,15 @@ impl Work {
     ) -> Paper {
         let (title, authors) = names(setting, Some(language));
         let base = &setting.book;
-        section(ui, icons::BOOK_OPEN, "英語版の作品");
-        ui.label("英語の題名")
-            .on_hover_text("英語版のPDFと電子書籍の題名になります。書かないと、日本語版と同じになります");
+        section(ui, icons::BOOK_OPEN, "英語版の作品情報");
+        ui.label("英語タイトル").on_hover_text("英語版PDF・電子書籍のタイトルに使用されます（空欄時は日本語版と同じ）");
         let mut done =
             Paper { named: line(ui, "title", &mut state.title, &title, &base.title, ime), ..Default::default() };
-        ui.label("作者").on_hover_text("ローマ字の名前を使うときに書きます。書かないと、日本語版と同じになります");
+        ui.label("作者名").on_hover_text("英語表記の作者名を設定します（空欄時は日本語版と同じ）");
         done.named |= line(ui, "authors", &mut state.authors, &authors.join("、"), &base.authors.join("、"), ime);
         ui.horizontal(|ui| {
-            ui.label("電子書籍の表紙").on_hover_text("英語の題名を入れた絵があれば選びます");
-            done.cover = ui.button("絵を選ぶ…").clicked().then_some(true);
+            ui.label("電子書籍の表紙").on_hover_text("英語タイトル入りの表紙画像があれば選択します");
+            done.cover = ui.button("画像を選択…").clicked().then_some(true);
             if base.en.as_ref().is_some_and(|en| en.cover.is_some()) && ui.button("日本語版と同じ").clicked() {
                 done.cover = Some(false);
             }
@@ -785,7 +787,9 @@ impl Work {
             ui.add(egui::Label::new(RichText::new(cover.display().to_string()).weak()).truncate());
         }
         ui.add_space(8.0);
-        ui.weak("紙の大きさ、余白、コマの空白、ページ番号は、日本語版と共通です。上の帯で「日本語」に切り替えると変えられます");
+        ui.weak(
+            "判型・余白・コマ間隔・ページ番号は日本語版と共通です。ツールバーで「日本語」に切り替えて変更してください",
+        );
         done
     }
 
@@ -811,34 +815,34 @@ impl Work {
         let mut form = Form { setting, target: target.clone(), held: &mut state.held, choose: None };
         section(ui, icons::TEXT_AA, "文字");
         grid(ui, "letters", |ui| {
-            form.face(ui, "font", "書体", Some(&style.font), None);
-            form.number(ui, "size", "大きさ", style.size, 4.0..=400.0, (0.5, "級"));
-            form.number(ui, "line_height", "行の間隔", style.line_height, 0.5..=4.0, (0.02, "倍"));
-            form.percent(ui, "letter_spacing", "字の間に足す幅", style.letter_spacing, [-0.5, 3.0]);
+            form.face(ui, "font", "フォント", Some(&style.font), None);
+            form.number(ui, "size", "サイズ", style.size, 4.0..=400.0, (0.5, "級"));
+            form.number(ui, "line_height", "行間", style.line_height, 0.5..=4.0, (0.02, "倍"));
+            form.percent(ui, "letter_spacing", "字間", style.letter_spacing, [-0.5, 3.0]);
             ui.label("英字");
             let mut capital = style.uppercase;
-            if ui.checkbox(&mut capital, "全部大文字にする").on_hover_text(CAPITAL).changed() {
+            if ui.checkbox(&mut capital, "すべて大文字").on_hover_text(CAPITAL).changed() {
                 form.hold("uppercase", json!(capital));
             }
             ui.end_row();
             let strong = style.emphasis.as_ref().and_then(|e| e.font.as_deref());
-            form.face(ui, "emphasis.font", "強調の書体", strong, Some("自動（斜体）"));
+            form.face(ui, "emphasis.font", "強調フォント", strong, Some("自動（斜体）"));
         });
         ui.add_space(4.0);
         let choose = form.choose;
         let was = setting.table(&target);
         let mut change = None;
         if was.is_null() {
-            ui.weak("日本語版の書体と大きさから、自動で決めています。変えると、変えた所だけが英語版のものになります");
+            ui.weak("日本語版のスタイルから自動算出しています。変更した項目のみ英語版で上書きされます");
         } else if ui
-            .button("自動で決めた値に戻す")
-            .on_hover_text("この書体スタイルを、日本語版から決め直します")
+            .button("自動算出に戻す")
+            .on_hover_text("このスタイルの英語版上書きを解除し、日本語版からの自動算出に戻します")
             .clicked()
         {
             change = Some(setting::Change::Remove { target, was: was.clone() });
         }
         ui.add_space(8.0);
-        ui.weak("文字の色とフチ、フキダシの色と線は、日本語版と共通です");
+        ui.weak("文字色・フチ・フキダシ装飾は日本語版と共通です");
         (change, choose)
     }
 
@@ -853,13 +857,13 @@ impl Work {
         let mm = (0.05, "mm");
         section(ui, icons::TEXT_AA, "文字");
         grid(ui, "letters", |ui| {
-            form.face(ui, "font", "書体", Some(&style.font), None);
-            form.number(ui, "size", "大きさ", style.size, 4.0..=400.0, (0.5, "級"));
-            form.number(ui, "line_height", "行の間隔", style.line_height, 0.5..=4.0, (0.02, "倍"));
-            form.percent(ui, "letter_spacing", "字の間に足す幅", style.letter_spacing, [-0.5, 3.0]);
+            form.face(ui, "font", "フォント", Some(&style.font), None);
+            form.number(ui, "size", "サイズ", style.size, 4.0..=400.0, (0.5, "級"));
+            form.number(ui, "line_height", "行間", style.line_height, 0.5..=4.0, (0.02, "倍"));
+            form.percent(ui, "letter_spacing", "字間", style.letter_spacing, [-0.5, 3.0]);
             let mut capital = style.uppercase;
             ui.label("英字");
-            if ui.checkbox(&mut capital, "全部大文字にする").on_hover_text(CAPITAL).changed() {
+            if ui.checkbox(&mut capital, "すべて大文字").on_hover_text(CAPITAL).changed() {
                 // `normal` を書いていない英語の作品では、大文字が初めの値
                 form.hold("uppercase", json!(capital));
             }
@@ -867,15 +871,15 @@ impl Work {
             let same = Some(if book.language == Language::En {
                 "自動（斜体）"
             } else {
-                "自動（太いゴシック体）"
+                "自動（太ゴシック体）"
             });
             let strong = style.emphasis.as_ref().and_then(|e| e.font.as_deref());
-            form.face(ui, "emphasis.font", "強調の書体", strong, same);
+            form.face(ui, "emphasis.font", "強調フォント", strong, same);
             let (top, bottom) = match style.color {
                 TextColor::Plain(c) => (c, None),
                 TextColor::Gradient([a, b]) => (a, Some(b)),
             };
-            ui.label("文字の色");
+            ui.label("文字色");
             ui.horizontal(|ui| {
                 let held = form.held("color").map(|v| match v {
                     Value::Array(both) => (both.first().and_then(color), both.get(1).and_then(color)),
@@ -890,7 +894,10 @@ impl Work {
                     changed |= swatch(ui, to).changed();
                 }
                 let mut two = to.is_some();
-                if ui.checkbox(&mut two, "2色").on_hover_text("文字の上の端から下の端へ、色が移ります").changed()
+                if ui
+                    .checkbox(&mut two, "グラデーション")
+                    .on_hover_text("上から下へ2色のグラデーションを適用します")
+                    .changed()
                 {
                     to = two.then_some(from);
                     changed = true;
@@ -905,15 +912,18 @@ impl Work {
 
         if state.style != NORMAL {
             ui.add_space(4.0);
-            ui.label("この書体を使う形")
-                .on_hover_text("フキダシの書体を選んでいないとき、形に合わせて、この書体にします");
+            ui.label("自動適用する形状").on_hover_text(
+                "フキダシでスタイルを指定していないとき、ここで選択した形状にこのスタイルを自動適用します",
+            );
             ui.horizontal_wrapped(|ui| {
                 for (shape, name, about) in SHAPES {
                     let on = style.shapes.contains(&shape);
                     let other = Some(book.style_for(shape)).filter(|s| *s != NORMAL && *s != state.style);
                     let pick = ui.add_enabled(other.is_none(), egui::Button::selectable(on, name));
                     let pick = pick.on_hover_text(about);
-                    if pick.on_disabled_hover_text(format!("{} で使っています", other.unwrap_or_default())).clicked()
+                    if pick
+                        .on_disabled_hover_text(format!("{} に割り当て済みです", other.unwrap_or_default()))
+                        .clicked()
                     {
                         let all = SHAPES.iter().map(|s| s.0).filter(|s| style.shapes.contains(s) != (*s == shape));
                         let all: Vec<_> = all.map(Shape::name).collect();
@@ -923,30 +933,30 @@ impl Work {
             });
         }
 
-        section(ui, icons::TEXT_T, "文字のフチと影");
+        section(ui, icons::TEXT_T, "文字フチ・影");
         grid(ui, "outline", |ui| {
             form.number(ui, "outline", "フチの太さ", style.outline, 0.0..=20.0, mm);
             form.color(ui, "outline_color", "フチの色", style.outline_color);
-            form.number(ui, "outer_outline", "外側のフチ", style.outer_outline, 0.0..=20.0, mm);
-            form.color(ui, "outer_outline_color", "外側のフチの色", style.outer_outline_color);
+            form.number(ui, "outer_outline", "外側フチ", style.outer_outline, 0.0..=20.0, mm);
+            form.color(ui, "outer_outline_color", "外側フチの色", style.outer_outline_color);
             let paths = ["shadow", "shadow.offset", "shadow.color", "shadow.opacity"];
-            form.shadow(ui, paths, "影", style.shadow);
+            form.shadow(ui, paths, "文字の影", style.shadow);
         });
 
-        section(ui, icons::CHAT_CIRCLE, "フキダシ");
-        ui.weak("形が「文字だけ」のものには、使いません");
+        section(ui, icons::CHAT_CIRCLE, "フキダシ装飾");
+        ui.weak("形状が「文字のみ」の場合は適用されません");
         grid(ui, "skin", |ui| {
-            form.color(ui, "fill_color", "中の色", style.fill_color);
-            form.percent(ui, "fill_opacity", "中の色の濃さ", style.fill_opacity, [0.0, 1.0]);
-            form.number(ui, "border_width", "線の太さ", style.border_width, 0.0..=10.0, mm);
+            form.color(ui, "fill_color", "背景色", style.fill_color);
+            form.percent(ui, "fill_opacity", "背景の不透明度", style.fill_opacity, [0.0, 1.0]);
+            form.number(ui, "border_width", "枠線の太さ", style.border_width, 0.0..=10.0, mm);
             let page = &book.page;
-            let usual = (page.balloon_border_color.unwrap_or(page.border_color), "作品のフキダシの線");
-            form.own_color(ui, "border_color", "線の色", style.border_color, usual);
-            form.number(ui, "double_border", "二重線の間", style.double_border, 0.0..=10.0, mm);
-            form.number(ui, "corner_radius", "四角の角の丸み", style.corner_radius, 0.0..=100.0, (0.2, "mm"));
-            ui.label("四角の余白");
+            let usual = (page.balloon_border_color.unwrap_or(page.border_color), "作品のフキダシ枠線");
+            form.own_color(ui, "border_color", "枠線の色", style.border_color, usual);
+            form.number(ui, "double_border", "二重線の間隔", style.double_border, 0.0..=10.0, mm);
+            form.number(ui, "corner_radius", "角丸の半径（四角）", style.corner_radius, 0.0..=100.0, (0.2, "mm"));
+            ui.label("内側余白（四角）");
             let mut own = style.padding.is_some();
-            if ui.checkbox(&mut own, "自分で決める").on_hover_text("付けないと、文字の大きさから決まります").changed()
+            if ui.checkbox(&mut own, "手動指定").on_hover_text("オフの場合は文字サイズから自動計算されます").changed()
             {
                 form.hold("padding", if own { json!([4, 3]) } else { Value::Null });
             }
@@ -955,26 +965,26 @@ impl Work {
                 form.pair(ui, "padding", "", padding, (0.0..=100.0, 0.1), ["横", "縦"]);
             }
             let paths = ["balloon_shadow", "balloon_shadow.offset", "balloon_shadow.color", "balloon_shadow.opacity"];
-            form.shadow(ui, paths, "影", style.balloon_shadow);
+            form.shadow(ui, paths, "フキダシの影", style.balloon_shadow);
         });
 
         ui.add_space(8.0);
         if book.language == Language::En {
             return form.choose;
         }
-        section(ui, icons::TRANSLATE, "漢字とかな");
-        ui.weak("漢字だけ、かなだけ、別の書体や大きさにできます");
+        section(ui, icons::TRANSLATE, "混植（漢字・かな）");
+        ui.weak("漢字とかなで個別にフォントやサイズを調整できます");
         grid(ui, "parts", |ui| {
             let part =
                 |p: &Option<FacePart>| p.as_ref().map_or((None, 1.0, 0.0), |p| (p.font.clone(), p.scale, p.shift));
-            let same = Some("上の書体と同じ");
+            let same = Some("基本フォントと同じ");
             let (font, scale, _) = part(&style.kanji);
-            form.face(ui, "kanji.font", "漢字の書体", font.as_deref(), same);
-            form.percent(ui, "kanji.scale", "漢字の大きさ", scale, [0.2, 3.0]);
+            form.face(ui, "kanji.font", "漢字フォント", font.as_deref(), same);
+            form.percent(ui, "kanji.scale", "漢字サイズ", scale, [0.2, 3.0]);
             let (font, scale, shift) = part(&style.kana);
-            form.face(ui, "kana.font", "かなの書体", font.as_deref(), same);
-            form.percent(ui, "kana.scale", "かなの大きさ", scale, [0.2, 3.0]);
-            form.percent(ui, "kana.shift", "かなを右へずらす", shift, [-0.5, 0.5]);
+            form.face(ui, "kana.font", "かなフォント", font.as_deref(), same);
+            form.percent(ui, "kana.scale", "かなサイズ", scale, [0.2, 3.0]);
+            form.percent(ui, "kana.shift", "かなの横補正", shift, [-0.5, 0.5]);
         });
         ui.add_space(8.0);
         form.choose

@@ -32,7 +32,7 @@ struct Cli {
     /// 作品フォルダ
     #[arg(short, long, global = true, default_value = ".")]
     project: PathBuf,
-    /// 英語版（en）を読む、直す、描く、書き出す。省略すると、もとの作品
+    /// 英語版（en）を対象に操作する（省略時は元の言語版）
     #[arg(long, global = true, value_parser = ["ja", "en"])]
     edition: Option<String>,
     #[command(subcommand)]
@@ -41,215 +41,215 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 新しい作品フォルダを作る
+    /// 新しい作品フォルダを作成する
     New {
-        /// 作るフォルダ
+        /// 作成先のフォルダ
         dir: PathBuf,
-        /// 作品の言葉。ja は日本語、en は英語（横書き、左から右へ読む、アメリカのコミックスの大きさ）
+        /// 作品の言語（ja: 日本語、en: 英語／横書き・左開き・アメコミ判）
         #[arg(long, default_value = "ja", value_parser = ["ja", "en"])]
         language: String,
     },
-    /// ページを画像（PNG、JPEG、WebP、レイヤーの分かれたPSD）に書き出す
+    /// ページを画像（PNG / JPEG / WebP / レイヤー分けPSD）として書き出す
     Render(RenderArgs),
-    /// 全ページを見開きの形に並べて、1枚の画像にする（流れの確認用）
+    /// 全ページを見開き形式で1枚の画像に並べて書き出す（構成確認用）
     Overview {
-        /// ページ番号。省略すると全ページ
+        /// 対象のページ番号（省略時は全ページ）
         pages: Vec<u32>,
-        /// 書き出し先のファイル。省略すると out/overview.png
+        /// 出力先のファイルパス（省略時は out/overview.png）
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// 解像度。大きくすると細かい所まで見える
+        /// 出力解像度（dpi）
         #[arg(long, default_value_t = 60.0, value_parser = dpi)]
         dpi: f32,
-        /// 1ページ目を置く側。右から読む作品では、right で1と2、left で2と3が向かい合う。省略すると作品の設定
+        /// 1ページ目の配置側（右開きでは right で1-2、left で2-3が見開き。省略時は作品設定）
         #[arg(long, value_enum)]
         first_side: Option<FirstSide>,
     },
-    /// 1冊のPDFか、電子書籍（EPUB）か、印刷所に出すファイルに書き出す
+    /// 1冊のPDF、電子書籍（EPUB）、または印刷所入稿用データを書き出す
     Export(ExportArgs),
-    /// 原稿を検査する。エラーがあると終了コードが1になる
+    /// 原稿を自動検査する（エラーがあると終了コード 1 を返す）
     Check {
-        /// ページ番号。省略すると全ページ
+        /// 対象のページ番号（省略時は全ページ）
         pages: Vec<u32>,
-        /// 印刷して本にするときだけ困ることも調べる（とじる側の断ち切り、余白のセリフ、ページ数、白黒の絵の粗さ）
+        /// 印刷・製本向けのチェックも行う（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度）
         #[arg(long)]
         print: bool,
-        /// JSONで出す
+        /// 結果をJSON形式で出力する
         #[arg(long)]
         json: bool,
     },
-    /// ページを足す。今あるページは書き換えない
+    /// 新しいページを追加する（既存ページは上書きしない）
     Add {
-        /// ページ番号。省略すると最後に足す
+        /// 追加するページ番号（省略時は末尾に追加）
         page: Option<u32>,
-        /// 原稿（TOML）のファイル。`-` で標準入力から読む。省略するとひな形
+        /// 読み込む原稿ファイル（TOML）。`-` で標準入力から読み込む（省略時はテンプレート）
         #[arg(long)]
         from: Option<PathBuf>,
     },
-    /// ページを別の位置へ動かし、間のページの番号をずらす
+    /// ページを指定位置に移動し、間のページ番号を振り直す
     Move {
-        /// 動かすページ番号
+        /// 移動元のページ番号
         page: u32,
-        /// 動かした後のページ番号
+        /// 移動先のページ番号
         to: u32,
     },
-    /// ページを消し、続きの番号を詰める。komagumi undo で戻せる
+    /// ページを削除し、後続のページ番号を詰める（komagumi undo pages で復元可能）
     Remove {
-        /// 消すページ番号
+        /// 削除するページ番号
         #[arg(required = true)]
         pages: Vec<u32>,
     },
-    /// ページに編集ロックをかける。仕上がったページを、人もAIも、誤って変えたり消したりしないようにする
+    /// ページに編集ロックをかける（完成済みページの誤編集・削除を防止）
     Protect {
-        /// ロックするページ番号
+        /// 対象のページ番号
         #[arg(required = true)]
         pages: Vec<u32>,
-        /// ロックを外す
+        /// ロックを解除する
         #[arg(long)]
         off: bool,
     },
-    /// ページの構造と、計算後の位置を表示する
+    /// ページの構成と計算後のレイアウト座標を表示する
     Show {
-        /// ページ番号。book と書くと komagumi.toml
+        /// ページ番号（`book` で komagumi.toml を表示）
         page: Target,
-        /// JSONで出す
+        /// JSON形式で出力する
         #[arg(long)]
         json: bool,
     },
-    /// 全ページのセリフを、読む順に並べて表示する
+    /// 全ページのセリフを読む順に一覧表示する
     Lines {
-        /// ページ番号。省略すると全ページ
+        /// 対象のページ番号（省略時は全ページ）
         pages: Vec<u32>,
-        /// この文を含むセリフだけを出す。ルビと改行をまたいで探す
-        #[arg(long, value_name = "文")]
+        /// 指定した文字列を含むセリフのみ表示する（ルビと改行を無視して検索）
+        #[arg(long, value_name = "文字列")]
         find: Option<String>,
-        /// JSONで出す
+        /// JSON形式で出力する
         #[arg(long)]
         json: bool,
     },
-    /// 全ページのセリフの言葉を、まとめて置き換える。ルビの付いた言葉は、読みごと置き換わる
+    /// 全ページのセリフ内の語句を一括置換する（ルビ付きの語句はルビごと置換）
     Replace {
-        /// 探す文
+        /// 検索する文字列
         from: String,
-        /// 置き換える文。"" なら消す
+        /// 置換後の文字列（"" で削除）
         to: String,
-        /// ページ番号。省略すると全ページ
+        /// 対象のページ番号（省略時は全ページ）
         pages: Vec<u32>,
-        /// 確かめるだけで、原稿を書き換えない
+        /// 変更内容を確認するだけで原稿は書き換えない
         #[arg(long)]
         dry_run: bool,
     },
-    /// 編集命令（JSON）をまとめて適用する。1つでも失敗したら何も変えない
+    /// 編集コマンド（JSON）を一括適用する（1件でも失敗すると全体をロールバック）
     Apply {
-        /// ページ番号。book と書くと komagumi.toml
+        /// ページ番号（`book` で komagumi.toml を対象）
         page: Target,
-        /// 編集命令のファイル。`-` で標準入力から読む
+        /// 編集コマンドのJSONファイル（`-` で標準入力から読み込む）
         edits: PathBuf,
-        /// 結果をJSONで出す
+        /// 結果をJSON形式で出力する
         #[arg(long)]
         json: bool,
-        /// 確かめるだけで、原稿を書き換えない
+        /// 検証のみで原稿は書き換えない
         #[arg(long)]
         dry_run: bool,
     },
-    /// 編集を1つ元に戻す。繰り返すと、さらに前へ戻る
+    /// 直前の編集を1つ元に戻す
     Undo {
-        /// ページ番号。book は komagumi.toml、pages はページの並び（足す、動かす、消す）。省略すると、最後に編集したもの
+        /// 対象（ページ番号、`book`、`pages`）。省略時は最後に編集した対象
         page: Option<Target>,
-        /// この版にする。版は komagumi history で分かる
+        /// 指定した版へ戻す（版は komagumi history で確認）
         #[arg(long, value_name = "版", requires = "page")]
         to: Option<String>,
     },
     /// 元に戻した編集を1つやり直す
     Redo {
-        /// ページ番号。book は komagumi.toml、pages はページの並び。省略すると、最後に戻したもの
+        /// 対象（ページ番号、`book`、`pages`）。省略時は最後に元に戻した対象
         page: Option<Target>,
     },
-    /// 編集の履歴を新しい順に表示する
+    /// 編集履歴を新しい順に表示する
     History {
-        /// ページ番号。book は komagumi.toml、pages はページの並び。省略すると作品全体
+        /// 対象（ページ番号、`book`、`pages`）。省略時は作品全体
         page: Option<Target>,
-        /// JSONで出す
+        /// JSON形式で出力する
         #[arg(long)]
         json: bool,
     },
-    /// 今のフォントを fonts.lock に記録し直す
+    /// 現在使用しているフォントを fonts.lock に記録し直す
     Lock,
-    /// 原稿の書き方を表示する
+    /// 原稿フォーマットの解説を表示する
     Format,
-    /// 原稿形式のJSON Schemaを表示する。エディタの補完と、書き間違いの検査に使う
+    /// 原稿フォーマットのJSON Schemaを出力する（エディタ補完・バリデーション用）
     Schema {
-        /// page は pages/ の原稿、book は komagumi.toml
+        /// page は pages/ のページ原稿、book は komagumi.toml
         #[arg(value_enum, default_value = "page")]
         kind: SchemaKind,
     },
-    /// AIから使うMCPサーバーを、標準入出力で動かす。触るのは作品フォルダ（-p）の中だけ
+    /// AIクライアント向けのMCPサーバーを標準入出力で起動する（操作対象は -p の作品フォルダ内のみ）
     Mcp,
 }
 
 #[derive(Args)]
 struct ExportArgs {
-    /// ページ番号。省略すると全ページ
+    /// 対象のページ番号（省略時は全ページ）
     pages: Vec<u32>,
-    /// 提出先に合わせて、形式、細かさ、塗り足し、隠しノンブルを全部決める。できるものは out/print-mono などに入る
+    /// 提出先プリセット（形式・解像度・塗り足し・隠しノンブルを一括設定。out/print-mono 等に出力）
     #[arg(long = "for", value_enum, value_name = "提出先",
         conflicts_with_all = ["format", "bleed", "marks", "hidden_numbers", "color", "dpi", "lossless", "height"])]
     recipient: Option<To>,
-    /// 形式。省略すると、-o の拡張子から決めるか、pdf
+    /// 出力形式（省略時は -o の拡張子から自動判定、既定は pdf）
     #[arg(short, long, value_enum)]
     format: Option<BookFormat>,
-    /// 書き出し先のファイル（pdf と epub だけ）。省略すると out/book.pdf か out/book.epub
+    /// 出力ファイルパス（pdf / epub のみ。省略時は out/book.pdf または out/book.epub）
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// 塗り足しまで含めて書き出す（印刷用）
+    /// 塗り足しを含めて書き出す（印刷用）
     #[arg(long)]
     bleed: bool,
-    /// トンボを付ける（印刷用）。塗り足しも入る
+    /// トンボを付ける（印刷用・塗り足しも自動的に含まれる）
     #[arg(long)]
     marks: bool,
-    /// 番号の見えないページに、隠しノンブルを入れる（印刷用）。画像のファイル名もノンブルと同じ番号になり、out/print に入る
+    /// ページ番号が非表示のページに隠しノンブルを入れる（印刷用。ファイル名もノンブル基準になり out/print に出力）
     #[arg(long)]
     hidden_numbers: bool,
-    /// 画像の色。gray はグレースケール、bw は黒と白だけ（2値。灰色は網点にする）。bw では600dpi以上にする
+    /// カラーモード（gray: グレースケール、bw: モノクロ2値・網点化。bw は600dpi以上を推奨）
     #[arg(long, value_enum)]
     color: Option<Ink>,
-    /// 画像の解像度。省略すると150、psd と psd-flat では350
+    /// 画像の解像度（dpi。省略時は 150、psd / psd-flat は 350）
     #[arg(long, value_parser = dpi)]
     dpi: Option<f32>,
-    /// 絵を劣化させずに入れる。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）
+    /// 画像を無劣化で埋め込む（省略時は高画質JPEGで圧縮）
     #[arg(long)]
     lossless: bool,
-    /// 電子書籍の、ページの絵の高さ（px）。省略すると2560
+    /// 電子書籍のページ画像の高さ（px。省略時は 2560）
     #[arg(long, value_name = "PX")]
     height: Option<u32>,
 }
 
 #[derive(Args)]
 struct RenderArgs {
-    /// ページ番号。省略すると全ページ
+    /// 対象のページ番号（省略時は全ページ）
     pages: Vec<u32>,
-    /// 書き出し先のファイル（1ページのときだけ）。省略すると out/001.png など
+    /// 出力ファイルパス（1ページ指定時のみ。省略時は out/001.png 等）
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// 画像の形式。省略すると --output の拡張子か、PNG。webp は劣化なし、psd は絵、枠線、フキダシ、文字のレイヤー分け
+    /// 画像形式（省略時は --output の拡張子または PNG。webp は可逆圧縮、psd はレイヤー分け）
     #[arg(long, value_enum)]
     format: Option<ImageFormat>,
-    /// 解像度。確認用は150、印刷用は350〜600が目安。省略すると150、psd では350
+    /// 解像度（dpi。確認用は 150、印刷用は 350〜600 が目安。省略時は 150、psd は 350）
     #[arg(long, value_parser = dpi)]
     dpi: Option<f32>,
-    /// 塗り足しまで含めて書き出す（印刷用）
+    /// 塗り足しを含めて書き出す（印刷用）
     #[arg(long, conflicts_with = "panel")]
     bleed: bool,
-    /// このIDのコマだけを描く（1ページのときだけ）
+    /// 指定したIDのコマのみ拡大描画する（1ページ指定時のみ）
     #[arg(long, value_name = "ID")]
     panel: Option<String>,
-    /// コマとフキダシのID、keepout の範囲を重ねる（確認用）
+    /// コマ・フキダシのIDと保護領域（keepout）を重ねて表示する（確認用）
     #[arg(long)]
     ids: bool,
-    /// コマごとに、at の0.1ごとの目盛りを重ねる（確認用）
+    /// コマごとに at の座標グリッド（0.1刻み）を重ねて表示する（確認用）
     #[arg(long)]
     grid: bool,
-    /// 印刷や製本で切れない、安全な範囲の線を重ねる（確認用）。仕上がりから5mm、とじる側は10mm内側
+    /// 印刷・製本時の安全領域（仕上がりから5mm、のど側10mm内側）を重ねて表示する（確認用）
     #[arg(long)]
     safe: bool,
 }
@@ -302,11 +302,11 @@ impl BookFormat {
 /// 提出先
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum To {
-    /// 印刷所に出す、白黒の本文。600dpiのグレースケールのPSD
+    /// 印刷所入稿（モノクロ本文：600dpi グレースケールPSD）
     PrintMono,
-    /// 印刷所に出す、カラーの本文。350dpiのPSD
+    /// 印刷所入稿（カラー本文：350dpi PSD）
     PrintColor,
-    /// Amazonのペーパーバック。1冊のPDF
+    /// Amazon KDP ペーパーバック（1冊のPDF）
     Kdp,
 }
 
@@ -341,16 +341,18 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Check { pages, print, json } => check(at, pages, print, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Move { page, to } => {
-            Ok(rearranged(&move_page(&Project::open(root)?, page, to, None)?, &format!("{page}ページを動かしました")))
+            Ok(rearranged(&move_page(&Project::open(root)?, page, to, None)?, &format!("{page}ページを移動しました")))
         }
         Command::Remove { pages } => {
             let done = remove_pages(&Project::open(root)?, &pages, None)?;
-            Ok(rearranged(&done, "ページを消しました"))
+            Ok(rearranged(&done, "ページを削除しました"))
         }
         Command::Protect { pages, off } => protect(root, &pages, !off),
         Command::Show { page: Target::Book, json } => show_book(root, json),
         Command::Show { page: Target::Pages, .. } | Command::Apply { page: Target::Pages, .. } => {
-            bail!("ページ番号か book を指定してください。並びを変えるなら komagumi move と komagumi remove を使います")
+            bail!(
+                "ページ番号または book を指定してください。ページ構成を変更するには komagumi move / remove を使用します"
+            )
         }
         Command::Show { page: Target::Page(n), json } => show_page(at, n, json),
         Command::Lines { pages, find, json } => show_lines(at, pages, find.as_deref(), json),
@@ -387,7 +389,7 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
     for d in diagnostics {
         let label = match d.severity {
             Severity::Error => "エラー",
-            Severity::Warning => "注意",
+            Severity::Warning => "警告",
         };
         eprintln!("{label}: {page}ページ {d}");
     }
@@ -482,14 +484,14 @@ fn export(at: At, args: ExportArgs) -> anyhow::Result<bool> {
         let kind = match format.image() {
             Some(format) => work::image_kind(format, dpi, lossless, height)?,
             None if dpi.is_some() => {
-                bail!("--dpi は画像（png など）だけで使えます。電子書籍の絵の細かさは --height で決めます")
+                bail!("--dpi は画像形式（png 等）でのみ指定できます。電子書籍の解像度は --height で指定してください")
             }
             None => work::book_kind(format == BookFormat::Epub, lossless, height)?,
         };
         work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
     };
     if output.is_some() && matches!(how.kind, Kind::Pages { .. }) {
-        bail!("--output は、1冊にまとめる形式（pdf と epub）だけで使えます");
+        bail!("--output は1冊にまとめる形式（pdf / epub）でのみ指定できます");
     }
     how.file = output;
     let result = work::export(at, pages, how)?;
@@ -512,7 +514,7 @@ fn check(at: At, pages: Vec<u32>, print: bool, as_json: bool) -> anyhow::Result<
         for p in &report.pages {
             print_diagnostics(p.page, &p.diagnostics);
         }
-        println!("{}ページを検査しました（エラー{}件、注意{}件）", report.pages.len(), report.errors, report.warnings);
+        println!("{}ページを検査しました（エラー{}件、警告{}件）", report.pages.len(), report.errors, report.warnings);
     }
     Ok(report.errors == 0)
 }
@@ -522,11 +524,11 @@ fn protect(root: &Path, pages: &[u32], on: bool) -> anyhow::Result<bool> {
     for page in pages {
         match (set_locked(&project, *page, on)?, on) {
             (true, true) => {
-                println!("{page}ページに、編集ロックをかけました。外すには: komagumi protect {page} --off");
+                println!("{page}ページに編集ロックをかけました。解除するには: komagumi protect {page} --off");
             }
-            (true, false) => println!("{page}ページの編集ロックを外しました"),
-            (false, true) => println!("{page}ページは、もうロックしてあります"),
-            (false, false) => println!("{page}ページは、ロックしてありません"),
+            (true, false) => println!("{page}ページの編集ロックを解除しました"),
+            (false, true) => println!("{page}ページは既にロックされています"),
+            (false, false) => println!("{page}ページはロックされていません"),
         }
     }
     Ok(true)
@@ -569,12 +571,8 @@ fn show_lines(at: At, pages: Vec<u32>, find: Option<&str>, as_json: bool) -> any
     for page in found.iter().filter(|p| !p.lines.is_empty()) {
         println!("{}ページ", page.page);
         for l in &page.lines {
-            println!(
-                "  {} {}",
-                l.target,
-                if l.text.is_empty() { "（まだ訳していません）".into() } else { one_line(&l.text) }
-            );
-            l.original.iter().for_each(|o| println!("    もと: {}", one_line(o)));
+            println!("  {} {}", l.target, if l.text.is_empty() { "（未翻訳）".into() } else { one_line(&l.text) });
+            l.original.iter().for_each(|o| println!("    原文: {}", one_line(o)));
         }
     }
     let count: usize = found.iter().map(|p| p.lines.len()).sum();
@@ -590,17 +588,17 @@ fn replace_lines(at: At, from: &str, to: &str, pages: Vec<u32>, dry_run: bool) -
     }
     if !done.locked.is_empty() {
         let pages = done.locked.iter().map(u32::to_string).collect::<Vec<_>>().join("、");
-        println!("{pages}ページにもありますが、編集ロック中なので変えません");
+        println!("{pages}ページにも該当箇所がありますが、編集ロック中のためスキップしました");
     }
     let count: usize = done.pages.iter().flat_map(|r| &r.changes).map(|c| c.count).sum();
     match (count, dry_run) {
         (0, _) if !done.locked.is_empty() => {}
-        (0, _) => println!("「{from}」は見つかりません"),
-        (_, true) => println!("{count}か所を置き換えます（まだ書き換えていません）"),
+        (0, _) => println!("「{from}」は見つかりませんでした"),
+        (_, true) => println!("{count}か所を置換予定です（dry-runのため原稿は変更していません）"),
         (_, false) => {
-            println!("{count}か所を置き換えました");
+            println!("{count}か所を置換しました");
             let pages = done.pages.iter().map(|r| format!("komagumi undo {}", r.page)).collect::<Vec<_>>();
-            println!("元に戻すには、ページごとに: {}", pages.join("、"));
+            println!("元に戻すにはページごとに実行してください: {}", pages.join("、"));
         }
     }
     Ok(true)
@@ -609,12 +607,12 @@ fn replace_lines(at: At, from: &str, to: &str, pages: Vec<u32>, dry_run: bool) -
 fn add(root: &Path, page: Option<u32>, from: Option<&Path>) -> anyhow::Result<bool> {
     let source = from.map(read_input).transpose()?;
     let (project, page) = work::add_page(root, page, source.as_deref())?;
-    println!("{} を作りました", project.page_path(page).display());
+    println!("{} を作成しました", project.page_path(page).display());
     Ok(true)
 }
 
 fn rearranged(done: &Rearranged, what: &str) -> bool {
-    println!("{what}。全{}ページです", done.pages.len());
+    println!("{what}（全{}ページ）", done.pages.len());
     done.renumbered.iter().for_each(|[from, to]| println!("  {from}ページ → {to}ページ"));
     println!("{STALE_IMAGES}");
     println!("元に戻すには: komagumi undo pages");
@@ -622,7 +620,7 @@ fn rearranged(done: &Rearranged, what: &str) -> bool {
 }
 
 /// 並びを変えたあとの案内
-const STALE_IMAGES: &str = "out/ の画像とPDFは前の並びのままです。使うなら書き出し直してください";
+const STALE_IMAGES: &str = "out/ の画像やPDFは変更前の構成のままです。必要に応じて書き出し直してください";
 
 /// ファイルか、`-` なら標準入力を読む
 fn read_input(path: &Path) -> anyhow::Result<String> {
@@ -637,7 +635,7 @@ fn read_input(path: &Path) -> anyhow::Result<String> {
 fn request<E: DeserializeOwned>(body: &str) -> Result<Request<E>, ApplyError> {
     serde_json::from_str(body).map_err(|e| {
         ApplyError::Failed(komagumi_core::Error::Edit(format!(
-            "編集命令を読めません: {e}。{{ \"version\": \"…\", \"edits\": [ … ] }} の形で書いてください"
+            "編集コマンドのJSONを読み込めません: {e}。{{ \"version\": \"…\", \"edits\": [ … ] }} の形式で指定してください"
         )))
     })
 }
@@ -665,16 +663,16 @@ fn print_view(v: &PageView) {
         let [l, t, r, b] = p.frame;
         print!("コマ {} [{l:.1}, {t:.1}]〜[{r:.1}, {b:.1}]", p.id);
         match (&p.image, &p.joined) {
-            (_, Some(j)) if j.continues => println!(" {}ページのコマ {} の絵の続き", j.page, j.panel),
+            (_, Some(j)) if j.continues => println!(" {}ページのコマ {} からの見開き連結", j.page, j.panel),
             (Some(i), joined) => {
-                let to = joined.as_ref().map(|j| format!("、{}ページのコマ {} に続く", j.page, j.panel));
+                let to = joined.as_ref().map(|j| format!("、{}ページのコマ {} に連結", j.page, j.panel));
                 println!(" {}（約{}dpi{}）", i.path, i.dpi, to.unwrap_or_default());
             }
             (None, _) => println!(" 画像なし"),
         }
         if let Some(c) = &p.cutout {
             let [x, y] = c.at;
-            println!("  飛び出す人物 {} 中心[{x:.2}, {y:.2}] 高さ{:.2}（約{}dpi）", c.path, c.height, c.dpi);
+            println!("  飛び出し画像 {} 中心[{x:.2}, {y:.2}] 高さ{:.2}（約{}dpi）", c.path, c.height, c.dpi);
         }
         v.balloons.iter().filter(|b| b.panel == p.id).for_each(print_balloon);
     }
@@ -753,7 +751,7 @@ fn show_history(root: &Path, target: Option<Target>, as_json: bool) -> anyhow::R
     if as_json {
         println!("{}", serde_json::to_string_pretty(&entries)?);
     } else if entries.is_empty() {
-        println!("履歴はまだありません。komagumi で編集するか書き出すと、そのときから残ります");
+        println!("履歴はまだありません。komagumi で編集または書き出しを行うと記録されます");
     } else {
         for e in entries {
             let name = e.target.parse::<Target>().map_or(e.target.clone(), |t| t.to_string());
@@ -761,7 +759,7 @@ fn show_history(root: &Path, target: Option<Target>, as_json: bool) -> anyhow::R
             let undone = if e.undone { "（取り消し済み）" } else { "" };
             println!("{mark} {} {name} {}{undone}  {}", e.version, e.note, e.ago);
         }
-        println!("* が今の状態です。戻すには: komagumi undo <ページ番号か book、pages> --to <版>");
+        println!("* が現在の状態です。戻すには: komagumi undo <ページ番号 | book | pages> --to <版>");
     }
     Ok(true)
 }
@@ -770,7 +768,7 @@ fn record_fonts(root: &Path) -> anyhow::Result<bool> {
     let (project, _) = work::open(At { root, edition: None }, vec![])?;
     let changed = record(&project)?;
     let path = root.join(lock::LOCK_FILE);
-    println!("{} {}", path.display(), if changed { "を書き直しました" } else { "は変わっていません" });
+    println!("{} {}", path.display(), if changed { "を更新しました" } else { "に変更はありません" });
     Ok(true)
 }
 
@@ -781,7 +779,7 @@ fn language(code: &str) -> Language {
 
 fn new(dir: &Path, language: &str) -> anyhow::Result<()> {
     starter::create(dir, None, self::language(language))?;
-    println!("{} に作品を作りました", dir.display());
+    println!("{} に作品を作成しました", dir.display());
     // 空白のある名前でも、そのまま貼って動くようにする
     let dir = dir.display().to_string();
     let dir = if dir.contains(char::is_whitespace) { format!("\"{dir}\"") } else { dir };

@@ -49,11 +49,13 @@ pub enum Error {
     #[error("{path}: 読み書きできません: {cause}")]
     Io { path: String, cause: std::io::Error },
     #[error(
-        "{0} に作品（komagumi.toml）がありません。作品フォルダの中で実行するか、-p で作品フォルダを指定してください。\
-         新しく作るなら komagumi new（MCPでは create_project）を使います"
+        "{0} に作品設定（komagumi.toml）がありません。作品フォルダ内で実行するか、-p で作品フォルダを指定してください。\
+         新規作成する場合は komagumi new（MCPでは create_project）を使用します"
     )]
     NoProject(String),
-    #[error("{path} がありません（あるページ: {known}）。足すなら komagumi add（MCPでは create_page）を使います")]
+    #[error(
+        "{path} がありません（既存のページ: {known}）。追加する場合は komagumi add（MCPでは create_page）を使用します"
+    )]
     NoPage { path: String, known: String },
     #[error("{path}: 書式が正しくありません\n{message}")]
     Syntax { path: String, message: String },
@@ -62,15 +64,15 @@ pub enum Error {
     #[error("{0}")]
     Edit(String),
     #[error(
-        "{0}ページは、すでにあります。書き換えるなら編集命令を、間に入れるなら、最後に足してから komagumi move（MCPでは move_page）を使ってください"
+        "{0}ページは既に存在します。内容を書き換える場合は編集コマンドを、途中に挿入する場合は末尾に追加してから komagumi move（MCPでは move_page）を使用してください"
     )]
     PageExists(u32),
     #[error(
-        "{0}ページは編集ロック中なので、変えていません。人が仕上がったと決めたページです。直すときは、人がロックを外します\
-         （編集画面でこのページを選び「ロックを外す」を押すか、komagumi protect {0} --off）。AIは自分で外さず、人に頼んでください"
+        "{0}ページは編集ロック中のため変更できません。完成済みのページとして保護されています。修正が必要な場合は、ユーザーがロックを解除してください\
+         （エディタでこのページを選択して「ロックを解除」を押すか、komagumi protect {0} --off を実行）。AI側で勝手に解除せず、ユーザーに確認してください"
     )]
     Locked(u32),
-    #[error("コマ「{id}」がありません（あるもの: {known}）")]
+    #[error("コマ「{id}」が見つかりません（存在するコマ: {known}）")]
     NoPanel { id: String, known: String },
 }
 

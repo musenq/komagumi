@@ -154,7 +154,7 @@ fn an_electronic_book_is_written() {
     assert_eq!(magic("a.epub"), b"mimetypeapplication/epub+zip");
     for (args, hint) in [
         (&["--format", "epub", "--bleed"][..], "印刷用"),
-        (&["--height", "600"], "epub"),
+        (&["--height", "600"], "EPUB"),
         (&["--format", "epub", "--height", "5"], "600〜"),
     ] {
         let out = work.run(&[&["export"], args].concat());
@@ -180,7 +180,7 @@ fn printing_warns_about_rough_line_art() {
         let out = work.run(args);
         // 注意だけなので、書き出しは成功する
         assert!(out.status.success(), "{args:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stderr).contains("印刷すると"), printing, "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).contains("印刷時に"), printing, "{args:?}");
     }
 }
 
@@ -298,7 +298,7 @@ fn words_are_found_and_replaced_from_the_command_line() {
     assert!(out(&["lines"]).contains("p1/b1 ここに／セリフを／書きます。"));
     assert!(out(&["lines", "--find", "ないことば"]).contains("セリフ0個"));
     let before = read(&w.page());
-    assert!(out(&["replace", "セリフ", "言葉", "--dry-run"]).contains("まだ書き換えていません"));
+    assert!(out(&["replace", "セリフ", "言葉", "--dry-run"]).contains("原稿は変更していません"));
     assert_eq!(read(&w.page()), before);
     assert!(out(&["replace", "セリフ", "言葉"]).contains("komagumi undo 1"));
     assert!(read(&w.page()).contains("言葉を"));
@@ -414,7 +414,7 @@ fn pages_can_be_moved_and_removed() {
     assert!(text(3).contains("三です。"));
     assert!(said(&["redo", "pages"]).contains("3ページを1ページの位置へ移動"));
     assert!(text(1).contains("三です。"));
-    assert!(said(&["history", "pages"]).contains("ページの並び"));
+    assert!(said(&["history", "pages"]).contains("ページ構成"));
 
     for args in [&["remove"][..], &["remove", "9"], &["move", "1", "9"], &["show", "pages"]] {
         assert!(!work.run(args).status.success(), "{args:?}");
@@ -435,7 +435,7 @@ fn missing_things_say_what_to_do_next() {
     for args in [&["render", "9"][..], &["check", "9"], &["show", "9"]] {
         let said = message(args);
         assert!(
-            said.contains("009.toml") && said.contains("あるページ: 1）") && said.contains("komagumi add"),
+            said.contains("009.toml") && said.contains("既存のページ: 1）") && said.contains("komagumi add"),
             "{said}"
         );
     }
@@ -481,7 +481,7 @@ fn an_english_comic_starts_with_english_settings() {
     let work = Work(std::env::temp_dir().join(format!("komagumi-cli-english-{}", std::process::id())));
     assert!(work.run(&["new", work.0.to_str().unwrap(), "--language", "en"]).status.success());
     let checked = work.run(&["check"]);
-    assert!(checked.status.success() && String::from_utf8_lossy(&checked.stdout).contains("エラー0件、注意0件"));
+    assert!(checked.status.success() && String::from_utf8_lossy(&checked.stdout).contains("エラー0件、警告0件"));
     // 足したページも英語になり、`**` と改行をまたいで言葉を替えられる
     assert!(work.run(&["add"]).status.success());
     assert!(read(&work.0.join("pages/002.toml")).contains("Write your dialogue here."));
