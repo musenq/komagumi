@@ -181,6 +181,37 @@ fn lines_are_read_and_replaced_in_every_page() {
 }
 
 #[test]
+fn a_page_locked_by_a_person_is_left_alone() {
+    let mut c = Client::with_project("locked");
+    c.ok("create_page", json!({}));
+    let source = std::fs::read_to_string(c.page()).unwrap();
+    let locked = source.replacen("schema = 1\n", "schema = 1\nlocked = true\n", 1);
+    std::fs::write(c.page(), &locked).unwrap();
+
+    let page = c.ok("get_page", json!({ "page": 1 }));
+    assert_eq!(page["locked"], true, "{page}");
+    assert!(c.ok("get_page", json!({ "page": 2 }))["locked"].is_null());
+    assert_eq!(c.ok("get_book", json!({}))["locked_pages"], json!([1]));
+    let version = &page["version"];
+    let edits = json!([{ "op": "set", "target": "b1", "text": "変更" }]);
+    for (tool, arguments) in [
+        ("apply_edits", json!({ "page": 1, "version": version, "edits": edits, "dry_run": true })),
+        ("apply_edits", json!({ "page": 1, "version": version, "edits": edits })),
+        ("replace_page", json!({ "page": 1, "version": version, "source": source })),
+        ("remove_page", json!({ "page": 1, "version": version })),
+        ("undo", json!({ "target": 1, "version": version })),
+    ] {
+        let refused: Value = serde_json::from_str(&c.fails(tool, arguments)).unwrap();
+        assert_eq!(refused["error"]["kind"], "page-locked", "{tool}: {refused}");
+        assert!(refused["error"]["message"].as_str().unwrap().contains("人に頼んで"), "{refused}");
+    }
+    // まとめて置き換えるときは、飛ばして知らせる
+    let done = c.ok("replace_text", json!({ "find": "セリフ", "replace": "文" }));
+    assert_eq!((&done["locked"], &done["pages"][0]["page"]), (&json!([1]), &json!(2)), "{done}");
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), locked);
+}
+
+#[test]
 fn the_format_can_be_read_as_a_tool_and_as_a_resource() {
     let mut c = Client::new("format");
     let tool = c.call("get_format", json!({ "section": "all" }))["content"][0]["text"].clone();

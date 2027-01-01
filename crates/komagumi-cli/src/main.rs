@@ -14,6 +14,7 @@ use komagumi_core::edit_book::apply_book_request;
 use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::{BOOK_FILE, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
+use komagumi_core::protect::set_locked;
 use komagumi_core::show::{BalloonView, PageView, show};
 use komagumi_core::{Diagnostic, Project, lines, lock, schema, starter};
 use komagumi_render::export::{Export, Recipient};
@@ -91,6 +92,15 @@ enum Command {
         /// 消すページ番号
         #[arg(required = true)]
         pages: Vec<u32>,
+    },
+    /// ページに編集ロックをかける。仕上がったページを、人もAIも、誤って変えたり消したりしないようにする
+    Protect {
+        /// ロックするページ番号
+        #[arg(required = true)]
+        pages: Vec<u32>,
+        /// ロックを外す
+        #[arg(long)]
+        off: bool,
     },
     /// ページの構造と、計算後の位置を表示する
     Show {
@@ -330,6 +340,7 @@ fn main() -> anyhow::Result<ExitCode> {
             let done = remove_pages(&Project::open(root)?, &pages, None)?;
             Ok(rearranged(&done, "ページを消しました"))
         }
+        Command::Protect { pages, off } => protect(root, &pages, !off),
         Command::Show { page: Target::Book, json } => show_book(root, json),
         Command::Show { page: Target::Pages, .. } | Command::Apply { page: Target::Pages, .. } => {
             bail!("ページ番号か book を指定してください。並びを変えるなら komagumi move と komagumi remove を使います")
@@ -495,6 +506,21 @@ fn check(root: &Path, pages: Vec<u32>, print: bool, as_json: bool) -> anyhow::Re
     Ok(report.errors == 0)
 }
 
+fn protect(root: &Path, pages: &[u32], on: bool) -> anyhow::Result<bool> {
+    let project = Project::open(root)?;
+    for page in pages {
+        match (set_locked(&project, *page, on)?, on) {
+            (true, true) => {
+                println!("{page}ページに、編集ロックをかけました。外すには: komagumi protect {page} --off");
+            }
+            (true, false) => println!("{page}ページの編集ロックを外しました"),
+            (false, true) => println!("{page}ページは、もうロックしてあります"),
+            (false, false) => println!("{page}ページは、ロックしてありません"),
+        }
+    }
+    Ok(true)
+}
+
 fn show_page(root: &Path, page: u32, as_json: bool) -> anyhow::Result<bool> {
     let project = Project::open(root)?;
     let view = show(&project, page, &project.page_source(page)?)?;
@@ -541,16 +567,21 @@ fn show_lines(root: &Path, pages: Vec<u32>, find: Option<&str>, as_json: bool) -
 fn replace_lines(root: &Path, from: &str, to: &str, pages: Vec<u32>, dry_run: bool) -> anyhow::Result<bool> {
     let (project, pages) = work::open(root, pages)?;
     let done = lines::replace(&project, &pages, from, to, dry_run)?;
-    for (page, c) in done.iter().flat_map(|r| r.changes.iter().map(move |c| (r.page, c))) {
+    for (page, c) in done.pages.iter().flat_map(|r| r.changes.iter().map(move |c| (r.page, c))) {
         println!("{page}ページ {}\n  {}\n  → {}", c.target, one_line(&c.before), one_line(&c.after));
     }
-    let count: usize = done.iter().flat_map(|r| &r.changes).map(|c| c.count).sum();
+    if !done.locked.is_empty() {
+        let pages = done.locked.iter().map(u32::to_string).collect::<Vec<_>>().join("、");
+        println!("{pages}ページにもありますが、編集ロック中なので変えません");
+    }
+    let count: usize = done.pages.iter().flat_map(|r| &r.changes).map(|c| c.count).sum();
     match (count, dry_run) {
+        (0, _) if !done.locked.is_empty() => {}
         (0, _) => println!("「{from}」は見つかりません"),
         (_, true) => println!("{count}か所を置き換えます（まだ書き換えていません）"),
         (_, false) => {
             println!("{count}か所を置き換えました");
-            let pages = done.iter().map(|r| format!("komagumi undo {}", r.page)).collect::<Vec<_>>();
+            let pages = done.pages.iter().map(|r| format!("komagumi undo {}", r.page)).collect::<Vec<_>>();
             println!("元に戻すには、ページごとに: {}", pages.join("、"));
         }
     }
@@ -609,7 +640,8 @@ fn print_balloon(b: &BalloonView) {
 
 fn print_view(v: &PageView) {
     let facing = v.facing.map(|n| format!("、向かいは{n}ページ")).unwrap_or_default();
-    println!("{}ページ {}×{}mm{facing}（版 {}）", v.page, v.size[0], v.size[1], v.version);
+    let locked = if v.locked { "、編集ロック中" } else { "" };
+    println!("{}ページ {}×{}mm{facing}{locked}（版 {}）", v.page, v.size[0], v.size[1], v.version);
     for p in &v.panels {
         let [l, t, r, b] = p.frame;
         print!("コマ {} [{l:.1}, {t:.1}]〜[{r:.1}, {b:.1}]", p.id);

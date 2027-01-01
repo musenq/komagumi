@@ -45,6 +45,7 @@ const INSTRUCTIONS: &str = "\
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
 判型、書体スタイル、色、フキダシの塗りと線と余白、影、ページ番号を変えるときは get_book と apply_book_edits を使う。
+locked が true のページは、人が仕上がったと決めて編集ロックをかけたもので、編集も、消すことも断られる。直す必要があれば、理由を人に伝えて、外してもらう。自分で外したり、ファイルを直接書き換えたりしない。
 仕上がりは export で書き出す。1冊のPDFのほか、format で電子書籍（epub）、1ページずつの画像、レイヤーの分かれたPSDにもできる。
 書き方の説明にある `komagumi check` などのコマンドは、同じ働きのツールに読み替える。";
 
@@ -646,7 +647,8 @@ impl Server {
 
     #[tool(
         description = "全ページ（pages で絞れる）のセリフの言葉を、まとめて置き換える。人の名前や表記をそろえるときに使う。\
-            先に dry_run で確かめるとよい。ページごとに、変えたセリフと新しい版を返す。undo で、ページごとに戻せる",
+            先に dry_run で確かめるとよい。ページごとに、変えたセリフと新しい版を返す。編集ロック中なので変えなかったページは locked に入る。\
+            undo で、ページごとに戻せる",
         annotations(
             title = "セリフを置き換える",
             read_only_hint = false,
@@ -659,7 +661,7 @@ impl Server {
         self.run(move |root| {
             let ReplaceTextArgs { find, replace, pages, dry_run } = args;
             let (project, pages) = work::open(root, pages)?;
-            Ok(text(&json!({ "pages": lines::replace(&project, &pages, &find, &replace, dry_run)? })))
+            Ok(text(&serde_json::to_value(lines::replace(&project, &pages, &find, &replace, dry_run)?)?))
         })
         .await
     }

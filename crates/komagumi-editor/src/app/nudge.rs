@@ -31,6 +31,9 @@ pub(super) struct Nudge {
 impl Work {
     /// 矢印キーで動かせるもの。フキダシ（何個か選んであれば、全部）か、自由な形のコマ
     fn nudged(&self) -> Option<Grip> {
+        if self.locked(self.selected) {
+            return None;
+        }
         if let Some(e) = self.editing.as_ref().filter(|e| e.page == self.selected) {
             return Some(Grip::Balloon(e.id.clone()));
         }

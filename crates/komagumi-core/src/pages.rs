@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::edit::{error, stale_unless};
 use crate::history::{FOLDER, History, Moved, Step, Target, now};
 use crate::manuscript::read;
+use crate::protect::unlocked;
 use crate::{Error, Project, Result, edit::ApplyError};
 
 /// 並びを1回変えた内容。逆にたどれば元に戻る
@@ -188,6 +189,9 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
         || shift.put.iter().any(|n| !stored(&shift.key, *n).join("page.toml").exists())
     {
         return Err(changed());
+    }
+    for n in &shift.taken {
+        unlocked(*n, &read(&page(*n))?)?;
     }
 
     let mut folders = vec![root.join(FOLDER).join("history")];

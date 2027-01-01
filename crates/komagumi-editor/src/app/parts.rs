@@ -119,6 +119,9 @@ impl Work {
     pub(super) fn act_on(&mut self, ctx: &egui::Context, page: u32, act: Act) {
         self.notice = None;
         self.told = None;
+        if self.refuse(page) {
+            return;
+        }
         if self.save(ctx) {
             self.pending = Some((page, act));
             self.act_now();
@@ -235,6 +238,12 @@ impl Work {
                 .map(|j| (j.page, set(&j.other, vec![("continues", json!(name))]))),
             _ => None,
         };
+        if let Some((other, _)) = follow.as_ref().filter(|f| self.locked(f.0)) {
+            self.notice = Some(format!(
+                "{other}ページが、このコマの絵の続きを描いています。{other}ページが編集ロック中なので、名前を変えられません"
+            ));
+            return;
+        }
         let Some(edits) = edits else {
             self.notice = Some(match act {
                 Act::AddPanel(..) => "コマが小さくなりすぎるので、ここには足せません".into(),
@@ -307,6 +316,9 @@ impl Work {
     }
 
     pub(super) fn preview_all(&mut self, edits: Vec<Edit>) {
+        if self.locked(self.selected) {
+            return;
+        }
         let Some((sheet, base)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let drag = Some(Drag { edits, by: [0.0; 2] });
         match self.moving.as_mut().filter(|m| m.held.is_none() && !m.saved) {

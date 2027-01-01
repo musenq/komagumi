@@ -242,6 +242,11 @@ impl Work {
         let project = Project::open(&self.root).map_err(|e| e.to_string())?;
         let mut ready = vec![];
         for (page, items) in &pages {
+            if self.locked(*page) {
+                return Err(format!(
+                    "{page}ページは編集ロック中なので、入れられません。ロックを外すか、ほかのページを選んでください"
+                ));
+            }
             let placed = self.pages.get(page).filter(|s| !s.stale).and_then(|s| s.placed.as_ref());
             let (sheet, base) = placed.ok_or_else(|| format!("{page}ページの原稿を読めません。先に直してください"))?;
             let edits =

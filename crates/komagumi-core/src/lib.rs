@@ -23,6 +23,7 @@ pub mod overview;
 pub mod pages;
 mod phrase;
 pub mod press;
+pub mod protect;
 pub mod scene;
 pub mod schema;
 pub mod script;
@@ -62,6 +63,11 @@ pub enum Error {
         "{0}ページは、すでにあります。書き換えるなら編集命令を、間に入れるなら、最後に足してから komagumi move（MCPでは move_page）を使ってください"
     )]
     PageExists(u32),
+    #[error(
+        "{0}ページは編集ロック中なので、変えていません。人が仕上がったと決めたページです。直すときは、人がロックを外します\
+         （編集画面でこのページを選び「ロックを外す」を押すか、komagumi protect {0} --off）。AIは自分で外さず、人に頼んでください"
+    )]
+    Locked(u32),
     #[error("コマ「{id}」がありません（あるもの: {known}）")]
     NoPanel { id: String, known: String },
 }

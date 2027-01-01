@@ -6,6 +6,7 @@ use std::ops::Range;
 use serde::Serialize;
 
 use crate::edit::{ApplyError, Edit, Request, apply_request, error, version};
+use crate::protect::is_locked;
 use crate::text::split_ruby;
 use crate::{Page, Project, Result};
 
@@ -15,6 +16,9 @@ pub struct PageLines {
     pub page: u32,
     /// `komagumi apply` に渡す版
     pub version: String,
+    /// 編集ロック中
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     pub lines: Vec<Line>,
 }
 
@@ -39,7 +43,7 @@ pub fn lines(project: &Project, pages: &[u32], query: Option<&str>) -> Result<Ve
             style: b.style.clone(),
             text: b.text.clone(),
         });
-        Ok(PageLines { page: *n, version: version(&source), lines: lines.collect() })
+        Ok(PageLines { page: *n, version: version(&source), locked: page.locked, lines: lines.collect() })
     };
     pages.iter().map(read).collect()
 }
@@ -142,6 +146,15 @@ pub struct Replaced {
     pub changes: Vec<Change>,
 }
 
+/// 全ページの置き換えの結果
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Done {
+    pub pages: Vec<Replaced>,
+    /// 言葉はあったが、編集ロック中なので変えなかったページ
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<u32>,
+}
+
 /// ページの中で置き換えるものと、その編集
 pub fn replacing(page: &Page, query: &str, to: &str) -> (Vec<Change>, Vec<Edit>) {
     let found = page.balloons.iter().filter_map(|b| {
@@ -153,22 +166,25 @@ pub fn replacing(page: &Page, query: &str, to: &str) -> (Vec<Change>, Vec<Edit>)
     found.unzip()
 }
 
-/// 全ページのセリフで `query` を `to` に置き換えて保存する。読めないページがあれば、何も変えない
+/// 全ページのセリフで `query` を `to` に置き換えて保存する。読めないページがあれば、何も変えない。
+/// 編集ロック中のページは飛ばす
 pub fn replace(
     project: &Project,
     pages: &[u32],
     query: &str,
     to: &str,
     dry_run: bool,
-) -> std::result::Result<Vec<Replaced>, ApplyError> {
+) -> std::result::Result<Done, ApplyError> {
     if query.chars().all(|c| matches!(c, '\n' | '\r')) {
         return Err(error("探す文が空です").into());
     }
-    let mut plans = vec![];
+    let (mut plans, mut locked) = (vec![], vec![]);
     for n in &pages.iter().copied().collect::<BTreeSet<_>>() {
         let source = project.page_source(*n)?;
         let (changes, edits) = replacing(&project.parse_page(*n, &source)?, query, to);
-        if !edits.is_empty() {
+        if !edits.is_empty() && is_locked(&source) {
+            locked.push(*n);
+        } else if !edits.is_empty() {
             let request = Request { version: version(&source), edits };
             // 保存を始める前に、全部のページで確かめる
             apply_request(project, *n, &request, true)?;
@@ -190,7 +206,7 @@ pub fn replace(
         })?;
         done.push(Replaced { page, version: version(&source), changes });
     }
-    Ok(done)
+    Ok(Done { pages: done, locked })
 }
 
 /// まだ書いていないとみなすセリフ。足したときの初めの文と、ひな形の文

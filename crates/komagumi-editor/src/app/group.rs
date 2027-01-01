@@ -65,6 +65,9 @@ impl Work {
 
     /// これらのフキダシを選ぶ。1個なら、そのセリフを出す
     pub(super) fn choose_balloons(&mut self, ctx: &egui::Context, ids: Vec<String>) {
+        if self.locked(self.selected) {
+            return;
+        }
         if let [id] = &ids[..] {
             let marks = self.pages.get(&self.selected).map(|s| s.marks.as_slice()).unwrap_or_default();
             if let Some(target) = marks.iter().find(|m| m.balloon() == Some(id)).map(|m| m.target.clone()) {

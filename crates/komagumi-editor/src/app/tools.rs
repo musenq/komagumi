@@ -110,7 +110,8 @@ impl Work {
         let known = self.book.as_ref().is_some_and(|b| b.pages.contains(&self.selected));
         let (mut turn, mut act, mut images, mut cut, mut pair) = (None, None, false, false, false);
         let panel = self.chosen_panel();
-        let ready = self.written().is_some_and(|p| !p.panels.is_empty());
+        let locked = self.locked(self.selected);
+        let ready = !locked && self.written().is_some_and(|p| !p.panels.is_empty());
         let middle: [f32; 2] = self.visible.center().into();
         ui.horizontal_wrapped(|ui| {
             if tool(ui, icons::CARET_UP, "前のページ", self.next_page(-1).is_some()).clicked() {
@@ -121,7 +122,11 @@ impl Work {
                 turn = Some(1);
             }
             ui.separator();
-            ui.weak("足す");
+            if locked {
+                ui.label(icon(icons::LOCK).color(PICKED)).on_hover_text(protect::LOCKED);
+            } else {
+                ui.weak("足す");
+            }
             ui.add_enabled_ui(ready, |ui| {
                 let place = match &panel {
                     Some(id) => format!("コマ {id} に、フキダシを足します"),
@@ -136,7 +141,7 @@ impl Work {
                     act = Some(Act::AddTitle);
                 }
             });
-            ui.add_enabled_ui(known, |ui| {
+            ui.add_enabled_ui(known && !locked, |ui| {
                 let menu = ui.menu_button((icon(icons::LAYOUT), "コマ"), |ui| {
                     if panel.is_some() {
                         ui.weak("選んだコマの、どちら側に足しますか");
@@ -212,6 +217,18 @@ impl Work {
 
     /// 右クリックした所のメニュー。`at` はページ上の位置
     pub(super) fn menu(&mut self, ui: &mut egui::Ui, at: [f32; 2], window: Option<&eframe::Frame>) {
+        if self.locked(self.selected) {
+            ui.weak("編集ロック中です");
+            if button(ui, icons::LOCK_OPEN, "ロックを外す").clicked() {
+                ui.close();
+                self.lock(ui.ctx(), self.selected, false);
+            }
+            if button(ui, icons::FRAME_CORNERS, "ページ全体を見る").clicked() {
+                self.fit = true;
+                ui.close();
+            }
+            return;
+        }
         let group = self.group();
         if !group.is_empty() {
             self.group_menu(ui, group);

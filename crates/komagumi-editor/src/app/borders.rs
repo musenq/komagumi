@@ -15,6 +15,9 @@ impl Work {
     }
 
     pub(super) fn pick_border(&mut self, ctx: &egui::Context, place: Place) -> bool {
+        if self.locked(self.selected) {
+            return false;
+        }
         let left = self.leave(ctx);
         if left {
             self.edge = Some((self.selected, place));

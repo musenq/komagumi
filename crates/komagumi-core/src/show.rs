@@ -6,6 +6,7 @@ use crate::compose::{Arrangement, Q};
 use crate::diagnostic::Diagnostic;
 use crate::edit::round;
 use crate::layout::Point;
+use crate::protect::is_locked;
 use crate::spread::facing;
 use crate::{Page, Project, Result, arrange, edit};
 
@@ -15,6 +16,9 @@ pub struct PageView {
     pub page: u32,
     /// `komagumi apply` に渡す版
     pub version: String,
+    /// 編集ロック中。編集は断られるので、直すなら、人に外してもらう
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     pub size: [f64; 2],
     pub bleed: f64,
     /// 見開きで向かい合うページ。ページがなければ書かない
@@ -213,6 +217,7 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
     PageView {
         page: number,
         version: edit::version(source),
+        locked: is_locked(source),
         size: point(a.size),
         bleed: round(a.bleed, 2),
         facing: None,

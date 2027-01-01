@@ -10,6 +10,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Tab
 
 use crate::history::{self, Target};
 use crate::manuscript::read;
+use crate::protect::unlocked;
 use crate::{Error, Project, Result};
 
 /// 編集命令。`target` は要素のID（`p1/b1` の形でもよい）か `layout`
@@ -114,6 +115,7 @@ pub fn apply_request(
 ) -> std::result::Result<String, ApplyError> {
     let source = project.page_source(number)?;
     stale_unless(&request.version, &source)?;
+    unlocked(number, &source)?;
     let edited = apply_to_page(project, number, &source, &request.edits)?;
     if !dry_run && edited != source {
         let note = request.edits.iter().map(describe);
@@ -132,6 +134,7 @@ pub fn replace_page(
 ) -> std::result::Result<(), ApplyError> {
     let current = project.page_source(number)?;
     stale_unless(given, &current)?;
+    unlocked(number, &current)?;
     project.parse_page(number, source).map_err(|e| error(format!("この原稿は読めません: {e}")))?;
     if !dry_run && source != current {
         history::save(&project.root, Target::Page(number), &current, source, "全文を書き換え")?;

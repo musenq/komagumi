@@ -8,8 +8,9 @@ use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::manuscript::{BOOK_FILE, Side, parse_book};
 use komagumi_core::press::Press;
+use komagumi_core::protect::is_locked;
 use komagumi_core::show::show;
-use komagumi_core::{Diagnostic, Page, Project, Scene, arrange, starter};
+use komagumi_core::{Diagnostic, Error, Page, Project, Scene, arrange, starter};
 use komagumi_render::export::{self, Export, Exported, ExportedPage};
 pub use komagumi_render::export::{EPUB_HEIGHT, EPUB_HEIGHTS, Kind, UsedFonts, complete, remember};
 use komagumi_render::tone::Tone;
@@ -179,6 +180,7 @@ impl From<ExportedPage> for PageReport {
 pub fn refusal(e: &ApplyError, current: impl FnOnce(&str) -> Option<Value>) -> Value {
     let (kind, current) = match e {
         ApplyError::Stale { current: source, .. } => ("stale-version", current(source)),
+        ApplyError::Failed(Error::Locked(_)) => ("page-locked", None),
         ApplyError::Failed(_) => ("invalid-edit", None),
     };
     json!({ "error": { "kind": kind, "message": e.to_string() }, "current": current })
@@ -195,7 +197,14 @@ pub fn book_view(root: &Path, source: &str) -> Value {
     match parse_book(source, BOOK_FILE) {
         Ok(book) => {
             view["styles"] = book.styles.keys().cloned().collect();
-            view["all_pages"] = Project { root: root.into(), book }.page_numbers().unwrap_or_default().into();
+            let project = Project { root: root.into(), book };
+            let pages = project.page_numbers().unwrap_or_default();
+            let locked = |n: &u32| project.page_source(*n).is_ok_and(|s| is_locked(&s));
+            let locked: Vec<u32> = pages.iter().copied().filter(locked).collect();
+            view["all_pages"] = pages.into();
+            if !locked.is_empty() {
+                view["locked_pages"] = locked.into();
+            }
         }
         Err(e) => view["error"] = e.to_string().into(),
     }

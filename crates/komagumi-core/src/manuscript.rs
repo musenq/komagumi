@@ -372,6 +372,9 @@ pub struct Page {
     /// 原稿形式の版。今は 1
     #[schemars(extend("const" = SCHEMA))]
     pub schema: u32,
+    /// 編集ロック。`true` なら仕上がったページとして、編集を断る。人が編集画面か `komagumi protect` で付けて外す
+    #[serde(default)]
+    pub locked: bool,
     /// 段と比率によるコマ割り
     #[serde(default)]
     pub layout: Layout,

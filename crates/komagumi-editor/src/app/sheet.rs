@@ -146,6 +146,7 @@ impl Work {
         let about = "原稿（TOML）の全文を、そのまま書き換えます。写して、次のページにすることもできます";
         let write = button(ui, icons::FILE_CODE, "原稿を直接書く…").on_hover_text(about).clicked();
         act = self.order_list(ui, None).or(act);
+        self.lock_form(ui);
         if let Some(values) = edit {
             self.preview(set(LAYOUT, values));
         }

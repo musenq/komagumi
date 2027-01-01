@@ -42,7 +42,7 @@ impl Work {
             self.rearrange(ctx, Order::To(entry.version.clone()));
             return;
         }
-        if !self.save(ctx) {
+        if matches!(target, Target::Page(n) if self.refuse(n)) || !self.save(ctx) {
             return;
         }
         self.moving = None;

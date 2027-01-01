@@ -14,6 +14,7 @@ mod pages;
 mod parts;
 mod past;
 mod pour;
+mod protect;
 mod setup;
 mod shapes;
 mod sheet;
@@ -21,7 +22,7 @@ mod source;
 mod spread;
 mod tools;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::text::{CCursor, CCursorRange};
@@ -129,10 +130,8 @@ struct Work {
     fit: bool,
     /// 一覧を、選んだページまで動かす
     reveal: bool,
-    /// 一覧で、下にボタンを出したことのあるページ。ほかを選んでも場所を空けておき、押したページを動かさない
-    opened: BTreeSet<u32>,
-    /// 一覧の、ボタンの行の高さ
-    buttons: f32,
+    /// 一覧の並び具合。選んだページを動かさないために覚えておく
+    shelf: pages::Shelf,
     /// 書いているセリフ
     editing: Option<Editing>,
     /// 次に描くときに、セリフの欄を選ぶ
@@ -283,8 +282,7 @@ impl App {
             view: TSTransform::IDENTITY,
             fit: true,
             reveal: false,
-            opened: BTreeSet::new(),
-            buttons: 0.0,
+            shelf: pages::Shelf::default(),
             editing: None,
             focus: false,
             moving: None,
@@ -544,6 +542,7 @@ impl Work {
             .default_size(LIST)
             .size_range(LIST_RANGE[0]..=LIST_RANGE[1])
             .show(ui, |ui| self.list(ui));
+        self.drop_hold(ui.ctx());
         // ページの上や検査結果で何かを選んだら、そちらを出す
         if self.settings.is_some() && (self.picked.is_some() || self.edge.is_some() || !self.group().is_empty()) {
             self.close_settings();
@@ -685,6 +684,9 @@ impl Work {
 
     /// フキダシを選んで、セリフを書けるようにする
     fn edit(&mut self, ctx: &egui::Context, page: u32, target: &str) {
+        if self.locked(page) {
+            return;
+        }
         let find = |w: &Self| w.pages.get(&page)?.marks.iter().find(|m| m.target == target).cloned();
         let Some(id) = find(self).and_then(|m| m.balloon().map(str::to_owned)) else { return };
         self.focus = true;
@@ -783,6 +785,9 @@ impl Work {
         if !state.fresh() {
             // 前の変更を読み直すまでの一瞬は、画面も動かさずに待つ
             self.grabbed = true;
+            return;
+        }
+        if self.locked(self.selected) {
             return;
         }
         let Some((sheet, base)) = &state.placed else { return };
@@ -930,6 +935,9 @@ impl Work {
             self.reread_book();
             return;
         }
+        if self.refuse(self.selected) {
+            return;
+        }
         let done = history::travel(&self.root, Target::Page(self.selected), None, step);
         self.notice = done.err().map(|e| e.to_string());
         self.rescan(self.selected);
@@ -1071,15 +1079,16 @@ impl Work {
 
     fn list(&mut self, ui: &mut egui::Ui) {
         let numbers = self.book.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
-        let (mut clicked, mut asked) = (None, None);
+        let (mut clicked, mut asked, mut bolt, mut buttons) = (None, None, None, None);
         ui.add_space(4.0);
         let mut order = self.order_buttons(ui);
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_space(6.0);
+        let area = self.shelf.hold(ui, &numbers, self.selected);
+        let shown = area.show(ui, |ui| {
+            ui.add_space(6.0 + self.shelf.above);
             let width = (ui.available_width() - BAR).max(20.0);
             for number in numbers.iter().copied() {
                 let state = self.pages.get(&number);
-                let selected = number == self.selected;
+                let (selected, locked) = (number == self.selected, self.locked(number));
                 let [w, h] = state.map(|s| s.size).filter(|s| s[0] > 0.0).unwrap_or([182.0, 257.0]);
                 let size = vec2(width, width * h / w);
                 let block = ui.vertical(|ui| {
@@ -1106,6 +1115,9 @@ impl Work {
                         ui.painter().rect_filled(badge, 0.0, CHANGED);
                         ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, "変更", font, Color32::WHITE);
                     }
+                    if (selected || locked) && state.is_some_and(|s| s.placed.is_some()) {
+                        bolt = protect::badge(ui, number, rect, locked).then_some((number, !locked)).or(bolt);
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(number.to_string()).strong());
                         let Some(state) = state else { return };
@@ -1130,12 +1142,9 @@ impl Work {
                         }
                     });
                     if selected {
-                        let row = ui.scope(|ui| Self::page_buttons(ui, &numbers, number));
-                        order = row.inner.or(order.take());
-                        self.buttons = row.response.rect.height();
-                        self.opened.insert(number);
-                    } else if self.opened.contains(&number) {
-                        ui.allocate_space(vec2(0.0, self.buttons));
+                        let bottom = ui.min_rect().bottom();
+                        order = Self::page_buttons(ui, &numbers, number, locked).or(order.take());
+                        buttons = Some((number, ui.min_rect().bottom() - bottom));
                     }
                     response
                 });
@@ -1151,6 +1160,8 @@ impl Work {
                 }
             }
         });
+        self.shelf.buttons = buttons;
+        self.shelf.offset = shown.state.clamped_offset().y;
         // 押したページは見えているので、一覧は動かさない
         let still = clicked.is_some() || asked.is_some();
         if let Some(number) = clicked {
@@ -1169,6 +1180,9 @@ impl Work {
         }
         if let Some(order) = order {
             self.rearrange(ui.ctx(), order);
+        }
+        if let Some((number, on)) = bolt {
+            self.lock(ui.ctx(), number, on);
         }
     }
 
@@ -1246,7 +1260,9 @@ impl Work {
                             ui.horizontal_wrapped(|ui| {
                                 ui.add_space(26.0);
                                 for fix in &d.fixes {
-                                    let button = button(ui, icons::WRENCH, fixing::label(fix));
+                                    let button = egui::Button::new((icon(icons::WRENCH), fixing::label(fix)));
+                                    let able = !self.locked(*number);
+                                    let button = ui.add_enabled(able, button).on_disabled_hover_text(protect::LOCKED);
                                     if button.on_hover_text("押すとすぐに直します。「元に戻す」で戻せます").clicked()
                                     {
                                         chosen = Some((*number, fix.clone()));
@@ -1279,6 +1295,10 @@ impl Work {
     /// 選んだもの。フキダシなら、セリフを書く欄を出す
     fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>) {
         ui.add_space(4.0);
+        if self.editing.is_none() && self.locked(self.selected) {
+            self.locked_form(ui);
+            return;
+        }
         let Some(editing) = &mut self.editing else {
             let group = self.group();
             if !group.is_empty() {
@@ -1377,6 +1397,8 @@ impl Work {
         let (outline, knobs) = (self.outline(), self.size_knobs());
         let (group, band) = (self.group(), self.band(ui));
         let stuck = self.stuck.clone();
+        let locked = self.locked(self.selected);
+        let (faces, outline) = if locked { (vec![], None) } else { (faces, outline) };
         let numbers = if self.numbered { self.order_marks() } else { vec![] };
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
@@ -1574,7 +1596,7 @@ impl Work {
                         None => sheet.panel_at(p) == Some(&m.target),
                     })
                 }
-                grip = sheet.grab(p, REACH * px, id.as_deref(), place.as_ref()).filter(|_| !state.stale);
+                grip = sheet.grab(p, REACH * px, id.as_deref(), place.as_ref()).filter(|_| !state.stale && !locked);
                 if let Some((n, by, other)) = beside.filter(|b| facing::inside([w, h], b.1, p)) {
                     grip = grip.take().filter(facing::is_handle);
                     let placed = other.and_then(|s| Some((s, &s.placed.as_ref()?.0)));
@@ -1714,7 +1736,7 @@ impl Work {
     /// 書きかけを保存して、コマを選ぶ
     fn pick(&mut self, ctx: &egui::Context, target: Option<String>) {
         if self.leave(ctx) {
-            self.picked = target.map(|t| (self.selected, t));
+            self.picked = target.filter(|_| !self.locked(self.selected)).map(|t| (self.selected, t));
         }
     }
 }
@@ -2968,39 +2990,103 @@ text = "うう"
         // 一覧に見えている、ページの番号の場所
         let places = |s: &Screen| -> BTreeMap<u32, f32> {
             let listed = s.texts.iter().filter(|t| t.1.right() < LIST);
-            listed.filter_map(|(t, place)| Some((t.parse().ok()?, place.top()))).collect()
+            let found: Vec<(u32, Rect)> = listed.filter_map(|(t, place)| Some((t.parse().ok()?, *place))).collect();
+            // 端で切れているものは、場所が分からない
+            let whole = found.iter().map(|f| f.1.height()).fold(0.0, f32::max) - 0.1;
+            found.iter().filter(|f| f.1.height() >= whole).map(|(n, place)| (*n, place.top())).collect()
         };
+        let rest = |s: &mut Screen| (0..60).for_each(|_| s.send(vec![]));
+        let first = places(&s);
+        let row = (first[&2] - first[&1]) - (first[&3] - first[&2]);
+        assert!(row > 20.0, "{first:?}");
         let click = |s: &mut Screen, number: u32, above: f32| {
             let old = places(s);
             s.click(pos2(LIST / 2.0, old[&number] - above));
             // 一覧が動くとしたら、なめらかに動くので、止まるまで待つ
-            for _ in 0..20 {
-                s.send(vec![]);
-            }
+            rest(s);
             assert_eq!(s.work().selected, number);
             let new = places(s);
-            for (n, top) in old.iter().filter(|(n, _)| **n <= number) {
-                assert!((new[n] - top).abs() < 0.5, "{number}を押すと{n}が動く: {top} -> {}", new[n]);
+            assert!((new[&number] - old[&number]).abs() < 0.5, "{number}を押すと動く: {old:?} -> {new:?}");
+            // ボタンの場所が空くのは、選んだページの下だけ
+            let usual = first[&3] - first[&2];
+            for (n, top) in &new {
+                let Some(next) = new.get(&(n + 1)) else { continue };
+                let gap = next - top - if *n == number { row } else { 0.0 };
+                assert!((gap - usual).abs() < 0.5, "{number}を押すと{n}の下が空く: {new:?}");
             }
-            (old, new)
         };
-        // 下のページが動いて、ボタンの場所が空く
-        let (old, new) = click(&mut s, 2, 20.0);
-        assert!(new[&3] > old[&3] + 20.0);
-        for number in [3, 1, 2, 3] {
+        for number in [2, 3, 1, 2, 3] {
             click(&mut s, number, 20.0);
         }
+        // 先頭に残った空きは、一覧からポインターが離れると詰まる
+        assert!(places(&s)[&1] > first[&1] + 20.0);
+        s.send(vec![Event::PointerMoved(pos2(600.0, 400.0))]);
+        rest(&mut s);
+        assert!((places(&s)[&1] - first[&1]).abs() < 0.5);
         // 途中まで送ったところで、上の端が隠れたページと、下のページを押す
         for down in [-500.0, -3000.0] {
             s.scroll_at(pos2(LIST / 2.0, 500.0), down);
-            for _ in 0..60 {
-                s.send(vec![]);
-            }
-            let seen: Vec<u32> = places(&s).into_keys().collect();
-            for number in [seen[0], seen[seen.len() - 1], seen[0]] {
-                click(&mut s, number, 5.0);
-            }
+            rest(&mut s);
+            // 押すと、下のページは見えなくなることがある
+            let (top, bottom) = (*places(&s).keys().next().unwrap(), *places(&s).keys().last().unwrap());
+            click(&mut s, bottom, 5.0);
+            let top = top.max(*places(&s).keys().next().unwrap());
+            click(&mut s, top, 5.0);
+            let bottom = *places(&s).keys().last().unwrap();
+            click(&mut s, bottom, 5.0);
         }
+        // 空きを抱えたまま先頭に戻っても、余分な空きは残らない
+        s.scroll_at(pos2(LIST / 2.0, 500.0), 5000.0);
+        rest(&mut s);
+        assert!((places(&s)[&1] - first[&1]).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_locked_page_is_only_looked_at() {
+        let work = testing::Work::new("locked");
+        let file = |n: u32| std::fs::read_to_string(work.0.join(format!("pages/{n:03}.toml"))).unwrap();
+        let mut s = Screen::new(&work);
+        let before = file(1);
+        let center = |s: &Screen, id: &str| {
+            let sheet = &s.work().pages[&1].placed.as_ref().unwrap().0;
+            let [l, t, r, b] = sheet.rect(id).unwrap();
+            [(l + r) / 2.0, (t + b) / 2.0]
+        };
+        let b1 = center(&s, "b1");
+        s.push("このページの編集をロックする");
+        s.reread(1);
+        assert!(file(1).contains("locked = true"));
+        let locked = file(1);
+        // クリック、ドラッグ、囲む、キー、道具、ごみ箱、元に戻すのどれでも変わらない
+        s.click(s.at(b1));
+        assert!(s.work().editing.is_none() && s.work().picked.is_none());
+        s.drag(b1, [10.0, 10.0]);
+        s.key_with(Key::A, Modifiers::COMMAND);
+        s.key(Key::Delete);
+        assert!(s.work().group().is_empty());
+        s.push("フキダシ");
+        s.push(icons::TRASH);
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        for _ in 0..20 {
+            s.send(vec![]);
+        }
+        assert_eq!((file(1), s.work().pages.len()), (locked, 2));
+        // まとめて置き換えても、ロックしたページは飛ばす
+        let ctx = s.ctx.clone();
+        let w = s.app.work.as_mut().unwrap();
+        w.open_lines(&ctx);
+        w.lines.as_mut().unwrap().set_words("おはよう", "こんばんは");
+        s.send(vec![]);
+        s.push("1か所を全部置き換える");
+        s.reread(2);
+        assert!(file(1).contains("おはよう") && file(2).contains("こんばんは"));
+        s.push("閉じる");
+        // 外すと、元どおりになって、また直せる
+        s.push("ロックを外す");
+        s.reread(1);
+        assert_eq!(file(1), before);
+        s.click(s.at(b1));
+        assert!(s.work().editing.is_some());
     }
 
     #[test]

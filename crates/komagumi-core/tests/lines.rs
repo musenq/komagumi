@@ -77,7 +77,7 @@ fn a_name_is_replaced_in_every_page() {
 
     // 確かめるだけなら、書き換えない
     let plan = replace(&project, &[1, 2], "太郎", "次郎", true).unwrap();
-    assert_eq!(plan.iter().map(|r| r.changes[0].count).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(plan.pages.iter().map(|r| r.changes[0].count).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(work.source(1), PAGE);
     let done = replace(&project, &[1, 2], "太郎", "次郎", false).unwrap();
     assert_eq!(done, plan);
@@ -85,11 +85,11 @@ fn a_name_is_replaced_in_every_page() {
     assert_eq!(work.source(1), PAGE.replace("太郎《たろう》、", "次郎、"));
     assert_eq!(lines(&project, &[2], None).unwrap()[0].lines[0].text, "次郎、待って。\n次郎!");
     // どのページも、置き換える前に戻せる
-    for r in &done {
+    for r in &done.pages {
         history::travel(&work.0, Target::Page(r.page), Some(&r.version), Step::Undo).unwrap();
     }
     assert_eq!(work.source(1), PAGE);
-    assert!(replace(&project, &[1, 2], "三郎", "", false).unwrap().is_empty());
+    assert!(replace(&project, &[1, 2], "三郎", "", false).unwrap().pages.is_empty());
     assert!(replace(&project, &[1], "", "あ", false).is_err());
 
     // 読めないページがあれば、ほかのページも変えない

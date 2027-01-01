@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::edit::{ApplyError, error, replace_file, stale_unless, version};
 use crate::manuscript::{BOOK_FILE, read};
 use crate::pages::{self, Shift};
+use crate::protect::{unlocked, without_lock};
 use crate::{Error, Project, Result, edit_book};
 
 pub(crate) const FOLDER: &str = ".komagumi";
@@ -211,6 +212,7 @@ impl History {
 
     /// 中身を残す。履歴に入れるのは `push`
     fn keep(&self, source: &str) -> Result<()> {
+        let source = &*without_lock(source);
         self.prepare()?;
         let path = self.folder.join(format!("{}.toml", version(source)));
         if std::fs::read_to_string(&path).is_ok_and(|s| s == source) {
@@ -233,6 +235,7 @@ impl History {
     }
 
     fn push(&mut self, source: &str, note: &str) -> Result<()> {
+        let source = &*without_lock(source);
         let version = version(source);
         if self.head().is_some_and(|s| s.version == version) {
             return Ok(());
@@ -327,6 +330,9 @@ pub(crate) fn save(
     edited: &str,
     note: &str,
 ) -> std::result::Result<(), ApplyError> {
+    if let Target::Page(n) = target {
+        unlocked(n, source)?;
+    }
     // 戻せなくなるよりは、編集を断る。先に両方の中身を残してから書き換える
     let mut history = History::open(root, target);
     history.catch_up(source)?;
@@ -386,6 +392,9 @@ pub fn travel(root: &Path, target: Target, given: Option<&str>, step: Step) -> s
     let source = read(&path)?;
     if let Some(given) = given {
         stale_unless(given, &source)?;
+    }
+    if let Target::Page(n) = target {
+        unlocked(n, &source)?;
     }
     let mut history = History::open(root, target);
     if history.states.is_empty() {

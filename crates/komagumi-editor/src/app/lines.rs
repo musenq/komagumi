@@ -44,6 +44,8 @@ struct Row {
     target: String,
     text: String,
     about: String,
+    /// 編集ロック中のページなので、読むだけ
+    locked: bool,
 }
 
 enum Do {
@@ -156,6 +158,7 @@ impl Work {
                     target: format!("{}/{}", b.panel, b.id),
                     text: b.text.clone(),
                     about: format!("{home}　{shape}"),
+                    locked: written.locked,
                 });
             }
         }
@@ -206,7 +209,8 @@ impl Work {
                 ui.label("→");
                 field(ui, "to", &mut lines.to, "置き換える言葉");
                 if !lines.find.is_empty() {
-                    let count: usize = rows.iter().map(|r| find(&r.text, &lines.find).len()).sum();
+                    let count: usize =
+                        rows.iter().filter(|r| !r.locked).map(|r| find(&r.text, &lines.find).len()).sum();
                     let all = egui::Button::new((icon(icons::SWAP), format!("{count}か所を全部置き換える")));
                     let able = count > 0 && ready && lines.find != lines.to;
                     let about = "全部のページをまとめて書き換えます。あとで、まとめて元に戻せます";
@@ -257,6 +261,12 @@ impl Work {
                             }
                         });
                         ui.vertical(|ui| {
+                            if page[0].locked {
+                                ui.horizontal(|ui| {
+                                    ui.label(icon(icons::LOCK).color(PICKED));
+                                    ui.weak("編集ロック中なので、読むだけです。置き換えもしません");
+                                });
+                            }
                             if state.stale {
                                 ui.colored_label(ERROR, "原稿を読めないので、前の内容です。直すと書き換えられます");
                             }
@@ -275,7 +285,8 @@ impl Work {
                                     let key = (row.page, row.id.clone());
                                     let draft = lines.drafts.get(&key);
                                     let mut text = draft.map_or_else(|| row.text.clone(), |d| d.text.clone());
-                                    let hit = !lines.find.is_empty() && !find(&text, &lines.find).is_empty();
+                                    let hit =
+                                        !row.locked && !lines.find.is_empty() && !find(&text, &lines.find).is_empty();
                                     let side = if hit { 104.0 } else { 0.0 };
                                     ui.vertical(|ui| {
                                         ui.set_width(ui.available_width() - side - 16.0);
@@ -289,6 +300,7 @@ impl Work {
                                             .desired_rows(1)
                                             .desired_width(f32::INFINITY)
                                             .event_filter(FILTER)
+                                            .interactive(!row.locked)
                                             .layouter(&mut layout);
                                         let edit = ui.add(edit);
                                         if edit.has_focus() {
@@ -380,6 +392,7 @@ impl Work {
         }
         let written =
             self.pages.iter().filter(|(_, s)| !s.stale).filter_map(|(n, s)| Some((*n, s.placed.as_ref()?.1.clone())));
+        let written = written.filter(|(_, page)| !page.locked);
         let plans: Vec<_> = written
             .map(|(n, page)| {
                 let (changes, edits) = replacing(&page, &query, &to);

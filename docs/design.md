@@ -179,6 +179,7 @@ CLIを先に作り、MCPは同じ実行ファイルの`komagumi mcp`として足
 | `komagumi render 1 -o p1.png` | `render_page` | 描画する。コマ1つだけの拡大（`--panel`）、IDの表示（`--ids`）、`at` の目盛り（`--grid`）も可 |
 | `komagumi overview` | `render_overview` | 全ページを見開きの形に並べた1枚の画像にする |
 | `komagumi export`、`komagumi render --format` | `export` | 全ページを1冊のPDFか電子書籍（EPUB）か、1ページずつの画像（レイヤーの分かれたPSDも）に書き出す |
+| `komagumi protect 3` | | ページに編集ロックをかける。`--off` で外す。AIに外させないため、MCPにはない |
 | `komagumi lock` | | 使っているフォントを記録し直す |
 | `komagumi format` | `get_format`（リソースとしても公開） | 原稿の書き方と例。MCPでは1度に返す量を減らすため、`section` で分けて読む |
 | `komagumi schema` | リソースとして公開 | 原稿形式のJSON Schema |

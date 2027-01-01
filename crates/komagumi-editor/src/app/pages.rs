@@ -31,6 +31,43 @@ struct Arranged {
     to: u32,
 }
 
+/// 一覧の並び具合。ほかのページを選ぶと、前のページの下のボタンが消えて、続きが上へ詰まる。
+/// 選んだページが画面の上で動かないように、詰まった分だけスクロールの位置を変える
+#[derive(Default)]
+pub(super) struct Shelf {
+    /// 最後にボタンを出したページと、ボタンの行の高さ
+    pub buttons: Option<(u32, f32)>,
+    /// 最後のスクロールの位置
+    pub offset: f32,
+    /// 先頭に近くて、スクロールでは足りない分の空き。一覧からポインターが離れたら詰める
+    pub above: f32,
+}
+
+impl Shelf {
+    /// 空きを詰める速さ（1秒あたり）
+    const SPEED: f32 = 240.0;
+
+    /// 描く前に、スクロールの位置を決める
+    pub fn hold(&mut self, ui: &egui::Ui, numbers: &[u32], selected: u32) -> egui::ScrollArea {
+        let area = egui::ScrollArea::vertical().auto_shrink(false);
+        if let Some((old, height)) = self.buttons.filter(|b| b.0 != selected) {
+            let place = |n| numbers.iter().position(|m| *m == n);
+            if place(old).zip(place(selected)).is_some_and(|(old, new)| old < new) {
+                self.above += height;
+            }
+        }
+        // 空きは、スクロールで隠れるなら、見えないうちになくす
+        let hidden = self.above.min(self.offset.max(0.0));
+        self.above -= hidden;
+        let away = ui.ctx().pointer_latest_pos().is_none_or(|p| !ui.max_rect().contains(p));
+        if self.above > 0.0 && away {
+            self.above = (self.above - Self::SPEED * ui.input(|i| i.stable_dt.min(0.05))).max(0.0);
+            ui.ctx().request_repaint();
+        }
+        if hidden > 0.0 { area.vertical_scroll_offset(self.offset - hidden) } else { area }
+    }
+}
+
 impl Work {
     /// 一覧の上のボタン
     pub(super) fn order_buttons(&mut self, ui: &mut egui::Ui) -> Option<Order> {
@@ -58,7 +95,7 @@ impl Work {
     }
 
     /// 選んでいるページの下のボタン
-    pub(super) fn page_buttons(ui: &mut egui::Ui, numbers: &[u32], number: u32) -> Option<Order> {
+    pub(super) fn page_buttons(ui: &mut egui::Ui, numbers: &[u32], number: u32, locked: bool) -> Option<Order> {
         let mut chosen = None;
         let at = numbers.iter().position(|n| *n == number);
         let next = |step| at.and_then(|i| i.checked_add_signed(step)).and_then(|i| numbers.get(i)).copied();
@@ -93,8 +130,12 @@ impl Work {
                 });
                 menu.on_hover_text("このページを、離れた位置へ動かす");
             }
-            if tool_of(ui, width, icons::TRASH, "このページを消します。「並びを戻す」で戻せます", true).clicked()
-            {
+            let about = if locked {
+                "編集ロック中なので、消せません"
+            } else {
+                "このページを消します。「並びを戻す」で戻せます"
+            };
+            if tool_of(ui, width, icons::TRASH, about, !locked).clicked() {
                 chosen = Some(Order::Remove);
             }
         });

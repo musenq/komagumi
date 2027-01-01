@@ -308,6 +308,25 @@ fn words_are_found_and_replaced_from_the_command_line() {
 }
 
 #[test]
+fn a_finished_page_is_locked_and_unlocked() {
+    let work = Work::new("protect");
+    let before = read(&work.page());
+    assert!(work.run(&["protect", "1"]).status.success());
+    let out = work.run(&["remove", "1"]);
+    assert!(!out.status.success());
+    let reason = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(reason.contains("komagumi protect 1 --off"), "{reason}");
+    let out = work.run(&["replace", "セリフ", "文"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("編集ロック中"));
+    // 検査と書き出しは、いつもどおりできる
+    work.json(true, &["check", "--json"]);
+    assert!(work.run(&["render"]).status.success());
+    assert!(work.run(&["protect", "1", "--off"]).status.success());
+    assert_eq!(read(&work.page()), before);
+    assert!(!work.run(&["protect", "9"]).status.success());
+}
+
+#[test]
 fn a_panel_can_be_drawn_alone_with_ids() {
     let work = Work::new("panel");
     assert!(work.run(&["render", "1", "--panel", "p2", "--ids"]).status.success());
