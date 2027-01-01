@@ -6,11 +6,13 @@ mod chase;
 mod cutting;
 mod faces;
 mod facing;
+mod lines;
 mod nudge;
 mod output;
 mod pages;
 mod parts;
 mod past;
+mod pour;
 mod setup;
 mod shapes;
 mod sheet;
@@ -187,6 +189,10 @@ struct Work {
     spread: Option<spread::Spread>,
     /// 原稿を直接書く窓
     source: Option<source::Source>,
+    /// 全ページのセリフの窓
+    lines: Option<lines::Lines>,
+    /// 何ページもまとめて書き換えたもの。まとめて元に戻せる
+    batch: Option<lines::Batch>,
 }
 
 #[derive(Default)]
@@ -294,6 +300,8 @@ impl App {
             past: None,
             spread: None,
             source: None,
+            lines: None,
+            batch: None,
         });
     }
 
@@ -334,6 +342,7 @@ impl App {
                 work.show_spread(ui.ctx());
                 work.show_templates(ui.ctx());
                 work.show_source(ui.ctx(), &mut self.ime, window);
+                work.show_lines(ui.ctx(), &mut self.ime);
                 work.close(ui.ctx());
             }
             None => {
@@ -439,6 +448,7 @@ impl App {
             "templates" => work.choosing = true,
             "facing" => work.pair(true),
             "source" => work.open_source(ctx),
+            "lines" => work.open_lines(ctx),
             "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true }, true),
             _ => work.open_settings(ctx, name.strip_prefix("styles.")),
         }
@@ -480,7 +490,11 @@ fn root_of(path: &Path) -> PathBuf {
 impl Work {
     /// 手前に窓が出ていて、後ろのページに触れないか
     fn covered(&self) -> bool {
-        self.exporting.is_some() || self.spread.is_some() || self.source.is_some() || self.choosing
+        self.exporting.is_some()
+            || self.spread.is_some()
+            || self.source.is_some()
+            || self.choosing
+            || self.lines.is_some()
     }
 
     /// `covered` は、手前に別の窓が出ていて、触れないとき
@@ -844,7 +858,10 @@ impl Work {
 
     /// 閉じる前に保存する。保存できないときは、1度だけ引き止める
     fn close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.closing && (!self.save(ctx) || self.source_dirty()) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.closing
+            && (!self.save(ctx) || !self.save_lines() || self.source_dirty())
+        {
             self.closing = true;
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -957,6 +974,8 @@ impl Work {
             self.travel(ctx, Step::Undo);
         } else if key(Modifiers::COMMAND, Key::S) {
             self.save(ctx);
+        } else if key(Modifiers::COMMAND, Key::F) {
+            self.open_lines(ctx);
         }
         if ui.ctx().egui_wants_keyboard_input() {
             return;
@@ -1232,36 +1251,10 @@ impl Work {
         }
         ime.keep_undo(ui.ctx(), id);
 
-        let (mut save, mut undo_all) = (response.lost_focus(), false);
-        match editing.problem.clone() {
-            Some(Problem::Changed(file)) => {
-                ui.colored_label(
-                    ERROR,
-                    "書いている間に、AIかほかのアプリが同じセリフを書き換えました。どちらを残しますか",
-                );
-                ui.group(|ui| ui.label(if file.is_empty() { "（空）" } else { &file }));
-                ui.horizontal_wrapped(|ui| {
-                    undo_all = ui.button("上の文にする").clicked();
-                    if ui.button("自分の文で上書き").clicked() {
-                        editing.insist();
-                        save = true;
-                    }
-                });
-            }
-            Some(Problem::Gone) => {
-                ui.colored_label(
-                    ERROR,
-                    "書いている間に、このフキダシが消されました。要る文はコピーしてから、捨ててください",
-                );
-                undo_all = ui.button("書きかけを捨てる").clicked();
-            }
-            Some(Problem::Failed(reason)) => {
-                ui.colored_label(ERROR, format!("保存できません：{reason}"));
-                ui.horizontal_wrapped(|ui| {
-                    save |= ui.button("もう一度保存する").clicked();
-                    undo_all = ui.button("書きかけを捨てる").clicked();
-                });
-            }
+        let (mut save, mut undo_all) = trouble(ui, editing);
+        save |= response.lost_focus();
+        match &editing.problem {
+            Some(_) => {}
             None if editing.dirty() => {
                 ui.horizontal_wrapped(|ui| {
                     save |= ui
@@ -1618,6 +1611,40 @@ impl Work {
             self.picked = target.map(|t| (self.selected, t));
         }
     }
+}
+
+/// セリフを保存できない理由と、どうするかのボタン。保存し直すか、書きかけを捨てるかを返す
+fn trouble(ui: &mut egui::Ui, editing: &mut Editing) -> (bool, bool) {
+    let (mut save, mut undo_all) = (false, false);
+    match editing.problem.clone() {
+        Some(Problem::Changed(file)) => {
+            ui.colored_label(ERROR, "書いている間に、AIかほかのアプリが同じセリフを書き換えました。どちらを残しますか");
+            ui.group(|ui| ui.label(if file.is_empty() { "（空）" } else { &file }));
+            ui.horizontal_wrapped(|ui| {
+                undo_all = ui.button("上の文にする").clicked();
+                if ui.button("自分の文で上書き").clicked() {
+                    editing.insist();
+                    save = true;
+                }
+            });
+        }
+        Some(Problem::Gone) => {
+            ui.colored_label(
+                ERROR,
+                "書いている間に、このフキダシが消されました。要る文はコピーしてから、捨ててください",
+            );
+            undo_all = ui.button("書きかけを捨てる").clicked();
+        }
+        Some(Problem::Failed(reason)) => {
+            ui.colored_label(ERROR, format!("保存できません：{reason}"));
+            ui.horizontal_wrapped(|ui| {
+                save |= ui.button("もう一度保存する").clicked();
+                undo_all = ui.button("書きかけを捨てる").clicked();
+            });
+        }
+        None => {}
+    }
+    (save, undo_all)
 }
 
 /// セリフの欄の名前。元に戻す履歴がまざらないよう、フキダシごとに分ける
@@ -3494,5 +3521,136 @@ mod tests {
         s.app.work.as_mut().unwrap().take_images(&s.ctx.clone(), &[work.0.join("a.png")]);
         s.reread(3);
         assert!(!file(3).contains("continues") && file(3).contains("image = \"a.png\""), "{}", file(3));
+    }
+
+    #[test]
+    fn every_line_is_read_edited_and_replaced_in_one_window() {
+        let work = testing::Work::new("lines");
+        let file = |n: u32| std::fs::read_to_string(work.0.join(format!("pages/00{n}.toml"))).unwrap();
+        let mut s = Screen::new(&work);
+        s.push("セリフの一覧");
+        s.send(vec![]);
+        assert!(s.find("1ページ").is_some() && s.texts.iter().filter(|t| t.0 == "こんにちは").count() == 2);
+        // 欄の中で書いて、外を押すと保存する
+        let place = s.find("おはよう").unwrap().right_center();
+        s.click(place);
+        s.write("！");
+        s.send(vec![]);
+        assert!(!file(1).contains("おはよう！"));
+        s.click(s.find("セリフの一覧").unwrap().center());
+        s.reread(1);
+        assert!(file(1).contains("おはよう！") && !file(2).contains("おはよう！"));
+
+        // 探すと絞られ、全部のページをまとめて置き換えられる
+        let words = |s: &mut Screen, find: &str, to: &str| {
+            s.app.work.as_mut().unwrap().lines.as_mut().unwrap().set_words(find, to);
+            s.send(vec![]);
+            s.send(vec![]);
+        };
+        let before = [file(1), file(2)];
+        words(&mut s, "おはよう", "やあ");
+        assert!(s.find("こんにちは").is_none());
+        s.click(s.find("2か所を全部置き換える").unwrap().center());
+        s.reread_all();
+        assert!(file(1).contains("やあ！") && file(2).contains("やあ\""));
+        words(&mut s, "", "");
+        assert!(s.find("「おはよう」を2か所、「やあ」に置き換えました").is_some(), "{:?}", s.texts);
+        s.click(s.find("まとめて元に戻す").unwrap().center());
+        s.reread_all();
+        assert_eq!([file(1), file(2)], before);
+        // 1つだけ置き換える
+        words(&mut s, "こんにちは", "では");
+        s.click(s.find("置き換える").unwrap().center());
+        s.reread_all();
+        assert!(file(1).contains("では") && file(2) == before[1]);
+
+        // 書いている間に同じセリフがほかで変わったら、どちらを残すか聞く
+        words(&mut s, "", "");
+        s.click(s.find("おはよう").unwrap().right_center());
+        s.write("ございます");
+        s.send(vec![]);
+        work.write("pages/002.toml", &before[1].replace("おはよう", "やっほー"));
+        s.until(|a| a.work.as_ref().unwrap().lines.as_ref().unwrap().drafts_in_trouble());
+        s.send(vec![]);
+        s.click(s.find("自分の文で上書き").unwrap().center());
+        s.reread_all();
+        assert!(file(2).contains("おはようございます"), "{}", file(2));
+
+        // 名前を押すと、そのフキダシへ移る
+        s.send(vec![]);
+        let last = s.texts.iter().rfind(|t| t.0 == "b2").unwrap().1.center();
+        s.click(last);
+        s.send(vec![]);
+        assert!(s.work().lines.is_none());
+        assert_eq!((s.work().selected, s.editing().id.as_str()), (2, "b2"));
+    }
+
+    #[test]
+    fn a_script_is_poured_from_the_window() {
+        let work = testing::Work::new("pour");
+        let file = |n: u32| std::fs::read_to_string(work.0.join(format!("pages/00{n}.toml"))).unwrap();
+        let mut s = Screen::new(&work);
+        s.key_with(Key::F, Modifiers::COMMAND);
+        s.send(vec![]);
+        s.click(s.find("台本を流し込む…").unwrap().center());
+        let text = "2ページ\n1コマ目\n太郎「来たよ」\n歩いてくる\n3ページ\n1コマ目\n「ひとつ」\n4コマ目\nN「おわり」";
+        s.app.work.as_mut().unwrap().lines.as_mut().unwrap().pour.as_mut().unwrap().set_text(text);
+        // 窓の大きさが決まるまで待つ
+        (0..4).for_each(|_| s.send(vec![]));
+        // 足りないページは、コマの数に合わせて足せる
+        assert!(s.find("台本のページが、1ページ足りません").is_some() && s.find("歩いてくる").is_some());
+        s.click(s.find("足りないページを足す").unwrap().center());
+        s.until(|a| a.work.as_ref().unwrap().pages.get(&3).is_some_and(|p| p.placed.is_some()));
+        s.reread_all();
+        s.send(vec![]);
+        let before = file(2);
+        s.click(s.find("3個のセリフを流し込む").unwrap().center());
+        s.reread_all();
+        assert_eq!(s.texts_of(2), ["おはよう", "来たよ", "こんにちは"]);
+        assert_eq!(s.texts_of(3), ["ひとつ", "おわり"]);
+        assert!(file(3).contains("shape = \"box\"") && file(3).contains("panel = \"p4\""), "{}", file(3));
+        s.send(vec![]);
+        s.click(s.find("まとめて元に戻す").unwrap().center());
+        s.reread_all();
+        assert_eq!(file(2), before);
+        assert!(s.texts_of(3).is_empty());
+    }
+
+    #[test]
+    fn a_style_can_follow_the_shape() {
+        let work = testing::Work::new("by-shape");
+        work.write(
+            BOOK_FILE,
+            "schema = 1\n[styles.loud]\nfont = \"gothic\"\nsize = 24\n[styles.soft]\nfont = \"antique\"\nsize = 18\n",
+        );
+        let book = || std::fs::read_to_string(work.0.join(BOOK_FILE)).unwrap();
+        let mut s = Screen::new(&work);
+        s.app.set_up(&s.ctx.clone(), "styles.loud");
+        s.push("トゲ");
+        s.until(|a| a.work.as_ref().unwrap().pages.values().all(PageState::fresh));
+        assert!(book().contains("shapes = [\"burst\"]"), "{}", book());
+        // 1つの形に使えるのは、1つだけ
+        s.app.set_up(&s.ctx.clone(), "styles.soft");
+        s.push("トゲ");
+        s.reread_all();
+        assert_eq!(book().matches("burst").count(), 1);
+        s.edit(1, "p1/b1");
+        s.app
+            .work
+            .as_mut()
+            .unwrap()
+            .act(&s.ctx.clone(), Act::Reshape("b1".into(), komagumi_core::manuscript::Shape::Burst));
+        s.reread(1);
+        s.until(|a| page(a, 1).placed.as_ref().unwrap().1.balloons[0].style == "loud");
+        s.send(vec![]);
+        s.push("書体：loud（形に合わせて）");
+        s.push("normal");
+        s.reread(1);
+        let written = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
+        assert!(written().contains("style = \"normal\""));
+        s.push("書体：normal");
+        s.push("形に合わせる（loud）");
+        s.reread(1);
+        assert!(!written().contains("style ="));
     }
 }

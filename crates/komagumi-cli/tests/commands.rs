@@ -220,6 +220,22 @@ fn edits_can_be_undone_and_redone() {
 }
 
 #[test]
+fn words_are_found_and_replaced_from_the_command_line() {
+    let w = Work::new("lines");
+    let out = |args: &[&str]| String::from_utf8(w.run(args).stdout).unwrap();
+    assert!(out(&["lines"]).contains("p1/b1 ここに／セリフを／書きます。"));
+    assert!(out(&["lines", "--find", "ないことば"]).contains("セリフ0個"));
+    let before = read(&w.page());
+    assert!(out(&["replace", "セリフ", "言葉", "--dry-run"]).contains("まだ書き換えていません"));
+    assert_eq!(read(&w.page()), before);
+    assert!(out(&["replace", "セリフ", "言葉"]).contains("komagumi undo 1"));
+    assert!(read(&w.page()).contains("言葉を"));
+    out(&["undo", "1"]);
+    assert_eq!(read(&w.page()), before);
+    assert!(!w.run(&["replace", "", "あ"]).status.success());
+}
+
+#[test]
 fn a_panel_can_be_drawn_alone_with_ids() {
     let work = Work::new("panel");
     assert!(work.run(&["render", "1", "--panel", "p2", "--ids"]).status.success());

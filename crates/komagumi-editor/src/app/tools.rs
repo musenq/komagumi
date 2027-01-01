@@ -22,6 +22,12 @@ impl Work {
         if gear.on_hover_text(about).clicked() {
             if open { self.close_settings() } else { self.open_settings(ui.ctx(), None) }
         }
+        let lines = ui.add_enabled(!empty, egui::Button::new((icon(icons::CHATS), "セリフの一覧")));
+        let about =
+            "全ページのセリフを並べて、読む、直す、探す、まとめて置き換える。台本の流し込みもここです（Ctrl+F）";
+        if lines.on_hover_text(about).clicked() {
+            self.open_lines(ui.ctx());
+        }
         ui.separator();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let export = ui.add_enabled(!empty, primary(icons::EXPORT, "書き出す…"));

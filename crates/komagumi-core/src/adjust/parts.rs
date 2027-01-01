@@ -344,13 +344,24 @@ impl Sheet {
 
     /// コマにフキダシを足す。ほかのフキダシと重なりにくい所に置き、読む順に合う場所に書く
     pub fn add_balloon(&self, panel: &str, text: &str) -> Option<Added> {
-        let spot = self.panel(panel)?;
-        let at = self.free_spot(spot, None);
-        let id = self.new_id("b");
-        let before = self.balloons.iter().rfind(|b| self.rank(&b.panel) <= self.rank(panel)).map(|b| ("after", &b.id));
-        let place = before.or_else(|| self.balloons.first().map(|b| ("before", &b.id)));
+        let (id, order) = self.turn_in(panel);
+        let at = self.free_spot(self.panel(panel)?, None);
         let values = [("id", json!(id)), ("panel", json!(panel)), ("at", pair(at)), ("text", json!(text))];
-        Some(Added { edits: vec![add("balloon", &values, place)], id })
+        Some(Added { edits: vec![add("balloon", &values, self.marker(order))], id })
+    }
+
+    /// コマに足すフキダシのIDと、読む順で何番目に入れるか
+    pub(super) fn turn_in(&self, panel: &str) -> (String, usize) {
+        let before = self.balloons.iter().rposition(|b| self.rank(&b.panel) <= self.rank(panel));
+        (self.new_id("b"), before.map_or(0, |i| i + 1))
+    }
+
+    /// 読む順で `order` 番目に入れるときの、目印にするフキダシ
+    pub(super) fn marker(&self, order: usize) -> Option<(&'static str, &String)> {
+        match order.checked_sub(1) {
+            Some(i) => self.balloons.get(i).map(|b| ("after", &b.id)),
+            None => self.balloons.first().map(|b| ("before", &b.id)),
+        }
     }
 }
 

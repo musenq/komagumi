@@ -3,7 +3,7 @@
 use komagumi_core::compose::compose;
 use komagumi_core::edit::round;
 use komagumi_core::manuscript::{
-    self, Direction, FacePart, Margin, NumberPosition, NumberSetup, PageNumber, Side, TextColor,
+    self, Direction, FacePart, Margin, NumberPosition, NumberSetup, PageNumber, Shape, Side, TextColor,
 };
 use komagumi_core::scene::{Color, Shadow};
 use komagumi_core::{Project, font};
@@ -11,7 +11,7 @@ use komagumi_render::{Area, Options, render};
 use serde_json::{Map, Value, json};
 
 use super::*;
-use crate::look::{section, tool};
+use crate::look::{SHAPES, section, tool};
 use crate::setting::{self, Setting, style_target};
 
 const NORMAL: &str = "normal";
@@ -592,7 +592,9 @@ impl Work {
             ui.horizontal(|ui| {
                 let make = ui.add_enabled(!name.is_empty(), primary(icons::CHECK_CIRCLE, "作る")).clicked();
                 if make || (entered && !name.is_empty()) {
-                    let written = setting.table(&style_target(&state.style)).as_object().cloned();
+                    let mut written = setting.table(&style_target(&state.style)).as_object().cloned();
+                    // 1つの形に使えるスタイルは、1つだけ
+                    _ = written.as_mut().map(|w| w.remove("shapes"));
                     change = Some(setting::Change::AddStyle { name, values: written.unwrap_or_else(usual_style) });
                 }
                 cancel = ui.button("やめる").clicked();
@@ -664,6 +666,26 @@ impl Work {
             });
             ui.end_row();
         });
+
+        if state.style != NORMAL {
+            ui.add_space(4.0);
+            ui.label("この書体を使う形")
+                .on_hover_text("フキダシの書体を選んでいないとき、形に合わせて、この書体にします");
+            ui.horizontal_wrapped(|ui| {
+                for (shape, name, about) in SHAPES {
+                    let on = style.shapes.contains(&shape);
+                    let other = Some(book.style_for(shape)).filter(|s| *s != NORMAL && *s != state.style);
+                    let pick = ui.add_enabled(other.is_none(), egui::Button::selectable(on, name));
+                    let pick = pick.on_hover_text(about);
+                    if pick.on_disabled_hover_text(format!("{} で使っています", other.unwrap_or_default())).clicked()
+                    {
+                        let all = SHAPES.iter().map(|s| s.0).filter(|s| style.shapes.contains(s) != (*s == shape));
+                        let all: Vec<_> = all.map(Shape::name).collect();
+                        form.hold("shapes", if all.is_empty() { Value::Null } else { json!(all) });
+                    }
+                }
+            });
+        }
 
         section(ui, icons::TEXT_T, "文字のフチと影");
         grid(ui, "outline", |ui| {

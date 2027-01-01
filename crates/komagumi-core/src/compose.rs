@@ -10,8 +10,8 @@ use crate::fit::{Fit, image_size};
 use crate::font::Fonts;
 use crate::layout::{PanelShape, Point, Polygon};
 use crate::manuscript::{
-    Cutout, Edge, FacePart, HEADER, Keepout, NumberPosition, NumberSetup, Shape, Side, Style, TailTo, TextColor,
-    WHOLE_PAGE, inside,
+    Balloon, Cutout, Edge, FacePart, HEADER, Keepout, NumberPosition, NumberSetup, Shape, Side, Style, TailTo,
+    TextColor, WHOLE_PAGE, inside,
 };
 use crate::scene::{Color, Glyph, Gradient, Item, Part, Scene, Segment, Shadow, flatten};
 use crate::spread::{self, Joint};
@@ -372,40 +372,7 @@ pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> R
             continue;
         };
         let style = &project.book.styles[&b.style];
-        let faces = faces(style, project, &mut fonts)?;
-        let size = style.size * Q * b.font_scale;
-        let set = |wrap| {
-            let [base, kanji, kana] = faces;
-            let (line_height, horizontal, spacing) = (style.line_height, b.horizontal, style.letter_spacing);
-            let fonts = &fonts.list;
-            typeset(&Setting { fonts, base, kanji, kana, size, line_height, wrap, horizontal, spacing }, &b.text)
-        };
-        // フラッシュと文字だけの形には、二重にする線がない
-        let inset = if b.shape.joins() { Skin::inset(style) } else { 0.0 };
-        let form = Form { shape: b.shape, corner: style.corner_radius, padding: style.padding, inset };
-        let mut text = set(match b.wrap {
-            // ナレーションと描き文字は、短ければ1行のほうが読みやすい
-            None if matches!(b.shape, Shape::Box | Shape::None) => Wrap::Auto,
-            None => Wrap::Balloon,
-            Some(0) => Wrap::Never,
-            Some(n) => Wrap::At(n),
-        });
-        text.turn(b.angle);
-        let radius = match b.size {
-            None => balloon::auto_radius(form, &text, size),
-            Some([w, h]) => {
-                let r = [w / 2.0, h / 2.0];
-                // 大きさが決まっているときは、収まる折り方を探す
-                if b.wrap.is_none() && !b.text.trim_end().contains('\n') && !balloon::contains(form, r, &text) {
-                    text = (3..=16)
-                        .map(|n| set(Wrap::At(n)))
-                        .chain([text])
-                        .min_by(|a, c| balloon::fullness(form, r, a).total_cmp(&balloon::fullness(form, r, c)))
-                        .unwrap_or_default();
-                }
-                r
-            }
-        };
+        let Fitted { form, size, text, radius } = fit(project, &mut fonts, b)?;
         let center = base.frame.at(b.at);
         // つないだものは1つの形になるので、先に書いたほうに合わせる
         let first = &page.balloons[joined(&links, index)[0]];
@@ -597,6 +564,59 @@ fn number(
         Some(false) => w - margin.right.max(SAFE) - half,
     };
     Ok(PlacedNumber { center: [x, (h - margin.bottom / 2.0).min(bottom)], text, ink: Ink::new(&style) })
+}
+
+/// 組んだセリフと、フキダシの形と大きさ
+struct Fitted {
+    form: Form,
+    /// 文字の大きさ（mm）
+    size: f32,
+    text: Block,
+    radius: Point,
+}
+
+fn fit(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Result<Fitted> {
+    let style = &project.book.styles[&b.style];
+    let faces = faces(style, project, fonts)?;
+    let size = style.size * Q * b.font_scale;
+    let set = |wrap| {
+        let [base, kanji, kana] = faces;
+        let (line_height, horizontal, spacing) = (style.line_height, b.horizontal, style.letter_spacing);
+        let fonts = &fonts.list;
+        typeset(&Setting { fonts, base, kanji, kana, size, line_height, wrap, horizontal, spacing }, &b.text)
+    };
+    // フラッシュと文字だけの形には、二重にする線がない
+    let inset = if b.shape.joins() { Skin::inset(style) } else { 0.0 };
+    let form = Form { shape: b.shape, corner: style.corner_radius, padding: style.padding, inset };
+    let mut text = set(match b.wrap {
+        // ナレーションと描き文字は、短ければ1行のほうが読みやすい
+        None if matches!(b.shape, Shape::Box | Shape::None) => Wrap::Auto,
+        None => Wrap::Balloon,
+        Some(0) => Wrap::Never,
+        Some(n) => Wrap::At(n),
+    });
+    text.turn(b.angle);
+    let radius = match b.size {
+        None => balloon::auto_radius(form, &text, size),
+        Some([w, h]) => {
+            let r = [w / 2.0, h / 2.0];
+            // 大きさが決まっているときは、収まる折り方を探す
+            if b.wrap.is_none() && !b.text.trim_end().contains('\n') && !balloon::contains(form, r, &text) {
+                text = (3..=16)
+                    .map(|n| set(Wrap::At(n)))
+                    .chain([text])
+                    .min_by(|a, c| balloon::fullness(form, r, a).total_cmp(&balloon::fullness(form, r, c)))
+                    .unwrap_or_default();
+            }
+            r
+        }
+    };
+    Ok(Fitted { form, size, text, radius })
+}
+
+/// 配置を決めずに、フキダシの大きさの半分（mm）だけを求める
+pub(crate) fn measure(project: &Project, fonts: &mut Fonts, b: &Balloon) -> Result<Point> {
+    Ok(fit(project, fonts, b)?.radius)
 }
 
 /// 英数字、漢字、かなの書体

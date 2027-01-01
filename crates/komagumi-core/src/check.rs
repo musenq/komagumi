@@ -1190,6 +1190,14 @@ fn page_count(project: &Project, page: &Page, out: &mut Vec<Diagnostic>) {
     ));
 }
 
+/// `later` が `earlier` より先に読まれる位置にあるか。どちらも、中心と、大きさの半分
+pub(crate) fn read_before(later: (Point, Point), earlier: (Point, Point), rtl: bool) -> bool {
+    // 大きさに対する、読み進む向きと下向きのずれ
+    let gap = |k: usize| (later.0[k] - earlier.0[k]) / (later.1[k] + earlier.1[k]);
+    let (ahead, down) = (if rtl { -gap(0) } else { gap(0) }, gap(1));
+    (ahead <= -0.5 && down < 0.5) || (down <= -0.5 && ahead < 0.5)
+}
+
 /// 同じコマのフキダシが、書いた順に読まれる位置にあるか
 fn order(a: &Arrangement, direction: Direction, out: &mut Vec<Diagnostic>) {
     // 文字だけのものは描き文字のことが多く、読む順に縛られない
@@ -1199,11 +1207,8 @@ fn order(a: &Arrangement, direction: Direction, out: &mut Vec<Diagnostic>) {
             if earlier.panel != later.panel {
                 return false;
             }
-            // 大きさに対する、読み進む向きと下向きのずれ
-            let gap = |k: usize| (later.center[k] - earlier.center[k]) / (later.radius[k] + earlier.radius[k]);
-            let ahead = if direction == Direction::Rtl { -gap(0) } else { gap(0) };
-            let down = gap(1);
-            (ahead <= -0.5 && down < 0.5) || (down <= -0.5 && ahead < 0.5)
+            let [e, l] = [earlier, later].map(|b| (b.center, b.radius));
+            read_before(l, e, direction == Direction::Rtl)
         });
         if let Some(earlier) = before {
             // 話す人の並びが逆なら、フキダシだけを動かすとしっぽが交わる

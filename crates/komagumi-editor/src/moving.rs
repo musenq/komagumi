@@ -75,7 +75,7 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                 }
                 Some(match (balloon(target), key.as_str()) {
                     (Some(b), "text") => b.text.clone(),
-                    (Some(b), "style") => b.style.clone(),
+                    (Some(b), "style") => format!("{:?}", (&b.style, b.style_by_shape)),
                     (Some(b), "font_scale") => b.font_scale.to_string(),
                     (Some(b), "size" | "wrap") => format!("{:?}", (b.size, b.wrap)),
                     (Some(b), "tail_gap") => format!("{:?}", (&b.tail_to, b.tail_gap)),

@@ -2,10 +2,11 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::Page;
 use crate::adjust::each_id;
+use crate::edit::{Edit, apply};
 use crate::layout::{Polygon, plan};
 use crate::manuscript::{PageSetup, Panel, Row, SCHEMA};
+use crate::{Page, Result};
 
 /// 名前と段。コマは、読む順の番号で書く
 const ALL: [(&str, &str); 28] = [
@@ -120,6 +121,35 @@ pub fn all() -> Vec<Template> {
         .collect()
 }
 
+/// `count` 個のコマのある、新しいページの原稿
+pub fn new_page(count: usize) -> Result<String> {
+    /// コマの数ごとに、どの場面にも合わせやすいもの
+    const PLAIN: [&str; 8] = [
+        "1枚絵",
+        "上下に2つ",
+        "大きいコマと、下に2つ",
+        "間に2つをはさむ",
+        "2つ、1つ、2つ",
+        "2つずつ3段",
+        "2つ、3つ、2つ",
+        "2つずつ4段",
+    ];
+    let count = count.max(1);
+    let ids: Vec<_> = (1..=count).map(|n| format!("p{n}")).collect();
+    let name = PLAIN.get(count - 1);
+    let rows = match all().iter().find(|t| Some(&t.name) == name) {
+        Some(template) => template.rows(&ids),
+        None => ids.chunks(2).map(|two| json!({ "height": 1, "panels": two })).collect(),
+    };
+    let values = [("rows".to_owned(), rows)].into_iter().collect();
+    let layout = Edit::Set { target: "layout".into(), values };
+    let panels = ids.iter().map(|id| {
+        let panel = Some([("id".to_owned(), json!(id))].into_iter().collect());
+        Edit::Add { panel, balloon: None, before: None, after: None }
+    });
+    apply(&format!("schema = {SCHEMA}\n\n[layout]\n"), &std::iter::once(layout).chain(panels).collect::<Vec<_>>())
+}
+
 fn parse(rows: &Value) -> Option<Vec<Row>> {
     serde::Deserialize::deserialize(rows).ok()
 }
@@ -155,7 +185,6 @@ impl Template {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::apply;
     use crate::manuscript::{parse_book, parse_page};
     use crate::{Project, adjust::Sheet, arrange};
 
@@ -188,6 +217,16 @@ mod tests {
             let now = plan(&page, &project.book.page).shapes;
             assert!(ids.iter().zip(&shapes).all(|(id, shape)| now[*id].frame == *shape), "{}", t.name);
         }
+    }
+
+    #[test]
+    fn a_page_is_made_with_the_wanted_panels() {
+        for count in 1..=11 {
+            let source = new_page(count).unwrap();
+            let page = parse_page(&source, "p", &parse_book("schema = 1", "b").unwrap()).unwrap();
+            assert_eq!(page.layout.rows.iter().flat_map(Row::ids).count(), count);
+        }
+        assert!(new_page(3).unwrap().starts_with("schema = 1\n\n[layout]\nrows = [\n  {"), "{}", new_page(3).unwrap());
     }
 
     #[test]

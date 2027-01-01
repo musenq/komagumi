@@ -535,9 +535,19 @@ impl Work {
         let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
         let mut edit_style = false;
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("style").selected_text(format!("書体：{}", balloon.style)).show_ui(ui, |ui| {
+            let auto = if balloon.style_by_shape { "（形に合わせて）" } else { "" };
+            let shown = format!("書体：{}{auto}", balloon.style);
+            egui::ComboBox::from_id_salt("style").selected_text(shown).show_ui(ui, |ui| {
+                let usual = self.book.as_ref().and_then(|b| b.setting.as_ref()).map(|s| s.book.style_for(balloon.shape));
+                let name = format!("形に合わせる（{}）", usual.unwrap_or("normal"));
+                let about = "書体スタイルごとの、使う形は、「作品の設定」の「書体」で決めます";
+                let by_shape = ui.selectable_label(balloon.style_by_shape, name).on_hover_text(about);
+                if by_shape.clicked() && !balloon.style_by_shape {
+                    act = Some(Act::Set(id.clone(), vec![("style", Value::Null)]));
+                }
                 for style in styles {
-                    if ui.selectable_label(*style == balloon.style, style).clicked() && *style != balloon.style {
+                    let now = *style == balloon.style && !balloon.style_by_shape;
+                    if ui.selectable_label(now, style).clicked() && !now {
                         act = Some(Act::Set(id.clone(), vec![("style", json!(style))]));
                     }
                 }

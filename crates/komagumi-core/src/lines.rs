@@ -1,0 +1,230 @@
+//! 全ページのセリフの一覧と、検索、置き換え。ルビと改行をまたいで探す。
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use serde::Serialize;
+
+use crate::edit::{ApplyError, Edit, Request, apply_request, error, version};
+use crate::text::split_ruby;
+use crate::{Page, Project, Result};
+
+/// 1ページのセリフ。書いてある順（読む順）
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PageLines {
+    pub page: u32,
+    /// `komagumi apply` に渡す版
+    pub version: String,
+    pub lines: Vec<Line>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Line {
+    /// `p1/b1` の形
+    pub target: String,
+    pub shape: &'static str,
+    pub style: String,
+    pub text: String,
+}
+
+/// ページのセリフを読む。`query` があれば、それを含むものだけ
+pub fn lines(project: &Project, pages: &[u32], query: Option<&str>) -> Result<Vec<PageLines>> {
+    let read = |n: &u32| {
+        let source = project.page_source(*n)?;
+        let page = project.parse_page(*n, &source)?;
+        let found = page.balloons.iter().filter(|b| query.is_none_or(|q| !find(&b.text, q).is_empty()));
+        let lines = found.map(|b| Line {
+            target: format!("{}/{}", b.panel, b.id),
+            shape: b.shape.name(),
+            style: b.style.clone(),
+            text: b.text.clone(),
+        });
+        Ok(PageLines { page: *n, version: version(&source), lines: lines.collect() })
+    };
+    pages.iter().map(read).collect()
+}
+
+/// 見えている1字と、原稿の中の位置
+struct Letter {
+    c: char,
+    at: Range<usize>,
+    /// ルビの付いた語の番号
+    word: Option<usize>,
+}
+
+/// 原稿のセリフから、ルビの読みと改行を除いた文字と、ルビの付いた語の範囲（記号と読みも含む）
+fn letters(text: &str) -> (Vec<Letter>, Vec<Range<usize>>) {
+    let (mut letters, mut words, mut start) = (vec![], vec![], 0);
+    for line in text.split('\n') {
+        let mut at = start;
+        for piece in split_ruby(line) {
+            let word = piece.ruby.as_ref().map(|_| words.len());
+            let head = at;
+            if word.is_some() && text[at..].starts_with('｜') {
+                at += '｜'.len_utf8();
+            }
+            for c in piece.text.chars() {
+                letters.push(Letter { c, at: at..at + c.len_utf8(), word });
+                at += c.len_utf8();
+            }
+            if let Some(ruby) = piece.ruby {
+                at += '《'.len_utf8() + ruby.len() + '》'.len_utf8();
+                words.push(head..at);
+            }
+        }
+        start += line.len() + 1;
+    }
+    (letters, words)
+}
+
+/// セリフの中で `query` のある範囲。ルビの付いた語が全部入るときは、読みも範囲に入れる
+pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
+    let wanted: Vec<char> = query.chars().filter(|c| !matches!(c, '\n' | '\r')).collect();
+    if wanted.is_empty() {
+        return vec![];
+    }
+    let (letters, words) = letters(text);
+    let (mut found, mut i) = (vec![], 0);
+    while i + wanted.len() <= letters.len() {
+        let here = &letters[i..i + wanted.len()];
+        if !here.iter().map(|l| l.c).eq(wanted.iter().copied()) {
+            i += 1;
+            continue;
+        }
+        let mut range = here[0].at.start..here[here.len() - 1].at.end;
+        for (n, word) in words.iter().enumerate() {
+            let of = |l: &&Letter| l.word == Some(n);
+            if here.iter().any(|l| l.word == Some(n))
+                && here.iter().filter(of).count() == letters.iter().filter(of).count()
+            {
+                range = range.start.min(word.start)..range.end.max(word.end);
+            }
+        }
+        found.push(range);
+        i += wanted.len();
+    }
+    if found.is_empty() {
+        // 読みや、ルビの記号を探しているとき
+        found = text.match_indices(query).map(|(at, s)| at..at + s.len()).collect();
+    }
+    found
+}
+
+/// `query` を全部 `to` に置き換えたセリフと、置き換えた数。なければ `None`
+pub fn replaced(text: &str, query: &str, to: &str) -> Option<(String, usize)> {
+    let found = find(text, query);
+    let (mut out, mut at) = (String::new(), 0);
+    for range in &found {
+        out.push_str(&text[at..range.start]);
+        out.push_str(to);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    (!found.is_empty()).then_some((out, found.len()))
+}
+
+/// 置き換えるフキダシ
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Change {
+    pub target: String,
+    pub before: String,
+    pub after: String,
+    /// 置き換えた数
+    pub count: usize,
+}
+
+/// 1ページの置き換え
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Replaced {
+    pub page: u32,
+    /// 置き換えたあとの版
+    pub version: String,
+    pub changes: Vec<Change>,
+}
+
+/// ページの中で置き換えるものと、その編集
+pub fn replacing(page: &Page, query: &str, to: &str) -> (Vec<Change>, Vec<Edit>) {
+    let found = page.balloons.iter().filter_map(|b| {
+        let (after, count) = replaced(&b.text, query, to).filter(|(after, _)| *after != b.text)?;
+        let values = [("text".to_owned(), after.as_str().into())].into_iter().collect();
+        let edit = Edit::Set { target: b.id.clone(), values };
+        Some((Change { target: format!("{}/{}", b.panel, b.id), before: b.text.clone(), after, count }, edit))
+    });
+    found.unzip()
+}
+
+/// 全ページのセリフで `query` を `to` に置き換えて保存する。読めないページがあれば、何も変えない
+pub fn replace(
+    project: &Project,
+    pages: &[u32],
+    query: &str,
+    to: &str,
+    dry_run: bool,
+) -> std::result::Result<Vec<Replaced>, ApplyError> {
+    if query.chars().all(|c| matches!(c, '\n' | '\r')) {
+        return Err(error("探す文が空です").into());
+    }
+    let mut plans = vec![];
+    for n in &pages.iter().copied().collect::<BTreeSet<_>>() {
+        let source = project.page_source(*n)?;
+        let (changes, edits) = replacing(&project.parse_page(*n, &source)?, query, to);
+        if !edits.is_empty() {
+            let request = Request { version: version(&source), edits };
+            // 保存を始める前に、全部のページで確かめる
+            apply_request(project, *n, &request, true)?;
+            plans.push((*n, changes, request));
+        }
+    }
+    let mut done: Vec<Replaced> = vec![];
+    for (page, changes, request) in plans {
+        let source = apply_request(project, page, &request, dry_run).map_err(|e| {
+            let before = done.iter().map(|d| d.page.to_string()).collect::<Vec<_>>().join("、");
+            let before = if before.is_empty() {
+                "どのページも変えていません".into()
+            } else {
+                format!("{before}ページは置き換えました")
+            };
+            ApplyError::from(error(format!(
+                "{page}ページを置き換えられません: {e}\n{before}。残りは、もう一度置き換えると続けられます"
+            )))
+        })?;
+        done.push(Replaced { page, version: version(&source), changes });
+    }
+    Ok(done)
+}
+
+/// まだ書いていないとみなすセリフ。足したときの初めの文と、ひな形の文
+pub fn is_blank(text: &str) -> bool {
+    let text: String = text.split_whitespace().collect();
+    ["", "セリフ", "題名", "ここにセリフを書きます。"].contains(&text.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_found_across_ruby_and_line_breaks() {
+        let all =
+            |text: &str, query: &str| find(text, query).into_iter().map(|r| text[r].to_owned()).collect::<Vec<_>>();
+        assert_eq!(all("あの｜漢字《かんじ》だ", "漢字"), ["｜漢字《かんじ》"]);
+        assert_eq!(all("あの漢字《かんじ》だ", "の漢字だ"), ["の漢字《かんじ》だ"]);
+        // 語の途中までなら、読みは残す
+        assert_eq!(all("漢字《かんじ》", "漢"), ["漢"]);
+        assert_eq!(all("おは\nよう、おはよう", "おはよう"), ["おは\nよう", "おはよう"]);
+        assert_eq!(all("漢字《かんじ》", "かんじ"), ["かんじ"]);
+        assert_eq!(all("ああああ", "ああ"), ["ああ", "ああ"]);
+        assert!(all("あ", "").is_empty() && all("", "あ").is_empty() && all("あ", "い").is_empty());
+        assert!(all("壊れた《ルビ", "ルビ").len() == 1);
+    }
+
+    #[test]
+    fn names_are_replaced_with_their_reading() {
+        let swap = |text: &str, query: &str, to: &str| replaced(text, query, to).map(|r| r.0);
+        assert_eq!(swap("太郎《たろう》と太郎", "太郎", "次郎").unwrap(), "次郎と次郎");
+        assert_eq!(swap("太郎と", "太郎", "｜次郎《じろう》").unwrap(), "｜次郎《じろう》と");
+        assert_eq!(swap("漢字《かんじ》", "かんじ", "もじ").unwrap(), "漢字《もじ》");
+        assert_eq!(swap("一\n二\n三", "二", "").unwrap(), "一\n\n三");
+        assert_eq!(swap("あ", "い", "う"), None);
+    }
+}

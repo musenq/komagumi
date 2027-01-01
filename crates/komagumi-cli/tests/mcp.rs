@@ -140,12 +140,14 @@ fn tools_are_described() {
         "get_book",
         "get_format",
         "get_history",
+        "get_lines",
         "get_page",
         "move_page",
         "remove_page",
         "render_overview",
         "render_page",
         "replace_page",
+        "replace_text",
         "undo",
     ];
     assert_eq!(names, expected);
@@ -161,6 +163,21 @@ fn tools_are_described() {
     for op in ["set", "add", "move", "remove"] {
         assert!(apply.contains(&format!("\"const\":\"{op}\"")), "{apply}");
     }
+}
+
+#[test]
+fn lines_are_read_and_replaced_in_every_page() {
+    let mut c = Client::new("lines");
+    c.ok("create_project", json!({}));
+    c.ok("create_page", json!({}));
+    let found = c.ok("get_lines", json!({ "find": "セリフを書きます" }));
+    assert_eq!(found["pages"][1]["lines"][0]["target"], "p1/b1", "{found}");
+    let plan = c.ok("replace_text", json!({ "find": "セリフ", "replace": "文", "dry_run": true }));
+    let done = c.ok("replace_text", json!({ "find": "セリフ", "replace": "文" }));
+    assert_eq!(plan, done);
+    let after = c.ok("get_lines", json!({ "pages": [2] }));
+    assert_eq!(after["pages"][0]["version"], done["pages"][1]["version"]);
+    assert!(after["pages"][0]["lines"][0]["text"].as_str().unwrap().contains("文を"), "{after}");
 }
 
 #[test]

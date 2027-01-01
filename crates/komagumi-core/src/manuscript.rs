@@ -263,6 +263,9 @@ pub struct Style {
     pub kanji: Option<FacePart>,
     /// かなと約物だけ書体や大きさを変える
     pub kana: Option<FacePart>,
+    /// この形のフキダシに `style` を書かないとき、このスタイルを使う。`["burst"]` など
+    #[serde(default)]
+    pub shapes: Vec<Shape>,
 }
 
 impl Style {
@@ -289,6 +292,7 @@ impl Style {
             balloon_shadow: None,
             kanji: None,
             kana: None,
+            shapes: vec![],
         }
     }
 }
@@ -634,9 +638,12 @@ pub struct Balloon {
     /// フキダシの形
     #[serde(default)]
     pub shape: Shape,
-    /// `komagumi.toml` の書体スタイルの名前
-    #[serde(default = "default_style")]
+    /// `komagumi.toml` の書体スタイルの名前。省略すると、`shapes` にこの形を書いたスタイルか、`normal`
+    #[serde(default)]
     pub style: String,
+    /// `style` を省略したので、形に合わせて選んだ
+    #[serde(skip)]
+    pub style_by_shape: bool,
     /// 中心の位置。`panel` に対する割合（左上が0,0、右下が1,1）
     pub at: [f32; 2],
     /// 大きさ [幅, 高さ]（mm）。省略すると文字量から決める
@@ -727,8 +734,11 @@ fn one() -> f32 {
 fn yes() -> bool {
     true
 }
-fn default_style() -> String {
-    "normal".into()
+impl Book {
+    /// フキダシに `style` を書かないときに、この形に使うスタイル
+    pub fn style_for(&self, shape: Shape) -> &str {
+        self.styles.iter().find(|(_, s)| s.shapes.contains(&shape)).map_or("normal", |(name, _)| name)
+    }
 }
 
 /// 読み込んだ作品
@@ -897,6 +907,19 @@ pub fn parse_book(source: &str, path: &str) -> Result<Book> {
             }
         }
     }
+    let mut taken: Vec<(Shape, &str)> = vec![];
+    for (name, shape) in book.styles.iter().flat_map(|(name, s)| s.shapes.iter().map(move |shape| (name, *shape))) {
+        if let Some((_, other)) = taken.iter().find(|t| t.0 == shape) {
+            let shape = shape.name();
+            return Err(invalid(
+                path,
+                format!(
+                    "styles.{other} と styles.{name} の shapes に、同じ形「{shape}」があります。1つの形に使えるスタイルは1つなので、片方から消してください"
+                ),
+            ));
+        }
+        taken.push((shape, name));
+    }
     book.styles.entry("normal".into()).or_insert_with(|| Style::plain("antique", 20.0));
     if let Some(style) = book.page.page_number.as_ref().and_then(PageNumber::setup).and_then(|n| n.style)
         && !book.styles.contains_key(&style)
@@ -1029,7 +1052,7 @@ fn check_rows<'a>(
 }
 
 pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
-    let page: Page = parse(source, path).map_err(|e| match e {
+    let mut page: Page = parse(source, path).map_err(|e| match e {
         Error::Syntax { path, message } => match misplaced(&message) {
             Some(hint) => Error::Syntax { path, message: format!("{}\n{hint}", message.trim_end()) },
             None => Error::Syntax { path, message },
@@ -1037,6 +1060,10 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         e => e,
     })?;
     check_schema(page.schema, path)?;
+
+    for b in page.balloons.iter_mut().filter(|b| b.style.is_empty()) {
+        (b.style, b.style_by_shape) = (book.style_for(b.shape).into(), true);
+    }
 
     let mut ids = HashSet::new();
     for id in page.panels.iter().map(|p| &p.id).chain(page.balloons.iter().map(|b| &b.id)) {

@@ -6,6 +6,7 @@ mod cut;
 mod faces;
 mod join;
 mod parts;
+mod pour;
 mod shapes;
 
 use std::collections::BTreeMap;
@@ -489,7 +490,7 @@ fn pair(p: Point) -> Value {
     json!([round(p[0], DIGITS), round(p[1], DIGITS)])
 }
 
-fn set<const N: usize>(target: &str, values: [(&str, Value); N]) -> Edit {
+fn set<'a>(target: &str, values: impl IntoIterator<Item = (&'a str, Value)>) -> Edit {
     let values: Map<String, Value> = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
     Edit::Set { target: target.into(), values }
 }

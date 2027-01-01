@@ -15,7 +15,7 @@ use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::{BOOK_FILE, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{BalloonView, PageView, show};
-use komagumi_core::{Diagnostic, Project, lock, schema, starter};
+use komagumi_core::{Diagnostic, Project, lines, lock, schema, starter};
 use komagumi_render::{Format, save};
 use serde::de::DeserializeOwned;
 
@@ -109,6 +109,29 @@ enum Command {
         /// JSONで出す
         #[arg(long)]
         json: bool,
+    },
+    /// 全ページのセリフを、読む順に並べて表示する
+    Lines {
+        /// ページ番号。省略すると全ページ
+        pages: Vec<u32>,
+        /// この文を含むセリフだけを出す。ルビと改行をまたいで探す
+        #[arg(long, value_name = "文")]
+        find: Option<String>,
+        /// JSONで出す
+        #[arg(long)]
+        json: bool,
+    },
+    /// 全ページのセリフの言葉を、まとめて置き換える。ルビの付いた言葉は、読みごと置き換わる
+    Replace {
+        /// 探す文
+        from: String,
+        /// 置き換える文。"" なら消す
+        to: String,
+        /// ページ番号。省略すると全ページ
+        pages: Vec<u32>,
+        /// 確かめるだけで、原稿を書き換えない
+        #[arg(long)]
+        dry_run: bool,
     },
     /// 編集命令（JSON）をまとめて適用する。1つでも失敗したら何も変えない
     Apply {
@@ -235,6 +258,8 @@ fn main() -> anyhow::Result<ExitCode> {
             bail!("ページ番号か book を指定してください。並びを変えるなら komagumi move と komagumi remove を使います")
         }
         Command::Show { page: Target::Page(n), json } => show_page(root, n, json),
+        Command::Lines { pages, find, json } => show_lines(root, pages, find.as_deref(), json),
+        Command::Replace { from, to, pages, dry_run } => replace_lines(root, &from, &to, pages, dry_run),
         Command::Apply { page, edits, json, dry_run } => apply(root, page, &edits, json, dry_run),
         Command::Undo { page, to } => {
             let target = page.or_else(|| history::last_edited(root)).context("元に戻せる編集がありません")?;
@@ -377,6 +402,46 @@ fn show_book(root: &Path, as_json: bool) -> anyhow::Result<bool> {
         println!("# 版 {}\n{source}", version(&source));
     }
     Ok(view["error"].is_null())
+}
+
+/// 改行を「／」にして、1行にする
+fn one_line(text: &str) -> String {
+    text.trim().replace('\n', "／")
+}
+
+fn show_lines(root: &Path, pages: Vec<u32>, find: Option<&str>, as_json: bool) -> anyhow::Result<bool> {
+    let (project, pages) = work::open(root, pages)?;
+    let found = lines::lines(&project, &pages, find)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&found)?);
+        return Ok(true);
+    }
+    for page in found.iter().filter(|p| !p.lines.is_empty()) {
+        println!("{}ページ", page.page);
+        page.lines.iter().for_each(|l| println!("  {} {}", l.target, one_line(&l.text)));
+    }
+    let count: usize = found.iter().map(|p| p.lines.len()).sum();
+    println!("セリフ{count}個（{}ページ）", found.iter().filter(|p| !p.lines.is_empty()).count());
+    Ok(true)
+}
+
+fn replace_lines(root: &Path, from: &str, to: &str, pages: Vec<u32>, dry_run: bool) -> anyhow::Result<bool> {
+    let (project, pages) = work::open(root, pages)?;
+    let done = lines::replace(&project, &pages, from, to, dry_run)?;
+    for (page, c) in done.iter().flat_map(|r| r.changes.iter().map(move |c| (r.page, c))) {
+        println!("{page}ページ {}\n  {}\n  → {}", c.target, one_line(&c.before), one_line(&c.after));
+    }
+    let count: usize = done.iter().flat_map(|r| &r.changes).map(|c| c.count).sum();
+    match (count, dry_run) {
+        (0, _) => println!("「{from}」は見つかりません"),
+        (_, true) => println!("{count}か所を置き換えます（まだ書き換えていません）"),
+        (_, false) => {
+            println!("{count}か所を置き換えました");
+            let pages = done.iter().map(|r| format!("komagumi undo {}", r.page)).collect::<Vec<_>>();
+            println!("元に戻すには、ページごとに: {}", pages.join("、"));
+        }
+    }
+    Ok(true)
 }
 
 fn add(root: &Path, page: Option<u32>, from: Option<&Path>) -> anyhow::Result<bool> {

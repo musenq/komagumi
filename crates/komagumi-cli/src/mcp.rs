@@ -14,7 +14,7 @@ use komagumi_core::history::{self, Step, Target};
 use komagumi_core::manuscript::Side;
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
-use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, schema, starter};
+use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, lines, schema, starter};
 use komagumi_render::{Area, Format, Options, render};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -39,6 +39,7 @@ const INSTRUCTIONS: &str = "\
 3. apply_edits で直す。version には、最後に読んだ版をそのまま渡す。ひな形から組み始めるときなど、全文を書き直すなら replace_page を使う。原稿のファイルを直接書き換えない
 4. check でエラーを0件にする。fixes の1つを apply_edits の edits にそのまま入れられる
 5. 最後に必ず render_page で見て、顔や手が隠れていないか、読む順が自然かを確かめる。ページが2つ以上あれば、render_overview で並べて流れも見る
+全ページのセリフを通して読むときは get_lines、名前や表記をまとめて変えるときは replace_text を使う。
 編集を取り消すときは undo を使う。前の内容を自分で書き直さない。何ページもまとめて戻すときは get_history で確かめる。
 ページを足すときは create_page、順番を変えるときは move_page、消すときは remove_page を使う。間に入れるなら、最後に足してから動かす。どれも undo（target は \"pages\"）で戻せる。
 判型、書体スタイル、色、フキダシの塗りと線と余白、影、ページ番号を変えるときは get_book と apply_book_edits を使う。
@@ -126,6 +127,32 @@ struct ReplacePageArgs {
     /// 新しい原稿（TOML）の全文
     source: String,
     /// 真なら、確かめるだけで書き換えない
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LinesArgs {
+    /// ページ番号。省略すると全ページ
+    #[serde(default)]
+    pages: Vec<u32>,
+    /// この文を含むセリフだけを返す。ルビの読みと改行は無視して探す
+    #[serde(default)]
+    find: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReplaceTextArgs {
+    /// 探す文。ルビの読みと改行は無視して探し、ルビの付いた言葉は読みごと置き換える
+    find: String,
+    /// 置き換える文。空なら消す。ルビも書ける
+    replace: String,
+    /// ページ番号。省略すると全ページ
+    #[serde(default)]
+    pages: Vec<u32>,
+    /// 真なら、確かめるだけで原稿を書き換えない
     #[serde(default)]
     dry_run: bool,
 }
@@ -550,6 +577,39 @@ impl Server {
                 Ok(()) => text(&serde_json::to_value(show(&project, page, &source)?)?),
                 Err(e) => failure(work::refusal(&e, |s| work::page_view(&project, page, s)).to_string()),
             })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "全ページ（pages で絞れる）のセリフを、読む順に返す。話の流れや、言葉づかい、表記のゆれを確かめるときに使う。\
+            find に文を渡すと、それを含むものだけを返す",
+        annotations(title = "セリフを読む", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_lines(&self, Parameters(LinesArgs { pages, find }): Parameters<LinesArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let (project, pages) = work::open(root, pages)?;
+            Ok(text(&json!({ "pages": lines::lines(&project, &pages, find.as_deref())? })))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "全ページ（pages で絞れる）のセリフの言葉を、まとめて置き換える。人の名前や表記をそろえるときに使う。\
+            先に dry_run で確かめるとよい。ページごとに、変えたセリフと新しい版を返す。undo で、ページごとに戻せる",
+        annotations(
+            title = "セリフを置き換える",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn replace_text(&self, Parameters(args): Parameters<ReplaceTextArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let ReplaceTextArgs { find, replace, pages, dry_run } = args;
+            let (project, pages) = work::open(root, pages)?;
+            Ok(text(&json!({ "pages": lines::replace(&project, &pages, &find, &replace, dry_run)? })))
         })
         .await
     }

@@ -22,6 +22,7 @@ size = 20
 font = "gothic"
 size = 28
 line_height = 1.25
+shapes = ["burst"]       # トゲのフキダシは、style を書かなくてもこの書体になる
 "#;
 
 /// 新しいページの中身
