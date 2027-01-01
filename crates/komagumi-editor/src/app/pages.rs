@@ -74,17 +74,21 @@ impl Work {
         let mut chosen = None;
         let many = self.book.as_ref().is_some_and(|b| !b.pages.is_empty());
         ui.horizontal_wrapped(|ui| {
-            let add =
-                button(ui, icons::FILE_PLUS, "ページ").on_hover_text("選択中のページの次に新しいページを追加します");
+            let add = button(ui, icons::FILE_PLUS, tr!("ページ", "Page")).on_hover_text(tr!(
+                "選択中のページの次に新しいページを追加します",
+                "Add a new page after the selected one"
+            ));
             if add.clicked() {
                 chosen = Some(Order::Add);
             }
-            if tool(ui, icons::SQUARES_FOUR, "全ページを見開きで一覧表示します", many).clicked() {
+            if tool(ui, icons::SQUARES_FOUR, tr!("全ページを見開きで一覧表示します", "Show all pages as spreads"), many)
+                .clicked()
+            {
                 self.open_spread(ui.ctx());
             }
             if let Some(note) = &self.order.undo {
-                let undo = button(ui, icons::ARROW_COUNTER_CLOCKWISE, "構成を戻す")
-                    .on_hover_text(format!("ページ操作を元に戻す：{note}"));
+                let undo = button(ui, icons::ARROW_COUNTER_CLOCKWISE, tr!("構成を戻す", "Undo pages"))
+                    .on_hover_text(trf!("ページ操作を元に戻す：{note}", "Undo the last page change: {note}"));
                 if undo.clicked() {
                     chosen = Some(Order::Undo);
                 }
@@ -104,7 +108,10 @@ impl Work {
             let width = ((ui.available_width() - gap * 3.0) / 4.0).floor().clamp(23.0, 28.0);
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().button_padding.x = 2.0;
-            let moves = [(icons::ARROW_UP, "1つ前へ移動", next(-1)), (icons::ARROW_DOWN, "1つ後ろへ移動", next(1))];
+            let moves = [
+                (icons::ARROW_UP, tr!("1つ前へ移動", "Move up"), next(-1)),
+                (icons::ARROW_DOWN, tr!("1つ後ろへ移動", "Move down"), next(1)),
+            ];
             for (code, about, to) in moves {
                 if tool_of(ui, width, code, about, to.is_some()).clicked() {
                     chosen = to.map(Order::Swap);
@@ -114,22 +121,25 @@ impl Work {
             if numbers.len() > 2 {
                 let look = egui::Button::new(icon(icons::ARROWS_DOWN_UP)).min_size(vec2(width, 28.0));
                 let (menu, _) = MenuButton::from_button(look).ui(ui, |ui| {
-                    ui.weak("移動先を選択");
+                    ui.weak(tr!("移動先を選択", "Move to"));
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for to in numbers.iter().copied().filter(|n| *n != number) {
-                            if ui.button(format!("{to}ページ目へ")).clicked() {
+                            if ui.button(trf!("{to}ページ目へ", "Page {to}")).clicked() {
                                 chosen = Some(Order::Swap(to));
                                 ui.close();
                             }
                         }
                     });
                 });
-                menu.on_hover_text("任意のページ位置へ移動");
+                menu.on_hover_text(tr!("任意のページ位置へ移動", "Move to another position"));
             }
             let about = if locked {
-                "編集ロック中のため削除できません"
+                tr!("編集ロック中のため削除できません", "This page is locked and cannot be deleted")
             } else {
-                "このページを削除（「構成を戻す」で復元できます）"
+                tr!(
+                    "このページを削除（「構成を戻す」で復元できます）",
+                    "Delete this page (\"Undo pages\" brings it back)"
+                )
             };
             if tool_of(ui, width, icons::TRASH, about, !locked).clicked() {
                 chosen = Some(Order::Remove);

@@ -5,7 +5,7 @@ use komagumi_core::templates::new_page;
 
 use super::output::pages_in;
 use super::*;
-use crate::look::{SHAPES, button, primary};
+use crate::look::{button, primary, shape_names};
 
 /// 流し込む前の、台本と行き先
 #[derive(Default)]
@@ -192,7 +192,7 @@ impl Work {
                                 });
                             }
                         });
-                        let shape = line.shape.and_then(|shape| SHAPES.iter().find(|s| s.0 == shape)).map(|s| s.1);
+                        let shape = line.shape.and_then(|shape| shape_names().into_iter().find(|s| s.0 == shape)).map(|s| s.1);
                         let how = match spot.as_ref().map(|s| &s.balloon) {
                             Some(Some(id)) => format!("{id} に上書き"),
                             Some(None) => "新規追加".into(),

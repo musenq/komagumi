@@ -330,6 +330,7 @@ fn dpi(s: &str) -> Result<f32, String> {
 }
 
 fn main() -> anyhow::Result<ExitCode> {
+    komagumi_core::locale::start();
     let cli = Cli::parse();
     let root = &cli.project;
     let at = At { root, edition: cli.edition.as_deref().map(language) };

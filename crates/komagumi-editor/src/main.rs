@@ -23,6 +23,7 @@ use komagumi_render::Rendered;
 
 /// `komagumi-editor [作品フォルダ]`。省略すると、今いるフォルダの作品を開く。`--version` で版を出す
 fn main() -> eframe::Result {
+    komagumi_core::locale::start();
     let mut args = std::env::args_os().skip(1);
     let (mut root, mut shot, mut pick, mut play) = (None, None, None, None);
     while let Some(arg) = args.next() {

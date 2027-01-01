@@ -5,17 +5,25 @@ use komagumi_core::protect::set_locked;
 use super::*;
 use crate::look::section;
 
-pub(super) const LOCKED: &str = "このページは編集ロック中です。編集するにはロックを解除してください";
-const ABOUT: &str = "完成済みページの誤編集や削除を防ぎます（AIによる変更もブロックされます）";
+pub(super) fn locked_note() -> &'static str {
+    tr!("このページは編集ロック中です。編集するにはロックを解除してください", "This page is locked. Unlock it to edit")
+}
+
+fn about_lock() -> &'static str {
+    tr!(
+        "完成済みページの誤編集や削除を防ぎます（AIによる変更もブロックされます）",
+        "Protects a finished page from accidental edits and deletion (AI edits are blocked too)"
+    )
+}
 
 /// 縮小したページの右下の鍵。押したら `true`
 pub(super) fn badge(ui: &mut egui::Ui, page: u32, thumb: Rect, locked: bool) -> bool {
     let size = egui::Vec2::splat(24.0);
     let place = Rect::from_min_size(thumb.max - size, size);
     let about = if locked {
-        "編集ロック中（クリックで解除）".into()
+        tr!("編集ロック中（クリックで解除）", "Locked (click to unlock)").into()
     } else {
-        format!("編集をロック：{ABOUT}")
+        trf!("編集をロック：{}", "Lock this page: {}", about_lock())
     };
     let response = ui.interact(place, egui::Id::unique(("lock", page)), egui::Sense::click());
     let (fill, color, code) = match (locked, response.hovered()) {
@@ -40,9 +48,9 @@ impl Work {
         let locked = self.locked(page);
         if locked {
             self.notice = Some(if page == self.selected {
-                LOCKED.into()
+                locked_note().into()
             } else {
-                format!("{page}ページは編集ロック中のため変更できません")
+                trf!("{page}ページは編集ロック中のため変更できません", "Page {page} is locked and cannot be changed")
             });
         }
         locked
@@ -80,22 +88,26 @@ impl Work {
     pub(super) fn locked_form(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(icon(icons::LOCK).color(PICKED));
-            ui.label(RichText::new(format!("{}ページ", self.selected)).strong());
-            ui.label("編集ロック中");
+            ui.label(RichText::new(trf!("{}ページ", "Page {}", self.selected)).strong());
+            ui.label(tr!("編集ロック中", "Locked"));
         });
         ui.add_space(4.0);
-        ui.label("完成済みページとして保護されており、編集・削除できません（AIによる変更もブロックされます）。");
-        ui.weak("書き出しやページの並べ替えは可能です");
+        ui.label(tr!(
+            "完成済みページとして保護されており、編集・削除できません（AIによる変更もブロックされます）。",
+            "This page is protected as finished. It cannot be edited or deleted, by you or by an AI."
+        ));
+        ui.weak(tr!("書き出しやページの並べ替えは可能です", "You can still export it and reorder pages"));
         ui.add_space(6.0);
-        if ui.add(primary(icons::LOCK_OPEN, "ロックを解除")).clicked() {
+        if ui.add(primary(icons::LOCK_OPEN, tr!("ロックを解除", "Unlock"))).clicked() {
             self.lock(ui.ctx(), self.selected, false);
         }
     }
 
     /// ロックをかけるボタン
     pub(super) fn lock_form(&mut self, ui: &mut egui::Ui) {
-        section(ui, icons::LOCK, "編集ロック");
-        if button(ui, icons::LOCK, "このページをロック").on_hover_text(ABOUT).clicked() {
+        section(ui, icons::LOCK, tr!("編集ロック", "Lock"));
+        if button(ui, icons::LOCK, tr!("このページをロック", "Lock this page")).on_hover_text(about_lock()).clicked()
+        {
             self.lock(ui.ctx(), self.selected, true);
         }
     }

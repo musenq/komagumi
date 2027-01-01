@@ -18,6 +18,7 @@ pub mod history;
 mod latin;
 pub mod layout;
 pub mod lines;
+pub mod locale;
 pub mod lock;
 pub mod manuscript;
 pub mod overlay;

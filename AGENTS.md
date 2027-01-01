@@ -21,6 +21,7 @@ komagumiは、AIと人が同じ原稿（TOML）を扱うマンガ組版ツール
 - 組版の結果は `Scene` に入れ、描画側では文字やフキダシの位置を計算しない。PNG、PDF、編集画面の結果をそろえるため。
 - 原稿形式を変えたら `format.md` も直す。型のコメントはJSON Schemaの説明になるので、利用者向けに書く。`komagumi format` で利用者とAIが読む。
 - コマンド、エラーの文、はじめの設定を変えたら、`docs/manual.md`（初めての人向けの説明書）も合っているか確かめる。原稿の項目の説明は `format.md` に集め、説明書には増やさない。
+- 画面とメッセージの文は、`tr!("日本語", "English")` か `trf!`（値を埋め込む文）で、日本語と英語を並べて書く。用語と書き方は `docs/english.md`。英語化が済んだファイルは `crates/komagumi-cli/tests/english.rs` が見張る。
 - エラーと注意には、IDと直し方を入れる。AIが読んで自分で直す。検査のルールを足したら、`crates/komagumi-core/tests/check.rs` で、示した直し方で直ることも確かめる。
 - ペン入れ、トーン、画像生成は作らない。
 - 作業を終えたら `docs/roadmap.md` を更新する。

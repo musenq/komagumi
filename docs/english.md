@@ -1,0 +1,85 @@
+# 画面とメッセージの英語化
+
+エディタ・CLI・MCPの文言を英語でも表示するための決まりと用語集です。進み具合は[roadmap.md](roadmap.md)に記録します。
+
+## 仕組み
+
+画面の言語は、作品の言語（`komagumi.toml` の `language`）とは別に決めます。日本語の画面で英語作品を作ることも、その逆もできます。
+
+文言は、使う場所に日本語と英語を並べて書きます（`komagumi-core` の `locale.rs`）。
+
+```rust
+tr!("フキダシ", "Balloon")                                  // 固定の文
+trf!("{name}（{}ページ）", "{name} (page {})", self.selected) // 値を埋め込む文
+```
+
+- 翻訳ファイルを別に持たないのは、文言を変えたときに英語の直し忘れに気付きやすく、埋め込む値の間違いをコンパイル時に見つけられるためです
+- 定数（`const`）には書けないため、文を返す関数にします
+- 英語化を終えたファイルは `crates/komagumi-cli/tests/english.rs` の `FINISHED` に加えます。以後、そのファイルに日本語だけの文や、埋め込む値の違う文があるとテストが失敗します
+- 残りの数は `cargo test -p komagumi-cli --test english -- --nocapture` で表示できます
+- 英語化が終わるまで、英語は環境変数 `KOMAGUMI_LANG=en` を指定したときだけ表示します
+
+## 書き方
+
+- 見出しとボタンは短い語句にし、先頭だけを大文字にします（`Layout templates...`）。別のウィンドウが開くものには `...` を付けます
+- ボタンの説明は「何が起きるか」を動詞から書きます。1文ならピリオドを付けません
+- エラーと警告には、日本語と同じくIDと直し方を入れます（`Move it with at, or shorten the text`）
+- 原稿の項目名・コマンド・MCPツール名は、そのまま書きます（`keepout`、`komagumi undo`）
+- 省略は `...`、引用は `"` で書きます。画面のフォントは日本語用で、`…` や `“ ”` は全角の幅になるためです
+- 数が変わる文は、単数と複数の両方で正しく読める形にします（`Pages: 3`、`3/16 translated`）
+- 日本語だけの言い回しは直訳せず、英語圏のマンガ制作で使う語に置き換えます
+
+## 用語集
+
+| 日本語 | 英語 | 補足 |
+| --- | --- | --- |
+| 作品 / 作品設定 | project / Settings | |
+| 原稿 | manuscript | TOMLのファイル |
+| ページ / 見開き | page / spread | |
+| コマ / コマ割り | panel / layout | |
+| 段 | row | 原稿の `rows` と同じ |
+| コマ間隔 | gutter | 原稿の `gutter` と同じ。「のど」には使わない |
+| 重ねコマ | inset panel | |
+| 飛び出し画像 | breakout image | 原稿では `cutout` |
+| 断ち切り | bleed | コマの絵を紙の端まで出すこと |
+| 塗り足し | bleed area | 仕上がり線の外側の余分 |
+| 仕上がり / トンボ | trim / crop marks | |
+| 判型 / 余白 | page size / margins | |
+| のど | spine side | |
+| 綴じ方向（右開き / 左開き） | reading direction (right to left / left to right) | |
+| ノンブル / 隠しノンブル | page number / hidden page number | |
+| フキダシ / しっぽ | balloon / tail | |
+| 楕円・四角・トゲ・雲・ゆれ・フラッシュ・文字のみ | Ellipse, Box, Burst, Cloud, Wavy, Flash, Text only | 原稿の `shape` に合わせる |
+| 連結（フキダシ） | connect | 原稿の `connect_to` と同じ |
+| 見開き連結 | continue across the spread | 原稿の `continues` と同じ |
+| セリフ / セリフ一覧 | text, dialogue / Dialogue | 1つのフキダシの中身は text |
+| 台本 / 流し込み | script / import | |
+| 描き文字 | sound effect | |
+| スタイル / 書体 | style / font | |
+| 級 | Q | 1級は0.25mm。初出では `Q (0.25 mm)` |
+| 行送り | line height | 原稿の `line_height` と同じ |
+| ルビ | ruby (furigana) | |
+| 混植 | mixed fonts | |
+| 縦書き / 横書き | vertical text / horizontal text | |
+| 保護領域 | protected area | 原稿の `keepout` を初出で添える |
+| 安全領域 / 読む順 / ガイド | safe area / reading order / Guides | |
+| 検査 / エラー / 警告 | check / error / warning | |
+| 修正案 | suggested fix | |
+| 書き出し | export | |
+| 元に戻す / やり直す / 編集履歴 | undo / redo / history | |
+| 版（履歴） | version | |
+| 版（日本語版・英語版） | edition | |
+| 編集ロック | lock | |
+| AIに追従 | Follow AI | |
+| 網点化 / モノクロ2値 | halftone / black and white (1-bit) | |
+
+英語のネイティブによる確認はまだです。公開後に指摘があれば、この表と文言を一緒に直します。
+
+## 進める順番
+
+1. エディタ（ツールバー・ページ一覧・版の切り替え・編集ロックは完了 → 右の欄 → ダイアログ → お知らせ）
+2. 検査とエラーの文、編集履歴（`komagumi-core`、`komagumi-render`）
+3. CLIのヘルプとMCPの説明。コンパイル時に決まる説明文（`clap` と `rmcp`）は、起動時に英語へ差し替える
+4. 言語の自動選択と切り替え。OSが日本語なら日本語、それ以外は英語を初期値にし、エディタの設定でも選べるようにする
+   編集履歴の名前は作品フォルダに保存されるため、編集したときの言語のまま残ります
+5. 原稿フォーマットの解説（`format.md`）・マニュアル・READMEの英語版

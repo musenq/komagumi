@@ -7,10 +7,11 @@ use eframe::egui::{
     self, Button, Color32, CornerRadius, FontFamily, IntoAtoms, Response, RichText, Stroke, Ui, Vec2, vec2,
 };
 pub use egui_phosphor::regular as icons;
-use komagumi_core::balloon;
 use komagumi_core::font::Fonts;
+use komagumi_core::locale::english;
 use komagumi_core::manuscript::{Edge, Language, Shape};
 use komagumi_core::scene::flatten;
+use komagumi_core::{balloon, tr};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 
@@ -123,27 +124,30 @@ pub fn section(ui: &mut Ui, code: &str, name: &str) {
 
 /// 四角の上下左右に並べたボタン。`on` は選んである辺、`usable` は選べる辺。押した辺を返す
 pub fn edges(ui: &mut Ui, salt: &str, on: &[Edge], usable: &[Edge]) -> Option<Edge> {
-    const WIDE: f32 = 54.0;
+    // 英語の「Bottom」は、日本語の幅に収まらない
+    let wide = if english() { 82.0 } else { 54.0 };
     let mut chosen = None;
     let mut side = |ui: &mut Ui, edge: Edge| {
         let (code, name) = match edge {
-            Edge::Top => (icons::ARROW_UP, "上"),
-            Edge::Bottom => (icons::ARROW_DOWN, "下"),
-            Edge::Left => (icons::ARROW_LEFT, "左"),
-            Edge::Right => (icons::ARROW_RIGHT, "右"),
+            Edge::Top => (icons::ARROW_UP, tr!("上", "Top")),
+            Edge::Bottom => (icons::ARROW_DOWN, tr!("下", "Bottom")),
+            Edge::Left => (icons::ARROW_LEFT, tr!("左", "Left")),
+            Edge::Right => (icons::ARROW_RIGHT, tr!("右", "Right")),
         };
-        let button = Button::new((icon(code), name)).selected(on.contains(&edge)).min_size(vec2(WIDE, 26.0));
+        let button = Button::new((icon(code), name)).selected(on.contains(&edge)).min_size(vec2(wide, 26.0));
         if ui.add_enabled(usable.contains(&edge), button).clicked() {
             chosen = Some(edge);
         }
     };
-    egui::Grid::new(salt).spacing(vec2(4.0, 4.0)).min_col_width(WIDE).show(ui, |ui| {
+    egui::Grid::new(salt).spacing(vec2(4.0, 4.0)).min_col_width(wide).show(ui, |ui| {
         ui.label("");
         side(ui, Edge::Top);
         ui.end_row();
         side(ui, Edge::Left);
         let frame = egui::Frame::new().stroke(Stroke::new(1.0, Color32::GRAY)).fill(Color32::WHITE);
-        frame.show(ui, |ui| ui.add_sized([WIDE - 2.0, 24.0], egui::Label::new(RichText::new("コマ").weak())));
+        frame.show(ui, |ui| {
+            ui.add_sized([wide - 2.0, 24.0], egui::Label::new(RichText::new(tr!("コマ", "Panel")).weak()))
+        });
         side(ui, Edge::Right);
         ui.end_row();
         ui.label("");
@@ -162,20 +166,29 @@ pub fn toggled(on: &[Edge], edge: Edge) -> Vec<Edge> {
 /// 作品の言葉の名前と、選んだときの組み方
 pub fn language(language: Language) -> (&'static str, &'static str) {
     match language {
-        Language::Ja => ("日本語", "縦書き・右開き"),
-        Language::En => ("英語", "横書き・左開き（アメコミ用フォント・判型）"),
+        Language::Ja => (tr!("日本語", "Japanese"), tr!("縦書き・右開き", "Vertical text, reads right to left")),
+        Language::En => (
+            tr!("英語", "English"),
+            tr!(
+                "横書き・左開き（アメコミ用フォント・判型）",
+                "Horizontal text, reads left to right (comic fonts and page size)"
+            ),
+        ),
     }
 }
 
-pub const SHAPES: [(Shape, &str, &str); 7] = [
-    (Shape::Ellipse, "楕円", "通常のセリフ"),
-    (Shape::Box, "四角", "ナレーション・モノローグ"),
-    (Shape::Burst, "トゲ", "叫び・強調"),
-    (Shape::Cloud, "雲", "心の声・考え事"),
-    (Shape::Wavy, "ゆれ", "脱力・震え声"),
-    (Shape::Flash, "フラッシュ", "強い驚き（ウニフラッシュ）"),
-    (Shape::None, "文字のみ", "描き文字・タイトル"),
-];
+/// フキダシの形の名前と、使いどころ
+pub fn shape_names() -> [(Shape, &'static str, &'static str); 7] {
+    [
+        (Shape::Ellipse, tr!("楕円", "Ellipse"), tr!("通常のセリフ", "Normal speech")),
+        (Shape::Box, tr!("四角", "Box"), tr!("ナレーション・モノローグ", "Narration, captions")),
+        (Shape::Burst, tr!("トゲ", "Burst"), tr!("叫び・強調", "Shouting, emphasis")),
+        (Shape::Cloud, tr!("雲", "Cloud"), tr!("心の声・考え事", "Thoughts")),
+        (Shape::Wavy, tr!("ゆれ", "Wavy"), tr!("脱力・震え声", "Weak or trembling voice")),
+        (Shape::Flash, tr!("フラッシュ", "Flash"), tr!("強い驚き（ウニフラッシュ）", "Strong surprise")),
+        (Shape::None, tr!("文字のみ", "Text only"), tr!("描き文字・タイトル", "Sound effects, titles")),
+    ]
+}
 
 /// フキダシの形を、本物と同じ計算で描いて並べる。選んだ形を返す
 pub fn shapes(ui: &mut Ui, now: impl Into<Option<Shape>>) -> Option<Shape> {
@@ -186,7 +199,7 @@ pub fn shapes(ui: &mut Ui, now: impl Into<Option<Shape>>) -> Option<Shape> {
     let mut chosen = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(4.0);
-        for (shape, name, about) in SHAPES {
+        for (shape, name, about) in shape_names() {
             let (rect, response) = ui.allocate_exact_size(SIZE, egui::Sense::click());
             let visuals = ui.style().interact_selectable(&response, Some(shape) == now);
             let fill = if Some(shape) == now { ui.visuals().selection.bg_fill } else { visuals.weak_bg_fill };
@@ -206,7 +219,7 @@ pub fn shapes(ui: &mut Ui, now: impl Into<Option<Shape>>) -> Option<Shape> {
             }
             let center = egui::Align2::CENTER_CENTER;
             let large = if shape == Shape::None { 20.0 } else { 9.0 };
-            painter.text(middle, center, "あ", egui::FontId::proportional(large), ink);
+            painter.text(middle, center, tr!("あ", "A"), egui::FontId::proportional(large), ink);
             painter.text(rect.center_bottom() - vec2(0.0, 9.0), center, name, egui::FontId::proportional(11.0), ink);
             if response.on_hover_text(about).clicked() && Some(shape) != now {
                 chosen = Some(shape);

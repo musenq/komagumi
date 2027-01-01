@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::parts::kept;
 use super::*;
-use crate::look::{self, SHAPES, section, tool};
+use crate::look::{self, section, shape_names, tool};
 use crate::setting::{self, Setting, style_target};
 
 const NORMAL: &str = "normal";
@@ -916,7 +916,7 @@ impl Work {
                 "フキダシでスタイルを指定していないとき、ここで選択した形状にこのスタイルを自動適用します",
             );
             ui.horizontal_wrapped(|ui| {
-                for (shape, name, about) in SHAPES {
+                for (shape, name, about) in shape_names() {
                     let on = style.shapes.contains(&shape);
                     let other = Some(book.style_for(shape)).filter(|s| *s != NORMAL && *s != state.style);
                     let pick = ui.add_enabled(other.is_none(), egui::Button::selectable(on, name));
@@ -925,7 +925,10 @@ impl Work {
                         .on_disabled_hover_text(format!("{} に割り当て済みです", other.unwrap_or_default()))
                         .clicked()
                     {
-                        let all = SHAPES.iter().map(|s| s.0).filter(|s| style.shapes.contains(s) != (*s == shape));
+                        let all = shape_names()
+                            .into_iter()
+                            .map(|s| s.0)
+                            .filter(|s| style.shapes.contains(s) != (*s == shape));
                         let all: Vec<_> = all.map(Shape::name).collect();
                         form.hold("shapes", if all.is_empty() { Value::Null } else { json!(all) });
                     }

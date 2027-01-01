@@ -40,7 +40,7 @@ use komagumi_core::edit::Edit;
 use komagumi_core::history::{self, Neighbors, Step, Target};
 use komagumi_core::layout::{Border, Line, Place};
 use komagumi_core::manuscript::{BOOK_FILE, Language};
-use komagumi_core::{Diagnostic, Page, Project};
+use komagumi_core::{Diagnostic, Page, Project, tr, trf};
 use komagumi_render::Rendered;
 use komagumi_render::export::record_fonts;
 
@@ -1290,7 +1290,8 @@ impl Work {
                                 for fix in &d.fixes {
                                     let button = egui::Button::new((icon(icons::WRENCH), fixing::label(fix)));
                                     let able = !self.locked(*number);
-                                    let button = ui.add_enabled(able, button).on_disabled_hover_text(protect::LOCKED);
+                                    let button =
+                                        ui.add_enabled(able, button).on_disabled_hover_text(protect::locked_note());
                                     if button
                                         .on_hover_text("クリックして自動修正を適用します（「元に戻す」で復元できます）")
                                         .clicked()
@@ -4347,5 +4348,19 @@ text = "うう"
         s.push("形に応じて自動（loud）");
         s.reread(1);
         assert!(!written().contains("style ="));
+    }
+    #[test]
+    fn toolbar_speaks_english_and_fits() {
+        let _here = komagumi_core::locale::Here::speak(Language::En);
+        let work = testing::Work::new("english");
+        let mut s = Screen::new(&work);
+        s.send(vec![]);
+        // 幅が足りないと、上の帯の右側と左側が重なる
+        let order = ["Settings", "Dialogue", "Follow AI", "Export..."];
+        let places = order.map(|name| s.find(name).unwrap_or_else(|| panic!("{name}: {:?}", s.texts)));
+        assert!(places.windows(2).all(|p| p[0].max.x < p[1].min.x), "{places:?}");
+        for name in ["Add", "Balloon", "Title", "Panel", "Image...", "Split", "Spread", "Guides", "Page 1"] {
+            assert!(s.find(name).is_some(), "{name}: {:?}", s.texts);
+        }
     }
 }

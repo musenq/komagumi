@@ -8,7 +8,7 @@ use komagumi_core::manuscript::{HEADER, WHOLE_PAGE};
 
 use super::pour::Pour;
 use super::*;
-use crate::look::{SHAPES, button};
+use crate::look::{button, shape_names};
 
 /// ページの小さい絵と、フキダシの名前の幅
 const THUMB: f32 = 84.0;
@@ -155,7 +155,7 @@ impl Work {
                 if *rest && !draft && !b.untranslated {
                     continue;
                 }
-                let shape = SHAPES.iter().find(|s| s.0 == b.shape).map_or("", |s| s.1);
+                let shape = shape_names().into_iter().find(|s| s.0 == b.shape).map_or("", |s| s.1);
                 let home = match b.panel.as_str() {
                     HEADER => "コマの上",
                     WHOLE_PAGE => "ページ",
