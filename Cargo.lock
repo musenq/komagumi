@@ -1909,6 +1909,7 @@ dependencies = [
  "image",
  "komagumi-core",
  "komagumi-render",
+ "png",
  "rfd",
  "serde_json",
  "skrifa 0.50.0",

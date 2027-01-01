@@ -59,7 +59,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 860.0])
             .with_min_inner_size([760.0, 480.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(look::app_icon()),
         ..Default::default()
     };
     let quiet = shot.is_some() || play.is_some();

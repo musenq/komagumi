@@ -99,6 +99,8 @@ pub struct App {
     ime: Ime,
     /// 画面の言葉の選び方
     pub tongue: Tongue,
+    /// 初期画面に並べるアプリアイコン
+    brand: Option<egui::TextureHandle>,
 }
 
 /// 新しい作品の名前と場所
@@ -382,9 +384,12 @@ impl App {
             None => {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.add_space((ui.available_height() * 0.3).max(20.0));
-                        ui.label(icon(icons::FOLDER_OPEN).size(56.0).color(PICKED));
-                        ui.add_space(8.0);
+                        ui.add_space((ui.available_height() * 0.28).max(20.0));
+                        let brand = self.brand.get_or_insert_with(|| {
+                            ui.ctx().load_texture("komagumi-icon", look::app_icon_image(), egui::TextureOptions::LINEAR)
+                        });
+                        ui.add(egui::Image::new((brand.id(), vec2(72.0, 72.0))));
+                        ui.add_space(12.0);
                         ui.label(
                             RichText::new(tr!(
                                 "作品フォルダをここにドラッグ＆ドロップしてください",

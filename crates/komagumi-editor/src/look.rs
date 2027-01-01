@@ -28,6 +28,31 @@ const FONTS: &[&str] = &[
 
 const ICONS: &str = "icons";
 
+/// ウィンドウと初期画面に使うアプリアイコン（128×128 RGBA PNG）
+const APP_ICON: &[u8] = include_bytes!("../assets/icon.png");
+
+fn decode_app_icon() -> (u32, u32, Vec<u8>) {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().expect("bundled icon.png header");
+    let mut rgba = vec![0; reader.output_buffer_size().expect("icon.png buffer size")];
+    let info = reader.next_frame(&mut rgba).expect("bundled icon.png frame");
+    rgba.truncate(info.buffer_size());
+    (info.width, info.height, rgba)
+}
+
+/// ウィンドウのタイトルバーやタスクバーに使うアイコン
+pub fn app_icon() -> egui::IconData {
+    let (width, height, rgba) = decode_app_icon();
+    egui::IconData { rgba, width, height }
+}
+
+/// 初期画面に並べるアプリアイコンの画像
+pub fn app_icon_image() -> egui::ColorImage {
+    let (width, height, rgba) = decode_app_icon();
+    egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba)
+}
+
 /// 書体と見た目を決める
 pub fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -263,5 +288,14 @@ mod tests {
         // 読めない書体や、ない字では動かさない
         assert_eq!(centered(b"", '国'), 0.0);
         assert_eq!(centered(icon, '国'), 0.0);
+    }
+
+    #[test]
+    fn bundled_app_icon_decodes_to_rgba() {
+        let icon = app_icon();
+        assert_eq!((icon.width, icon.height), (128, 128));
+        assert_eq!(icon.rgba.len(), 128 * 128 * 4);
+        let image = app_icon_image();
+        assert_eq!(image.resolution(), [128, 128]);
     }
 }

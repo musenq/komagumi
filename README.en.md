@@ -1,3 +1,5 @@
+![komagumi](assets/banner-en.png)
+
 # komagumi
 
 [日本語](README.md)

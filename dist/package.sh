@@ -19,8 +19,9 @@ cp "$bin/komagumi$exe" "$out/$name/"
 if [[ $platform == macos ]]; then
   # ダブルクリックで開けるよう、アプリの形にする
   app=$out/$name/komagumi-editor.app
-  mkdir -p "$app/Contents/MacOS"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$bin/komagumi-editor" "$app/Contents/MacOS/"
+  cp "$root/dist/icon.icns" "$app/Contents/Resources/icon.icns"
   sed "s/@VERSION@/$version/" "$root/dist/Info.plist" > "$app/Contents/Info.plist"
   # 開発元の署名はまだない。形だけの署名がないと、アップルシリコンでは動かない
   codesign --force --sign - "$app"

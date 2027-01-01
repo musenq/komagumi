@@ -74,6 +74,7 @@
 - [x] スライダーがステップ外の値（`font_scale = 0.92` 等）を選択だけで丸めて保存する不具合を修正
 - [x] 枠外への飛び出し画像（`cutout`）：背景透過画像を用いた実体基準配置と連結成分抽出による個別パーツ選択（`pick`）
 - [x] UIアイコン（Phosphor Icons）導入、上部ツールバー、右クリックメニュー、形状のビジュアル選択、オーバーレイ通知
+- [x] Fluent 2 調アプリアイコンおよび README ヒーローバナーの作成と組み込み（`assets/icon.svg`・`assets/icon.png`・`assets/banner.png`・`assets/banner-en.png`・`dist/icon.ico`・`dist/icon.icns`、エディタのウィンドウ・初期画面・Windows実行ファイル・macOSアプリバンドル・READMEへ反映）
 - [x] フキダシのコマ枠内クリップ（`clip`）
 - [x] 作品設定・スタイル編集パネル（作品情報・判型・余白・コマ間隔・枠線・ノンブル・スタイル管理）
 - [x] 保護領域（`keepout`）のドラッグ作成・移動・リサイズ・リネーム・削除、およびしっぽ対象選択
