@@ -15,7 +15,7 @@ use komagumi_core::lock::LOCK_FILE;
 use komagumi_core::manuscript::{BOOK_FILE, Direction};
 use komagumi_core::scene::{Item, Part};
 use komagumi_core::{Diagnostic, Page, Project, Result, Scene, arrange};
-use komagumi_render::{Area, Cache, Options, Rendered, render, render_with};
+use komagumi_render::{Area, Cache, Options, Rendered, print, render, render_with};
 
 use crate::setting::Setting;
 
@@ -165,6 +165,8 @@ pub struct Loader {
     view: Option<(u32, f32)>,
     /// 大きい絵に重ねる、確認用の表示
     guides: Guides,
+    /// 印刷するときだけの注意も出すか
+    printing: bool,
     /// 大きい絵を描き直すか
     redraw: bool,
     draft: Option<Draft>,
@@ -188,6 +190,7 @@ impl Loader {
             dirty: BTreeSet::new(),
             view: None,
             guides: Guides::default(),
+            printing: false,
             redraw: false,
             draft: None,
             cache: Cache::default(),
@@ -236,6 +239,12 @@ impl Loader {
         self.guides = guides;
     }
 
+    pub fn set_printing(&mut self, printing: bool) {
+        if std::mem::replace(&mut self.printing, printing) != printing {
+            self.dirty.extend(self.known.keys());
+        }
+    }
+
     /// ファイルの変化を調べる。ページは `step` で読み直す
     pub fn scan(&mut self) -> Vec<Update> {
         let stamp = book_stamp(&self.root);
@@ -277,6 +286,10 @@ impl Loader {
         let opened = Project::open(&self.root).and_then(|p| p.page_numbers().map(|n| (p, n)));
         let error = match opened {
             Ok((project, numbers)) => {
+                // ページ数の注意は最後のページに出すので、最後だったページも調べ直す
+                if self.printing && self.known.len() != numbers.len() {
+                    self.dirty.extend(self.known.keys().last().into_iter().chain(numbers.last()));
+                }
                 self.known.retain(|n, _| numbers.contains(n));
                 self.dirty.retain(|n| numbers.contains(n));
                 for n in numbers {
@@ -323,7 +336,8 @@ impl Loader {
         let dpi = viewed.filter(|v| v.0 == number).map(|v| v.1);
         let known = self.known.get_mut(&number)?;
         let draft = self.draft.as_ref().filter(|d| d.page == number);
-        let mut page = load(project, number, known, dpi.map(|dpi| (dpi, self.guides, &mut self.cache)), draft);
+        let view = dpi.map(|dpi| (dpi, self.guides, &mut self.cache));
+        let mut page = load(project, number, known, view, draft, self.printing);
         page.seen = self.seen;
         if dpi.is_some() {
             self.redraw = false;
@@ -368,7 +382,14 @@ fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) ->
 type View<'a> = (f32, Guides, &'a mut Cache);
 
 /// `view` は、見ているページのときだけ
-fn load(project: &Project, number: u32, known: &mut Known, view: Option<View>, draft: Option<&Draft>) -> PageView {
+fn load(
+    project: &Project,
+    number: u32,
+    known: &mut Known,
+    view: Option<View>,
+    draft: Option<&Draft>,
+    printing: bool,
+) -> PageView {
     let source = project.page_source(number);
     if let Ok(page) = source.as_ref().map_err(drop).and_then(|s| project.parse_page(number, s).map_err(drop)) {
         let images = page.panels.iter().flat_map(|p| p.image.iter().chain(p.cutout.iter().map(|c| &c.image)));
@@ -389,12 +410,15 @@ fn load(project: &Project, number: u32, known: &mut Known, view: Option<View>, d
     let own = |c: &Change| known.own.contains("layout") || c.target.split('/').any(|id| known.own.contains(id));
     changes.retain(|c| !own(c));
     known.own.retain(|id| draft.is_some_and(|d| d.targets().any(|t| t == id)));
-    let mut diagnostics = placed.diagnostics.clone();
     let guides = view.as_ref().map(|v| v.1).unwrap_or_default();
     let mut scene = match compose::scene(placed, guides) {
         Ok(scene) => scene,
         Err(e) => return read(None, vec![Diagnostic::unreadable(&e)]),
     };
+    if printing {
+        print::check(&mut scene);
+    }
+    let mut diagnostics = std::mem::take(&mut scene.diagnostics);
     match draw(&mut scene, number, view, draft.is_none()) {
         Ok((thumb, picture)) => {
             known.marks = Some(marks.clone());

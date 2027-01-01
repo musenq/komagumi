@@ -153,6 +153,8 @@ fn printing_warns_about_rough_line_art() {
         (&["render", "--bleed"], true),
         (&["render", "--dpi", "350"], true),
         (&["export", "--bleed"], true),
+        (&["check"], false),
+        (&["check", "--print"], true),
     ] {
         let out = work.run(args);
         // 注意だけなので、書き出しは成功する

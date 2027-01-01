@@ -256,7 +256,10 @@ impl Work {
     }
 
     pub(super) fn settle_preview(&mut self, ui: &egui::Ui) {
-        if self.moving.as_ref().is_some_and(|m| m.held.is_none()) && !ui.input(|i| i.pointer.any_down()) {
+        if self.nudge.is_none()
+            && self.moving.as_ref().is_some_and(|m| m.held.is_none())
+            && !ui.input(|i| i.pointer.any_down())
+        {
             self.settle();
         }
     }
@@ -597,6 +600,10 @@ impl Work {
             (icons::ARROWS_OUT_CARDINAL, "フキダシとコマの境界は、ドラッグで動かせます"),
             (icons::ANGLE, "コマの境界をクリックすると、角度と空白を変えられます"),
             (icons::CURSOR_CLICK, "右クリックすると、その場所に足したり、消したりできます"),
+            (
+                icons::ARROWS_OUT_CARDINAL,
+                "選んだフキダシをもう一度クリックすると、矢印キーで0.5mmずつ（Shiftで5mm）動かせます",
+            ),
         ] {
             ui.horizontal_top(|ui| {
                 ui.label(icon(code).color(PICKED));

@@ -127,8 +127,8 @@ impl From<Exported> for Finished {
     fn from(done: Exported) -> Self {
         let complete = done.complete();
         let notes = done.pages.iter().flat_map(|p| {
-            let coarse = p.diagnostics.iter().filter(|d| d.rule == Rule::LowResolution);
-            coarse.map(|d| format!("{}ページ {}　{}", p.page, d.target, d.message))
+            let found = p.diagnostics.iter().filter(|d| d.rule == Rule::LowResolution || d.rule.print_only());
+            found.map(|d| format!("{}ページ {}　{}", p.page, d.target, d.message))
         });
         Self { complete, notes: notes.collect(), files: done.files }
     }

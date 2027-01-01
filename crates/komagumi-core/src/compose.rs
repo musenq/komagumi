@@ -220,6 +220,8 @@ pub struct Arrangement {
     pub number: Option<PlacedNumber>,
     pub fonts: Fonts,
     pub diagnostics: Vec<Diagnostic>,
+    /// 印刷するときだけ知らせる注意
+    pub for_print: Vec<Diagnostic>,
 }
 
 impl Arrangement {
@@ -445,9 +447,11 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         number,
         fonts,
         diagnostics,
+        for_print: vec![],
     };
     let found = check::run(project, page, &arrangement);
     arrangement.diagnostics.extend(found);
+    arrangement.for_print = check::printing(project, page, &arrangement);
     // エラーを先に。同じ重さの中では、見つけた順のまま
     arrangement.diagnostics.sort_by_key(|d| d.severity);
     Ok(arrangement)
@@ -646,8 +650,8 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     }
     items.extend(a.number.as_ref().map(|n| letters(Part::Number, n.center, &n.text, &n.ink)));
     items.extend(marks.over);
-    let Arrangement { size, bleed, background, fonts, diagnostics, .. } = a;
-    Ok(Scene { size, bleed, background, items, fonts, diagnostics })
+    let Arrangement { size, bleed, background, fonts, diagnostics, for_print, .. } = a;
+    Ok(Scene { size, bleed, background, items, fonts, diagnostics, for_print })
 }
 
 /// コマの枠線

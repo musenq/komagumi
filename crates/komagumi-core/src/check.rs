@@ -6,8 +6,8 @@ use crate::balloon::Toward;
 use crate::compose::{Arrangement, PlacedBalloon, PlacedCutout, PlacedPanel, Q, reach};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::{Edit, round};
-use crate::layout::{PanelShape, Point, Polygon, beyond};
-use crate::manuscript::{Balloon, Cutout, Direction, Edge, Panel, Shape, TailTo};
+use crate::layout::{PanelShape, Point, Polygon, beyond, borders};
+use crate::manuscript::{Balloon, Cutout, Direction, Edge, PageGutter, PageSetup, Panel, Shape, Side, TailTo};
 use crate::scene::flatten;
 use crate::{Page, Project, balloon, lock};
 
@@ -25,6 +25,8 @@ const TOLERANCE: f32 = 0.1;
 const COVER: f32 = 0.1;
 /// 描き文字がコマの外に出てもよい割合
 const ACROSS: f32 = 0.05;
+/// 1ページのコマの数の目安
+const MANY: usize = 8;
 
 type Rect = [f32; 4];
 
@@ -56,7 +58,21 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
         neck(a, i, &keepouts, &mut out);
     }
     order(a, project.book.page.direction, &mut out);
+    many_panels(page, &mut out);
+    gap_order(page, &project.book.page, &mut out);
     out.extend(lock::check(&project.root, &a.fonts));
+    out
+}
+
+/// 紙に印刷して、本にするときだけ困ること
+pub fn printing(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let setup = &project.book.page;
+    bleed_binding(page, setup, a, &mut out);
+    for b in &a.balloons {
+        in_margin(a, b, setup, &mut out);
+    }
+    page_count(project, page, &mut out);
     out
 }
 
@@ -357,8 +373,16 @@ fn shortage(a: &Arrangement, [l, t, r, b]: Rect) -> f32 {
 fn inward(a: &Arrangement, b: &PlacedBalloon) -> Option<Edit> {
     let fits = |half: Point| [0, 1].iter().all(|&i| half[i] * 2.0 <= a.size[i] - SAFE * 2.0);
     let half = [b.radius, [b.text.width / 2.0, b.text.height / 2.0]].into_iter().find(|half| fits(*half))?;
+    moved_into(a, b, [SAFE, SAFE, a.size[0] - SAFE, a.size[1] - SAFE], half)
+}
+
+/// 中心から `half` の範囲が `room` に収まる所へ動かす編集命令。入らなければ `None`
+fn moved_into(a: &Arrangement, b: &PlacedBalloon, room: Rect, half: Point) -> Option<Edit> {
+    if [0, 1].iter().any(|&i| half[i] * 2.0 > room[i + 2] - room[i]) {
+        return None;
+    }
     let place = [0, 1].map(|i| {
-        let moved = b.center[i].clamp(SAFE + half[i], a.size[i] - SAFE - half[i]);
+        let moved = b.center[i].clamp(room[i] + half[i], room[i + 2] - half[i]);
         // 丸めても内側に残るよう、少し余分に寄せる
         if moved == b.center[i] { moved } else { moved + (moved - b.center[i]).signum() }
     });
@@ -965,6 +989,130 @@ fn free_place(
             clear(base.frame.at(at)).then(|| pair(at))
         })
     })
+}
+
+fn many_panels(page: &Page, out: &mut Vec<Diagnostic>) {
+    let count = page.panels.len();
+    if count > MANY {
+        out.push(Diagnostic::new(
+            Rule::ManyPanels,
+            "page",
+            format!("コマが{count}個あり、1つずつが小さく読みにくくなります（目安は{MANY}個まで）"),
+            "見せ場のほかのコマを減らすか、次のページに分けてください。わざと細かく刻むなら、このままで構いません",
+        ));
+    }
+}
+
+/// 段の間より広い、横のコマの間。何段目かと、段の間、コマの間（mm）
+fn wide_gap(page: &Page, setup: &PageSetup) -> Option<(usize, [f32; 2])> {
+    let borders = borders(page, setup);
+    let rows = borders.iter().filter(|b| b.between.is_none());
+    // 空白のない段は、わざとくっつけている
+    rows.filter(|b| b.gap > 0.0).find_map(|row| {
+        let beside = borders.iter().filter(|b| b.between.is_some() && (b.row == row.row || b.row == row.row + 1));
+        let wide = beside.filter(|b| b.gap > row.gap + TOLERANCE).max_by(|a, b| a.gap.total_cmp(&b.gap))?;
+        Some((wide.row + 1, [row.gap, wide.gap]))
+    })
+}
+
+/// 横のコマの間が段の間より広いと、先に下のコマへ目が進む
+fn gap_order(page: &Page, setup: &PageSetup, out: &mut Vec<Diagnostic>) {
+    let Some((row, [rows, panels])) = wide_gap(page, setup) else { return };
+    // 段ごとに決めていない空白なら、入れ替えれば直る
+    let now = page.layout.gutter(setup);
+    let mut swapped = page.clone();
+    swapped.layout.gutter = PageGutter { rows: Some(now.panels), panels: Some(now.rows) };
+    let fix = (now.panels > now.rows && wide_gap(&swapped, setup).is_none())
+        .then(|| set("layout", "gutter", json!({ "rows": round(now.panels, 2), "panels": round(now.rows, 2) })));
+    out.push(
+        Diagnostic::new(
+            Rule::GapOrder,
+            "layout",
+            format!("{row}段目は、コマの間（{panels}mm）が段の間（{rows}mm）より広く、隣より先に下のコマを読まれるおそれがあります"),
+            "gutter の rows か gap_below を広げるか、panels か gap_between を狭めてください。わざと間を空けるなら、このままで構いません",
+        )
+        .fix(fix),
+    );
+}
+
+/// このページの、とじる側の辺。番号が分からなければ `None`
+fn binding(page: &Page, setup: &PageSetup) -> Option<Edge> {
+    (page.number > 0).then(|| match setup.first_side().of(page.number) {
+        Side::Left => Edge::Right,
+        Side::Right => Edge::Left,
+    })
+}
+
+fn bleed_binding(page: &Page, setup: &PageSetup, a: &Arrangement, out: &mut Vec<Diagnostic>) {
+    let Some(edge) = binding(page, setup) else { return };
+    for p in &page.panels {
+        let Some([l, _, r, _]) = a.panel(&p.id).map(|p| p.shape.clip.bounds()) else { continue };
+        let past = if edge == Edge::Left { l < -TOLERANCE } else { r > a.size[0] + TOLERANCE };
+        if !past {
+            continue;
+        }
+        let kept: Vec<_> = p.bleed.iter().filter(|e| **e != edge).map(|e| e.name()).collect();
+        let fix = p.bleed.contains(&edge).then(|| {
+            let kept = if kept.is_empty() { Value::Null } else { json!(kept) };
+            set(&p.id, "bleed", kept)
+        });
+        let side = if edge == Edge::Left { "左" } else { "右" };
+        out.push(
+            Diagnostic::new(
+                Rule::BleedBinding,
+                &p.id,
+                format!("{side}はとじる側なので、断ち切りにした絵が、本の谷間に隠れて見えにくくなります"),
+                if fix.is_some() {
+                    "bleed からこの辺を外してください。見開きの絵など、わざと広げるなら、このままで構いません"
+                } else {
+                    "polygon の頂点を、余白の内側に動かしてください。わざと広げるなら、このままで構いません"
+                },
+            )
+            .fix(fix),
+        );
+    }
+}
+
+/// 余白にはみ出したセリフ。紙の端に近すぎるものは、エラーで知らせている
+fn in_margin(a: &Arrangement, b: &PlacedBalloon, setup: &PageSetup, out: &mut Vec<Diagnostic>) {
+    if b.shape() == Shape::None || a.panel(&b.panel).is_none() || shortage(a, b.text_rect()) > 0.0 {
+        return;
+    }
+    let (m, [w, h]) = (setup.margin, a.size);
+    let room = [m.left, m.top, w - m.right, h - m.bottom];
+    let [l, t, r, bottom] = b.text_rect();
+    let over = [room[0] - l, room[1] - t, r - room[2], bottom - room[3]].into_iter().fold(f32::MIN, f32::max);
+    if over <= TOLERANCE {
+        return;
+    }
+    out.push(
+        Diagnostic::new(
+            Rule::TextInMargin,
+            b.target(),
+            format!("セリフが余白に{over:.1}mmはみ出しています。印刷や製本のずれで、端に寄って見えるか、切れるおそれがあります"),
+            "断ち切りのコマでも、セリフは余白の内側に置くのが安全です。at を内側に動かしてください",
+        )
+        .fix(moved_into(a, b, room, [b.text.width / 2.0, b.text.height / 2.0])),
+    );
+}
+
+/// 本のページは、紙を折って作るので、4か8の倍数になる
+fn page_count(project: &Project, page: &Page, out: &mut Vec<Diagnostic>) {
+    const SHEET: usize = 4;
+    let Ok(pages) = project.page_numbers() else { return };
+    if page.number == 0 || pages.last() != Some(&page.number) || pages.len() % SHEET == 0 {
+        return;
+    }
+    let (count, next) = (pages.len(), pages.len().next_multiple_of(SHEET));
+    out.push(Diagnostic::new(
+        Rule::PageCount,
+        "page",
+        format!("全部で{count}ページあります。本文のページ数は、4か8の倍数にそろえる印刷所が多くあります"),
+        format!(
+            "あと{}ページ足して{next}ページにするか、印刷所の決まりを確かめてください。表紙を別に作るなら、表紙を除いて数えます",
+            next - count
+        ),
+    ));
 }
 
 /// 同じコマのフキダシが、書いた順に読まれる位置にあるか

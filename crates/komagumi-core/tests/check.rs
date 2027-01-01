@@ -653,6 +653,88 @@ fn inner_bleed() {
 }
 
 #[test]
+fn many_panels() {
+    let page = |n: usize| {
+        let row = |i: usize| format!("{{ height = 1, panels = [\"a{i}\", \"b{i}\"] }}");
+        let panels = |i: usize| format!("[[panel]]\nid = \"a{i}\"\n[[panel]]\nid = \"b{i}\"\n");
+        let rows: Vec<_> = (0..n).map(row).collect();
+        format!("schema = 1\n[layout]\nrows = [{}]\n{}", rows.join(", "), (0..n).map(panels).collect::<String>())
+    };
+    let work = Work::new("many");
+    assert_eq!(work.check(&page(4)), []);
+    work.only(Rule::ManyPanels, &page(5));
+}
+
+#[test]
+fn gap_order() {
+    let page = |gutter: &str, top: &str| {
+        format!(
+            "schema = 1\n[layout]\n{gutter}\nrows = [{{ height = 1, panels = [\"p1\", \"p2\"]{top} }}, \
+             {{ height = 1, panels = [\"p3\"] }}]\n[[panel]]\nid = \"p1\"\n[[panel]]\nid = \"p2\"\n[[panel]]\nid = \"p3\"\n"
+        )
+    };
+    let work = Work::new("gaps");
+    let d = work.fixed(Rule::GapOrder, &page("gutter = { rows = 3, panels = 6 }", ""));
+    assert!(d.message.contains("1段目") && d.message.contains("6mm"), "{}", d.message);
+    // 段ごとに決めた空白は、わざとかもしれないので、直し方は文だけで示す
+    assert!(work.only(Rule::GapOrder, &page("", ", gap_between = [12]")).fixes.is_empty());
+    // くっつけた段は、そのままでよい
+    assert_eq!(work.check(&page("", ", gap_below = 0")), []);
+}
+
+#[test]
+fn printing_finds_what_is_lost_in_the_binding() {
+    let work = Work::new("binding");
+    let printing = |number: u32, source: &str| {
+        let project = work.project();
+        arrange(&project, &project.parse_page(number, source).unwrap()).unwrap().for_print
+    };
+    let bled = page("bleed = [\"top\", \"left\", \"right\"]", "");
+    // 右から読む本では、1ページ目は左に来るので、右をとじる
+    for (number, edge, kept) in [(1, "右", "left"), (2, "左", "right")] {
+        let found = printing(number, &bled);
+        assert_eq!(found.iter().map(|d| d.rule).collect::<Vec<_>>(), [Rule::BleedBinding]);
+        assert!(found[0].message.starts_with(edge), "{}", found[0].message);
+        let edited = apply_to_page(&work.project(), 1, &bled, &found[0].fixes).unwrap();
+        assert!(edited.contains(&format!("[\"top\", \"{kept}\"]")), "{edited}");
+        assert_eq!(printing(number, &edited), []);
+    }
+    // ふだんの検査では出さない
+    assert_eq!(work.check(&bled), []);
+
+    // 余白のセリフ。紙の端に近いものは、いつものエラーだけにする
+    let text = |at, rest: &str| page("bleed = [\"top\"]", &balloon("b1", at, &format!("{rest}\ntext = \"はい\"")));
+    let near = text([0.5, -0.01], "");
+    let found = printing(1, &near);
+    assert_eq!(found.iter().map(|d| d.rule).collect::<Vec<_>>(), [Rule::TextInMargin], "{found:?}");
+    let edited = apply_to_page(&work.project(), 1, &near, &found[0].fixes).unwrap();
+    assert_eq!((printing(1, &edited), work.check(&edited)), (vec![], vec![]));
+    assert_eq!(printing(1, &text([0.5, -0.05], "")), []);
+    assert_eq!(printing(1, &text([0.5, -0.01], "shape = \"none\"")), []);
+}
+
+#[test]
+fn printing_counts_the_pages() {
+    let work = Work::new("count");
+    std::fs::create_dir_all(work.root.join("pages")).unwrap();
+    let source = page("", "");
+    let counted = |number: u32| {
+        let project = work.project();
+        arrange(&project, &project.parse_page(number, &source).unwrap()).unwrap().for_print
+    };
+    for n in 1..=4 {
+        std::fs::write(work.root.join(format!("pages/{n:03}.toml")), &source).unwrap();
+        let found = counted(n);
+        // 最後のページにだけ出す
+        assert!(n == 1 || counted(n - 1).is_empty());
+        match n {
+            4 => assert_eq!(found, []),
+            _ => assert!(found[0].rule == Rule::PageCount && found[0].hint.contains(&format!("あと{}ページ", 4 - n))),
+        }
+    }
+}
+
+#[test]
 fn changed_fonts_are_reported_until_they_are_recorded_again() {
     use komagumi_core::lock::{LOCK_FILE, update};
     let work = Work::new("fonts");

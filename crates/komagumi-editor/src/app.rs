@@ -4,6 +4,7 @@ mod balloons;
 mod borders;
 mod chase;
 mod faces;
+mod nudge;
 mod output;
 mod pages;
 mod parts;
@@ -115,6 +116,10 @@ struct Work {
     /// 次に描くときに、セリフの欄を選ぶ
     focus: bool,
     moving: Option<Moving>,
+    /// ページを押したときに、セリフを打っていたフキダシ
+    typing: Option<String>,
+    /// 矢印キーで動かしている途中
+    nudge: Option<nudge::Nudge>,
     /// 最後に押したとき、何かをつかんだか。離すまで、画面は動かさない
     grabbed: bool,
     /// 絵に入れてもらった、まだ保存していない変更
@@ -153,6 +158,8 @@ struct Work {
     closing: bool,
     /// 検査結果をたたんでいる
     folded: bool,
+    /// 印刷するときだけの注意も出す
+    printing: bool,
     /// 右クリックした所（ページ上の位置）
     aim: [f32; 2],
     /// 隠したくない範囲を、次のドラッグで囲むコマ
@@ -242,6 +249,8 @@ impl App {
             editing: None,
             focus: false,
             moving: None,
+            typing: None,
+            nudge: None,
             grabbed: false,
             drafted: None,
             save_later: false,
@@ -262,6 +271,7 @@ impl App {
             choice: output::Choice::default(),
             closing: false,
             folded: false,
+            printing: false,
             aim: [0.0; 2],
             framing: None,
             label: None,
@@ -463,6 +473,7 @@ impl Work {
         if !covered {
             self.keys(ui, ime);
         }
+        self.follow_nudge(ui);
         // AIに頼もうと別のアプリへ移ったときに、今のセリフがファイルに入っているようにする
         self.save_later |= ui.input(|i| i.events.contains(&Event::WindowFocused(false)));
         if self.save_later && !ime.converting() {
@@ -639,6 +650,7 @@ impl Work {
 
     /// 保存する。保存できず、決めてもらうことが残ったら `false`
     fn save(&mut self, ctx: &egui::Context) -> bool {
+        self.end_nudge();
         self.save_title();
         self.save_label();
         let Some(editing) = &mut self.editing else { return true };
@@ -701,6 +713,9 @@ impl Work {
     fn press(&mut self, ui: &egui::Ui, space: Rect) {
         let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
         let Some(pos) = pressed else { return };
+        self.typing =
+            self.editing.as_ref().filter(|e| ui.ctx().memory(|m| m.has_focus(field(e)))).map(|e| e.id.clone());
+        self.end_nudge();
         self.grabbed = false;
         // 開いている選択肢や、重ねたお知らせの下にあるものを、つかまない
         let over = ui.ctx().layer_id_at(pos).is_some_and(|l| l.order != egui::Order::Background);
@@ -909,7 +924,7 @@ impl Work {
         };
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
         if self.moving.as_ref().is_some_and(|m| m.trial().is_some()) && key(Modifiers::NONE, Key::Escape) {
-            self.moving = None;
+            (self.moving, self.nudge) = (None, None);
         } else if self.framing.is_some() && key(Modifiers::NONE, Key::Escape) {
             self.framing = None;
         }
@@ -927,6 +942,9 @@ impl Work {
             && let Some(id) = self.editing.as_ref().map(|e| e.id.clone())
         {
             self.act(ctx, Act::Remove(id));
+            return;
+        }
+        if self.nudge(ui) {
             return;
         }
         let rtl = self.book.as_ref().is_none_or(|b| b.rtl);
@@ -1074,6 +1092,11 @@ impl Work {
             }
             ui.label(icon(code).color(color));
             ui.label(format!("全ページで エラー {errors}件、注意 {warnings}件"));
+            let about = "紙に印刷して本にするときだけ困ることも調べます。とじる側の断ち切り、余白にはみ出したセリフ、\
+                         ページ数、白黒の絵の粗さ";
+            if ui.checkbox(&mut self.printing, "印刷向けも調べる").on_hover_text(about).changed() {
+                self.worker.tell(Request::Printing(self.printing));
+            }
         });
     }
 
@@ -1492,7 +1515,14 @@ impl Work {
         }
         match clicked {
             Some(_) if on_border.is_some() => _ = on_border.map(|place| self.pick_border(ui.ctx(), place)),
-            Some(Some(target)) if target.contains('/') => self.edit(ui.ctx(), self.selected, &target),
+            Some(Some(target)) if target.contains('/') => {
+                // もう一度押したら、キーで動かしたり消したりできるよう、セリフの欄から離れる
+                let again = self.typing.is_some() && target.rsplit('/').next() == self.typing.as_deref();
+                match self.editing.as_ref().filter(|_| again).map(field) {
+                    Some(id) => ui.ctx().memory_mut(|m| m.surrender_focus(id)),
+                    None => self.edit(ui.ctx(), self.selected, &target),
+                }
+            }
             Some(target) => self.pick(ui.ctx(), target),
             None => {}
         }
@@ -2050,6 +2080,59 @@ mod tests {
         // 1回で戻る
         s.key_with(Key::Z, Modifiers::COMMAND);
         assert_eq!(file(&work, 1), PAGE);
+    }
+
+    #[test]
+    fn arrow_keys_move_the_picked_balloon_little_by_little() {
+        let work = testing::Work::new("nudge");
+        let mut s = Screen::new(&work);
+        let before = s.center("p1/b1");
+        let moved = |s: &mut Screen| {
+            s.until(|a| a.work.as_ref().unwrap().nudge.is_none());
+            s.reread(1);
+            let after = s.center("p1/b1");
+            [after[0] - before[0], after[1] - before[1]]
+        };
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.2 && (a[1] - b[1]).abs() < 0.2;
+        // セリフの欄で文字を打っている間は、欄の中で動く
+        s.click(s.at(before));
+        s.send(vec![]);
+        s.key(Key::ArrowRight);
+        s.click(s.at(before));
+        // 欄から離れたときの保存が終わるまで待つ
+        s.send(vec![]);
+        for _ in 0..4 {
+            s.key(Key::ArrowRight);
+        }
+        s.key_with(Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!((file(&work, 1), s.work().selected), (PAGE.into(), 1));
+        let by = moved(&mut s);
+        assert!(near(by, [2.0, 5.0]), "{by:?}");
+        // 続けて押したぶんは、1回で戻る
+        s.key_with(Key::Z, Modifiers::COMMAND);
+        assert_eq!(file(&work, 1), PAGE);
+        s.reread(1);
+        // 保存を待つ間に元に戻しても、別のページへ移っても、動かしたぶんは失われない
+        s.key(Key::ArrowUp);
+        s.send(vec![]);
+        s.key(Key::PageDown);
+        assert_eq!(s.work().selected, 2);
+        assert!(file(&work, 1).contains("at = [0.5, 0.498]"), "{}", file(&work, 1));
+        // 何も選んでいなければ、ページが変わる
+        s.key(Key::ArrowRight);
+        assert_eq!(s.work().selected, 1);
+    }
+
+    #[test]
+    fn warnings_for_printing_are_shown_when_asked() {
+        let work = testing::Work::new("printing");
+        let mut s = Screen::new(&work);
+        let count = |a: &App| page(a, 2).diagnostics.iter().filter(|d| d.rule == Rule::PageCount).count();
+        assert_eq!(count(&s.app), 0);
+        s.push("印刷向けも調べる");
+        s.until(|a| count(a) == 1);
+        s.push("印刷向けも調べる");
+        s.until(|a| count(a) == 0);
     }
 
     #[test]

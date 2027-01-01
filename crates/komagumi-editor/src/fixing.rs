@@ -28,30 +28,36 @@ pub fn label(edit: &Edit) -> String {
             ("zoom", _) => format!("の絵の拡大率を {value} にする"),
             ("cutout", _) => figure(value),
             ("clip", _) if value.is_null() => "を枠の外へも出す".into(),
-            ("bleed", _) => "の、断ち切りにできない辺を外す".into(),
+            ("bleed", Some(edges)) => format!("の断ち切りを {} だけにする", sides(edges)),
+            ("bleed", _) => "の断ち切りをやめる".into(),
+            ("gutter", _) => {
+                format!("の空白を、段の間 {}mm、横のコマの間 {}mm にする", value["rows"], value["panels"])
+            }
             _ => format!("の {key} を {value} にする"),
         })
         .collect();
+    let target = if target == "layout" { "ページ" } else { target };
     format!("{target} {}", parts.join("、"))
 }
 
 /// 枠から飛び出す人物の置き方
 fn figure(value: &Value) -> String {
     let edges = value["edges"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let names: Vec<_> = edges
-        .iter()
-        .map(|e| match e.as_str() {
-            Some("top") => "上",
-            Some("bottom") => "下",
-            Some("left") => "左",
-            _ => "右",
-        })
-        .collect();
     let height = value["height"].as_f64().map(|h| format!("、高さを {:.0}%", h * 100.0)).unwrap_or_default();
-    match &names[..] {
-        [] => format!("の人物を、枠の中だけに描く{}", height.replace("高さを", "高さは")),
-        names => format!("の人物が飛び出す辺を {}{height} にする", names.join("と")),
+    if edges.is_empty() {
+        return format!("の人物を、枠の中だけに描く{}", height.replace("高さを", "高さは"));
     }
+    format!("の人物が飛び出す辺を {}{height} にする", sides(edges))
+}
+
+fn sides(edges: &[Value]) -> String {
+    let name = |e: &Value| match e.as_str() {
+        Some("top") => "上",
+        Some("bottom") => "下",
+        Some("left") => "左",
+        _ => "右",
+    };
+    edges.iter().map(name).collect::<Vec<_>>().join("と")
 }
 
 /// `version` のときに出た候補を使う。そのあとで原稿が変わっていたら断る
@@ -87,6 +93,12 @@ mod tests {
                 "p1 の人物が飛び出す辺を 上と左、高さを 150% にする",
             ),
             (json!({"op": "set", "target": "p1", "cutout": {"image": "a.png"}}), "p1 の人物を、枠の中だけに描く"),
+            (json!({"op": "set", "target": "p1", "bleed": ["top", "left"]}), "p1 の断ち切りを 上と左 だけにする"),
+            (json!({"op": "set", "target": "p1", "bleed": null}), "p1 の断ち切りをやめる"),
+            (
+                json!({"op": "set", "target": "layout", "gutter": {"rows": 6, "panels": 2.5}}),
+                "ページ の空白を、段の間 6mm、横のコマの間 2.5mm にする",
+            ),
             (json!({"op": "move", "target": "b2", "before": "b1"}), "b2 を b1 より先に読む順にする"),
         ] {
             assert_eq!(label(&serde_json::from_value(edit).unwrap()), expected);

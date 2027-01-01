@@ -136,6 +136,7 @@ pub(super) fn number(value: f32, digits: i32) -> Value {
 mod tests {
     use super::*;
     use crate::adjust::Grip;
+    use crate::diagnostic::Rule;
     use crate::edit::apply;
     use crate::manuscript::{parse_book, parse_page};
     use crate::{Project, arrange};
@@ -160,7 +161,8 @@ id = "p4"
         let project = Project { root: ".".into(), book: parse_book("schema = 1", "b").unwrap() };
         let page = parse_page(source, "p", &project.book).unwrap();
         let a = arrange(&project, &page).unwrap();
-        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        // 空白を限りなく広げるので、広すぎるという注意は出てよい
+        assert!(a.diagnostics.iter().all(|d| d.rule == Rule::GapOrder), "{:?}", a.diagnostics);
         Sheet::new(&a, &page, &project.book.page, source)
     }
 

@@ -59,6 +59,16 @@ pub enum Rule {
     BalloonNearEdge,
     /// 描き文字がコマの境をまたぐ
     TextAcrossPanel,
+    /// 1ページのコマが多すぎる
+    ManyPanels,
+    /// 横のコマの間が、段の間より広い
+    GapOrder,
+    /// とじる側の断ち切り。印刷するときだけ調べる
+    BleedBinding,
+    /// セリフが余白にはみ出す。印刷するときだけ調べる
+    TextInMargin,
+    /// 本にしにくいページ数。印刷するときだけ調べる
+    PageCount,
     /// フォントが記録と違う
     FontChanged,
 }
@@ -76,6 +86,11 @@ impl Rule {
             | Self::OutOfPage => Severity::Error,
             _ => Severity::Warning,
         }
+    }
+
+    /// 印刷するときだけ調べるもの
+    pub fn print_only(self) -> bool {
+        matches!(self, Self::BleedBinding | Self::TextInMargin | Self::PageCount)
     }
 
     /// JSONと同じ名前
@@ -103,6 +118,11 @@ impl Rule {
             Self::TailCrossesBalloon => "tail-crosses-balloon",
             Self::BalloonNearEdge => "balloon-near-edge",
             Self::TextAcrossPanel => "text-across-panel",
+            Self::ManyPanels => "many-panels",
+            Self::GapOrder => "gap-order",
+            Self::BleedBinding => "bleed-binding",
+            Self::TextInMargin => "text-in-margin",
+            Self::PageCount => "page-count",
             Self::FontChanged => "font-changed",
         }
     }
@@ -159,6 +179,11 @@ mod tests {
             Rule::FontChanged,
             Rule::CutoutOpaque,
             Rule::CutoutCut,
+            Rule::ManyPanels,
+            Rule::GapOrder,
+            Rule::BleedBinding,
+            Rule::TextInMargin,
+            Rule::PageCount,
         ] {
             assert_eq!(serde_json::to_value(rule).unwrap(), rule.name());
         }

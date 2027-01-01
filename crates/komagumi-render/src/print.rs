@@ -1,6 +1,9 @@
 //! 印刷用に書き出すときだけの検査。画像の色を見るので、`komagumi-core` ではなくここで行う。
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 use komagumi_core::Scene;
 use komagumi_core::diagnostic::{Diagnostic, Rule};
@@ -13,16 +16,13 @@ pub const MIN_DPI: f32 = 350.0;
 /// これだけあれば十分な目安
 const ENOUGH: f32 = 600.0;
 
-/// 白黒の絵が粗ければ、注意を `scene.diagnostics` に足す。画面で読むための注意は、これに置き換える
+/// 印刷するときだけの注意を、`scene.diagnostics` に足す。白黒の絵が粗いという注意は、画面で読むための注意と置き換える
 pub fn check(scene: &mut Scene) {
-    let mut mono = HashMap::new();
     let mut found = Vec::new();
     for item in &scene.items {
         let Item::Image { panel, path, fit, .. } = item else { continue };
         let dpi = fit.dpi();
-        // 読めない画像は、描くときにエラーになる
-        let is_mono = || load(path).is_ok_and(|image| gray(&image).is_some());
-        if dpi.round() >= MIN_DPI || !*mono.entry(path).or_insert_with(is_mono) {
+        if dpi.round() >= MIN_DPI || !is_mono(path) {
             continue;
         }
         let [w, h] = fit.image.map(|v| (v * MIN_DPI / dpi - 0.01).ceil());
@@ -38,4 +38,20 @@ pub fn check(scene: &mut Scene) {
     }
     scene.diagnostics.retain(|d| d.rule != Rule::LowResolution || found.iter().all(|f| f.target != d.target));
     scene.diagnostics.extend(found);
+    scene.diagnostics.append(&mut scene.for_print);
+}
+
+/// 白黒の絵か。画面では同じ絵を何度も調べるので、ファイルが変わるまで覚えておく。読めない画像は、描くときにエラーになる
+fn is_mono(path: &Path) -> bool {
+    type Key = (PathBuf, u64, Option<SystemTime>);
+    static KNOWN: Mutex<Option<HashMap<Key, bool>>> = Mutex::new(None);
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    let key = (path.to_owned(), meta.len(), meta.modified().ok());
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = known().as_ref().and_then(|k| k.get(&key)).copied() {
+        return found;
+    }
+    let found = load(path).is_ok_and(|image| gray(&image).is_some());
+    known().get_or_insert_default().insert(key, found);
+    found
 }

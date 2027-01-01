@@ -44,7 +44,15 @@ fn white_pixels(outline: f32) -> usize {
             clip: None,
         },
     ];
-    let scene = Scene { size: [40.0, 40.0], bleed: 0.0, background: Color::WHITE, items, fonts, diagnostics: vec![] };
+    let scene = Scene {
+        size: [40.0, 40.0],
+        bleed: 0.0,
+        background: Color::WHITE,
+        items,
+        fonts,
+        diagnostics: vec![],
+        for_print: vec![],
+    };
     let page = render(&scene, Options { dpi: 72.0, area: Area::Trim }).unwrap();
     page.rgb.iter().step_by(3).filter(|v| **v > 200).count()
 }

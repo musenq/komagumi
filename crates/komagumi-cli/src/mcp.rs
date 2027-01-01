@@ -81,10 +81,13 @@ struct PageArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct PagesArgs {
+struct CheckArgs {
     /// ページ番号。省略すると全ページ
     #[serde(default)]
     pages: Vec<u32>,
+    /// 印刷して本にするときだけ困ることも調べるか（とじる側の断ち切り、余白のセリフ、ページ数、白黒の絵の粗さ）
+    #[serde(default)]
+    print: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -475,7 +478,7 @@ impl Server {
                     let pages = view["all_pages"].as_array().is_some_and(|p| !p.is_empty());
                     // 書き換えていないときの検査は、前の設定の結果になってしまう
                     if pages && !dry_run {
-                        view["check"] = serde_json::to_value(work::check(root, vec![])?)?;
+                        view["check"] = serde_json::to_value(work::check(root, vec![], false)?)?;
                     }
                     text(&view)
                 }
@@ -593,7 +596,7 @@ impl Server {
                     result["undone"] = json!(done.notes);
                     result["previous_version"] = done.from.into();
                     if target == Target::Book {
-                        result["check"] = serde_json::to_value(work::check(root, vec![])?)?;
+                        result["check"] = serde_json::to_value(work::check(root, vec![], false)?)?;
                     }
                     text(&result)
                 }
@@ -607,8 +610,8 @@ impl Server {
         description = "原稿を検査し、エラーと注意を、対象のIDと直し方の候補（fixes）を付けて返す",
         annotations(title = "検査する", read_only_hint = true, open_world_hint = false)
     )]
-    async fn check(&self, Parameters(PagesArgs { pages }): Parameters<PagesArgs>) -> CallToolResult {
-        self.run(move |root| Ok(text(&serde_json::to_value(work::check(root, pages)?)?))).await
+    async fn check(&self, Parameters(CheckArgs { pages, print }): Parameters<CheckArgs>) -> CallToolResult {
+        self.run(move |root| Ok(text(&serde_json::to_value(work::check(root, pages, print)?)?))).await
     }
 
     #[tool(

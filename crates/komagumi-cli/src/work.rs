@@ -50,14 +50,23 @@ pub struct PageReport {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-pub fn check(root: &Path, pages: Vec<u32>) -> anyhow::Result<Report> {
+/// `printing` なら、印刷するときだけ困ることも調べる
+pub fn check(root: &Path, pages: Vec<u32>, printing: bool) -> anyhow::Result<Report> {
     let (project, pages) = open(root, pages)?;
     // 読めないページがあっても、残りのページを調べる
     let check_page = |page| {
         let source = project.page_source(page);
         let version = source.as_ref().ok().map(|s| version(s));
-        let result = source.and_then(|s| project.parse_page(page, &s)).and_then(|p| arrange(&project, &p));
-        let diagnostics = result.map_or_else(|e| vec![Diagnostic::unreadable(&e)], |a| a.diagnostics);
+        let result = source.and_then(|s| project.parse_page(page, &s)).and_then(|p| {
+            let placed = arrange(&project, &p)?;
+            if !printing {
+                return Ok(placed.diagnostics);
+            }
+            let mut scene = scene(placed, Guides::default())?;
+            print::check(&mut scene);
+            Ok(scene.diagnostics)
+        });
+        let diagnostics = result.unwrap_or_else(|e| vec![Diagnostic::unreadable(&e)]);
         PageReport { page, version, diagnostics }
     };
     let pages: Vec<_> = pages.into_iter().map(check_page).collect();

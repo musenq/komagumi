@@ -412,6 +412,8 @@ text = "駅前に新しいお店ができたの"
 5. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
 6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる。`--format psd` は、絵、枠線、フキダシ、文字のレイヤーが分かれたPSDで、CLIP STUDIO PAINTなどで仕上げの加筆ができる（文字も絵になる）
 
+「印刷用の注意」は、`komagumi check --print`（MCPの `check` では `print: true`）と、印刷用に書き出すときにだけ出る。紙の本にしないなら気にしなくてよい。
+
 重なり、紙の端、コマの境の注意は、わざとそうしたのなら残してよい。
 
 `komagumi check --json` は、直し方の候補 `fixes` も返す。エラーがあると終了コードが1になる。
@@ -440,6 +442,11 @@ text = "駅前に新しいお店ができたの"
 | `tail-crosses-balloon` | 別のフキダシや、下にある描き文字にかかったしっぽと、つないだ所の帯 | 注意 |
 | `balloon-near-edge` | ページの端から3mm以内にあるフキダシの形 | 注意 |
 | `text-across-panel` | コマの外にはみ出したか、`clip` で切れた描き文字（`shape = "none"`）と、コマの枠にかかった題名 | 注意 |
+| `many-panels` | 1ページに9つ以上のコマ | 注意 |
+| `gap-order` | 段と段の間より広い、横に並んだコマの間。読む順を、上下に取り違えやすい | 注意 |
+| `bleed-binding` | 本の綴じる側に付けた `bleed`。開いても見えず、綴じ目に絵が入り込む | 印刷用の注意 |
+| `text-in-margin` | 余白にはみ出したセリフ。裁ち落としや綴じ目に近い | 印刷用の注意 |
+| `page-count` | 4の倍数でないページ数 | 印刷用の注意 |
 | `font-changed` | `fonts.lock` の記録と違うフォント。このままでよければ `komagumi lock` | 注意 |
 
 ## 編集命令

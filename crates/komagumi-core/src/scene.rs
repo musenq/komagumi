@@ -21,6 +21,8 @@ pub struct Scene {
     pub items: Vec<Item>,
     pub fonts: Fonts,
     pub diagnostics: Vec<Diagnostic>,
+    /// 印刷するときだけ知らせる注意
+    pub for_print: Vec<Diagnostic>,
 }
 
 pub enum Item {

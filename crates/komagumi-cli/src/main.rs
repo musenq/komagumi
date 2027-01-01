@@ -74,6 +74,9 @@ enum Command {
     Check {
         /// ページ番号。省略すると全ページ
         pages: Vec<u32>,
+        /// 印刷して本にするときだけ困ることも調べる（とじる側の断ち切り、余白のセリフ、ページ数、白黒の絵の粗さ）
+        #[arg(long)]
+        print: bool,
         /// JSONで出す
         #[arg(long)]
         json: bool,
@@ -218,7 +221,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Render(args) => render_pages(root, args),
         Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
         Command::Export { pages, output, bleed, lossless } => export(root, pages, output, bleed, lossless),
-        Command::Check { pages, json } => check(root, pages, json),
+        Command::Check { pages, print, json } => check(root, pages, print, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Move { page, to } => {
             Ok(rearranged(&move_page(&Project::open(root)?, page, to, None)?, &format!("{page}ページを動かしました")))
@@ -341,8 +344,8 @@ fn export(root: &Path, pages: Vec<u32>, output: Option<PathBuf>, bleed: bool, lo
     Ok(result.complete())
 }
 
-fn check(root: &Path, pages: Vec<u32>, as_json: bool) -> anyhow::Result<bool> {
-    let report = work::check(root, pages)?;
+fn check(root: &Path, pages: Vec<u32>, print: bool, as_json: bool) -> anyhow::Result<bool> {
+    let report = work::check(root, pages, print)?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
