@@ -83,7 +83,7 @@ fn book(name: &str, toml: &str, count: u32, pages: &[u32], lossless: bool) -> Re
         std::fs::write(root.join(format!("pages/{n:03}.toml")), page).unwrap();
     }
     let project = Project::open(&root).map_err(|e| e.to_string())?;
-    let how = Export { kind: Kind::Epub { height: 600, lossless }, bleed: false, folder: root.join("out"), file: None };
+    let how = Export::new(Kind::Epub { height: 600, lossless }, root.join("out"));
     let done = export(&project, pages, &how, |_| true).map_err(|e| e.to_string())?.unwrap();
     assert_eq!(done.files, [root.join("out/book.epub")]);
     let files = unzip(&std::fs::read(&done.files[0]).unwrap());

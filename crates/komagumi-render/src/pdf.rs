@@ -94,17 +94,21 @@ impl Pdf {
             }
         }
 
-        let bleed = if self.options.bleed { scene.bleed } else { 0.0 };
-        let [width, height] = scene.size.map(|v| (v + bleed * 2.0) * PT);
-        let trim = Rect::from_xywh(bleed * PT, bleed * PT, scene.size[0] * PT, scene.size[1] * PT);
+        let [left, top, right, bottom] = if self.options.bleed { scene.edges } else { [0.0; 4] };
+        let [width, height] = [(scene.size[0] + left + right) * PT, (scene.size[1] + top + bottom) * PT];
+        let trim = Rect::from_xywh(left * PT, top * PT, scene.size[0] * PT, scene.size[1] * PT);
+        // トンボがあれば、塗り足しはその内側まで
+        let [l, t, r, b] = [left, top, right, bottom].map(|v| v.min(scene.bleed));
+        let size = [scene.size[0] + l + r, scene.size[1] + t + b].map(|v| v * PT);
+        let bled = Rect::from_xywh((left - l) * PT, (top - t) * PT, size[0], size[1]);
         let settings = PageSettings::from_wh(width, height)
             .ok_or_else(|| Error::Pdf("ページの寸法が正しくありません".into()))?
             .with_trim_box(trim)
-            .with_bleed_box(Rect::from_xywh(0.0, 0.0, width, height));
+            .with_bleed_box(bled);
         let mut page = self.document.start_page_with(settings);
         let mut surface = page.surface();
-        surface.push_transform(&Transform::from_row(PT, 0.0, 0.0, PT, bleed * PT, bleed * PT));
-        let area = [-bleed, -bleed, scene.size[0] + bleed, scene.size[1] + bleed];
+        surface.push_transform(&Transform::from_row(PT, 0.0, 0.0, PT, left * PT, top * PT));
+        let area = [-left, -top, scene.size[0] + right, scene.size[1] + bottom];
         if scene.background != Color::WHITE {
             draw(&mut surface, path_of(&rectangle(area)).as_slice(), Some(ink(scene.background)), None);
         }

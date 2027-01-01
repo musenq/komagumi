@@ -185,6 +185,57 @@ fn printing_warns_about_rough_line_art() {
 }
 
 #[test]
+fn files_for_printers_follow_their_rules() {
+    let work = Work::new("press");
+    let bytes = |path: &str| std::fs::read(work.0.join(path)).unwrap();
+    // 隠しノンブルにすると、ふだんの絵には出ない
+    assert!(work.run(&["render"]).status.success());
+    let plain = bytes("out/001.png");
+    let book = work.0.join("komagumi.toml");
+    let hidden = "page_number = { start = 3, position = \"hidden\" }";
+    replace(&book, "[page]\n", &format!("[page]\n{hidden}\n"));
+    assert!(work.run(&["render"]).status.success());
+    assert_eq!(bytes("out/001.png"), plain);
+
+    // 印刷所に出すものは、別のフォルダに、ノンブルと同じ番号で入る
+    let header = |path: &str| {
+        let data = bytes(path);
+        let word = |at: usize| u16::from_be_bytes([data[at], data[at + 1]]);
+        let long = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+        // 幅、高さ、1色のビット数、色の種類
+        (long(18), long(14), word(22), word(24))
+    };
+    assert!(work.run(&["export", "--for", "print-mono"]).status.success());
+    assert!(!work.0.join("out/print-mono/001.psd").exists());
+    // 188×263mmの、600dpi
+    assert_eq!(header("out/print-mono/003.psd"), (4441, 6213, 8, 1));
+    assert!(work.run(&["export", "--for", "print-color"]).status.success());
+    assert_eq!(header("out/print-color/003.psd"), (2591, 3624, 8, 3));
+    let bw = ["export", "--format", "psd-flat", "--color", "bw", "--hidden-numbers", "--marks", "--dpi", "100"];
+    assert!(work.run(&bw).status.success());
+    // トンボのぶん、四方に12mmずつ広がる
+    assert_eq!(header("out/print/003.psd"), (835, 1130, 1, 0));
+    assert_eq!(bytes("out/001.png"), plain);
+
+    let out = work.run(&["export", "--for", "kdp"]);
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stderr).contains("24ページ以上"), "{out:?}");
+    assert!(bytes("out/kdp/book.pdf").starts_with(b"%PDF-"));
+
+    for (args, hint) in [
+        (&["--for", "kdp", "--marks"][..], "--for"),
+        (&["--format", "jpeg", "--color", "bw"], "psd-flat"),
+        (&["--color", "gray"], "png"),
+        (&["--format", "psd", "--color", "gray"], "psd-flat"),
+        (&["--format", "epub", "--marks"], "印刷用"),
+        (&["--format", "png", "-o", "a.png"], "--output"),
+        (&["--dpi", "300"], "画像"),
+    ] {
+        let out = work.run(&[&["export"], args].concat());
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(hint), "{args:?}: {out:?}");
+    }
+}
+
+#[test]
 fn layered_files_are_written_for_finishing() {
     let work = Work::new("psd");
     // 幅は、182mmを350dpiで描いた大きさ。拡張子でも選べる

@@ -1,17 +1,19 @@
 //! コマンドとMCPで共通の仕事。結果は値で返し、表示は呼ぶ側に任せる。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, bail};
 use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::{ApplyError, version};
 use komagumi_core::manuscript::{BOOK_FILE, Side, parse_book};
+use komagumi_core::press::Press;
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Page, Project, Scene, arrange, starter};
 use komagumi_render::export::{self, Export, Exported, ExportedPage};
 pub use komagumi_render::export::{EPUB_HEIGHT, EPUB_HEIGHTS, Kind, UsedFonts, complete, remember};
-use komagumi_render::{Area, Options, Rendered, overview, print};
+use komagumi_render::tone::Tone;
+use komagumi_render::{Area, Format, Options, Rendered, overview, print};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -124,16 +126,34 @@ impl Drawing {
     }
 }
 
+/// 1ページずつの画像にする書き出し方。使えない組み合わせなら、直し方を返す
+pub fn image_kind(format: Format, dpi: Option<f32>, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
+    if height.is_some() {
+        bail!("height は電子書籍（epub）だけで使えます。画像の細かさは dpi で決めてください");
+    }
+    if lossless {
+        bail!("lossless はPDFと電子書籍だけで使えます。画像を劣化させたくないときは、png か webp にしてください");
+    }
+    Ok(Kind::Pages { format, dpi: dpi.unwrap_or(format.usual_dpi()) })
+}
+
+/// 印刷用のものを付ける。隠しノンブルを入れると、ファイル名もノンブルに合わせるので、画面用の画像とは別のフォルダにする
+pub fn printed(mut how: Export, bleed: bool, marks: bool, numbers: bool, tone: Tone) -> Export {
+    (how.bleed, how.tone) = (bleed, tone);
+    how.press = Press { marks, numbers, ..Press::default() };
+    if numbers {
+        how.folder = how.folder.join("print");
+    }
+    how
+}
+
 /// 1冊にまとめる書き出し方。使えない組み合わせなら、直し方を返す
-pub fn book_kind(epub: bool, bleed: bool, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
+pub fn book_kind(epub: bool, lossless: bool, height: Option<u32>) -> anyhow::Result<Kind> {
     if !epub {
         if height.is_some() {
             bail!("height は電子書籍（epub）だけで使えます。何も書き出していません");
         }
         return Ok(Kind::Pdf { lossless });
-    }
-    if bleed {
-        bail!("bleed は印刷用なので、電子書籍（epub）では使えません。付けずに書き出してください");
     }
     let height = height.unwrap_or(EPUB_HEIGHT);
     if !EPUB_HEIGHTS.contains(&height) {
@@ -143,16 +163,9 @@ pub fn book_kind(epub: bool, bleed: bool, lossless: bool, height: Option<u32>) -
     Ok(Kind::Epub { height, lossless })
 }
 
-/// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す。`file` は、1冊にまとめるファイルを変えるとき
-pub fn export(
-    root: &Path,
-    pages: Vec<u32>,
-    kind: Kind,
-    bleed: bool,
-    file: Option<PathBuf>,
-) -> anyhow::Result<Exported> {
+/// 1冊のPDFか電子書籍か、1ページずつの画像に書き出す
+pub fn export(root: &Path, pages: Vec<u32>, how: Export) -> anyhow::Result<Exported> {
     let (project, pages) = open(root, pages)?;
-    let how = Export { kind, bleed, folder: root.join("out"), file };
     export::export(&project, &pages, &how, |_| true)?.context("書き出しを途中でやめました")
 }
 

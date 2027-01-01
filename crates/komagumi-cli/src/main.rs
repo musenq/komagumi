@@ -16,6 +16,8 @@ use komagumi_core::manuscript::{BOOK_FILE, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::{BalloonView, PageView, show};
 use komagumi_core::{Diagnostic, Project, lines, lock, schema, starter};
+use komagumi_render::export::{Export, Recipient};
+use komagumi_render::tone::Tone;
 use komagumi_render::{Format, save};
 use serde::de::DeserializeOwned;
 
@@ -56,26 +58,8 @@ enum Command {
         #[arg(long, value_enum)]
         first_side: Option<FirstSide>,
     },
-    /// 1冊のPDFか、電子書籍（EPUB）に書き出す
-    Export {
-        /// ページ番号。省略すると全ページ
-        pages: Vec<u32>,
-        /// 形式。省略すると、-o の拡張子から決めるか、pdf
-        #[arg(short, long, value_enum)]
-        format: Option<BookFormat>,
-        /// 書き出し先のファイル。省略すると out/book.pdf か out/book.epub
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// 塗り足しまで含めて書き出す（印刷用のPDF）
-        #[arg(long)]
-        bleed: bool,
-        /// 絵を劣化させずに入れる。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）
-        #[arg(long)]
-        lossless: bool,
-        /// 電子書籍の、ページの絵の高さ（px）。省略すると2560
-        #[arg(long, value_name = "PX")]
-        height: Option<u32>,
-    },
+    /// 1冊のPDFか、電子書籍（EPUB）か、印刷所に出すファイルに書き出す
+    Export(ExportArgs),
     /// 原稿を検査する。エラーがあると終了コードが1になる
     Check {
         /// ページ番号。省略すると全ページ
@@ -188,6 +172,43 @@ enum Command {
 }
 
 #[derive(Args)]
+struct ExportArgs {
+    /// ページ番号。省略すると全ページ
+    pages: Vec<u32>,
+    /// 提出先に合わせて、形式、細かさ、塗り足し、隠しノンブルを全部決める。できるものは out/print-mono などに入る
+    #[arg(long = "for", value_enum, value_name = "提出先",
+        conflicts_with_all = ["format", "bleed", "marks", "hidden_numbers", "color", "dpi", "lossless", "height"])]
+    recipient: Option<To>,
+    /// 形式。省略すると、-o の拡張子から決めるか、pdf
+    #[arg(short, long, value_enum)]
+    format: Option<BookFormat>,
+    /// 書き出し先のファイル（pdf と epub だけ）。省略すると out/book.pdf か out/book.epub
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// 塗り足しまで含めて書き出す（印刷用）
+    #[arg(long)]
+    bleed: bool,
+    /// トンボを付ける（印刷用）。塗り足しも入る
+    #[arg(long)]
+    marks: bool,
+    /// 番号の見えないページに、隠しノンブルを入れる（印刷用）。画像のファイル名もノンブルと同じ番号になり、out/print に入る
+    #[arg(long)]
+    hidden_numbers: bool,
+    /// 画像の色。gray はグレースケール、bw は黒と白だけ（2値。灰色は網点にする）。bw では600dpi以上にする
+    #[arg(long, value_enum)]
+    color: Option<Ink>,
+    /// 画像の解像度。省略すると150、psd と psd-flat では350
+    #[arg(long, value_parser = dpi)]
+    dpi: Option<f32>,
+    /// 絵を劣化させずに入れる。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）
+    #[arg(long)]
+    lossless: bool,
+    /// 電子書籍の、ページの絵の高さ（px）。省略すると2560
+    #[arg(long, value_name = "PX")]
+    height: Option<u32>,
+}
+
+#[derive(Args)]
 struct RenderArgs {
     /// ページ番号。省略すると全ページ
     pages: Vec<u32>,
@@ -212,6 +233,9 @@ struct RenderArgs {
     /// コマごとに、at の0.1ごとの目盛りを重ねる（確認用）
     #[arg(long)]
     grid: bool,
+    /// 印刷や製本で切れない、安全な範囲の線を重ねる（確認用）。仕上がりから5mm、とじる側は10mm内側
+    #[arg(long)]
+    safe: bool,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -234,6 +258,46 @@ enum BookFormat {
     Pdf,
     /// 固定レイアウトの電子書籍
     Epub,
+    /// 1ページずつの画像
+    Png,
+    #[value(alias = "jpg")]
+    Jpeg,
+    Webp,
+    /// レイヤー分け
+    Psd,
+    /// レイヤーを1枚にまとめたPSD。印刷所に出すときに使う
+    PsdFlat,
+}
+
+impl BookFormat {
+    /// 1ページずつの画像なら、その形式
+    fn image(self) -> Option<Format> {
+        match self {
+            Self::Pdf | Self::Epub => None,
+            Self::Png => Some(Format::Png),
+            Self::Jpeg => Some(Format::Jpeg),
+            Self::Webp => Some(Format::Webp),
+            Self::Psd => Some(Format::Psd),
+            Self::PsdFlat => Some(Format::PsdFlat),
+        }
+    }
+}
+
+/// 提出先
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum To {
+    /// 印刷所に出す、白黒の本文。600dpiのグレースケールのPSD
+    PrintMono,
+    /// 印刷所に出す、カラーの本文。350dpiのPSD
+    PrintColor,
+    /// Amazonのペーパーバック。1冊のPDF
+    Kdp,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Ink {
+    Gray,
+    Bw,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -256,11 +320,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::New { dir } => new(&dir).map(|()| true),
         Command::Render(args) => render_pages(root, args),
         Command::Overview { pages, output, dpi, first_side } => overview(root, pages, output, dpi, first_side),
-        Command::Export { pages, format, output, bleed, lossless, height } => {
-            let named = output.as_ref().and_then(|o| o.extension()).is_some_and(|e| e.eq_ignore_ascii_case("epub"));
-            let format = format.unwrap_or(if named { BookFormat::Epub } else { BookFormat::Pdf });
-            export(root, pages, work::book_kind(format == BookFormat::Epub, bleed, lossless, height)?, bleed, output)
-        }
+        Command::Export(args) => export(root, args),
         Command::Check { pages, print, json } => check(root, pages, print, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
         Command::Move { page, to } => {
@@ -316,7 +376,7 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
 }
 
 fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
-    let RenderArgs { pages, output, format, dpi, bleed, panel, ids, grid } = args;
+    let RenderArgs { pages, output, format, dpi, bleed, panel, ids, grid, safe } = args;
     let format = match format {
         Some(ImageFormat::Png) => Format::Png,
         Some(ImageFormat::Jpeg) => Format::Jpeg,
@@ -332,13 +392,14 @@ fn render_pages(root: &Path, args: RenderArgs) -> anyhow::Result<bool> {
     }
     let mut ok = true;
     let mut fonts = UsedFonts::default();
-    let how = Drawing { dpi, bleed, panel, guides: Guides { ids, grid } };
+    let how = Drawing { dpi, bleed, panel, guides: Guides { ids, grid, safe } };
     for n in pages {
         let (scene, options) = how.plan(&project, &project.page(n)?, &mut fonts)?;
         let path = output.clone().unwrap_or_else(|| {
             // 確認用の表示で、仕上がりの画像を上書きしない
             let panel = how.panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
-            let guides = [(ids, "-ids"), (grid, "-grid")].map(|(on, name)| if on { name } else { "" }).concat();
+            let guides = [(ids, "-ids"), (grid, "-grid"), (safe, "-safe")];
+            let guides = guides.map(|(on, name)| if on { name } else { "" }).concat();
             root.join("out").join(format!("{n:03}{panel}{guides}.{}", format.extension()))
         });
         work::create_parent(&path)?;
@@ -377,13 +438,47 @@ fn overview(
     Ok(ok)
 }
 
-fn export(root: &Path, pages: Vec<u32>, kind: Kind, bleed: bool, output: Option<PathBuf>) -> anyhow::Result<bool> {
-    let result = work::export(root, pages, kind, bleed, output)?;
+fn export(root: &Path, args: ExportArgs) -> anyhow::Result<bool> {
+    let ExportArgs { pages, recipient, format, output, bleed, marks, hidden_numbers, color, dpi, lossless, height } =
+        args;
+    let out = root.join("out");
+    let mut how = if let Some(to) = recipient {
+        let to = match to {
+            To::PrintMono => Recipient::PrintMono,
+            To::PrintColor => Recipient::PrintColor,
+            To::Kdp => Recipient::Kdp,
+        };
+        Export::to(to, &out)
+    } else {
+        let named = output.as_ref().and_then(|o| o.extension()).is_some_and(|e| e.eq_ignore_ascii_case("epub"));
+        let format = format.unwrap_or(if named { BookFormat::Epub } else { BookFormat::Pdf });
+        let tone = match color {
+            None => Tone::Full,
+            Some(Ink::Gray) => Tone::Gray,
+            Some(Ink::Bw) => Tone::Bw,
+        };
+        let kind = match format.image() {
+            Some(format) => work::image_kind(format, dpi, lossless, height)?,
+            None if dpi.is_some() => {
+                bail!("--dpi は画像（png など）だけで使えます。電子書籍の絵の細かさは --height で決めます")
+            }
+            None => work::book_kind(format == BookFormat::Epub, lossless, height)?,
+        };
+        work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
+    };
+    if output.is_some() && matches!(how.kind, Kind::Pages { .. }) {
+        bail!("--output は、1冊にまとめる形式（pdf と epub）だけで使えます");
+    }
+    how.file = output;
+    let result = work::export(root, pages, how)?;
     for p in &result.pages {
         print_diagnostics(p.page, &p.diagnostics);
     }
     result.notes.iter().for_each(|n| eprintln!("{n}"));
-    result.files.iter().for_each(|f| println!("{}（{}ページ）", f.display(), result.pages.len()));
+    match &result.files[..] {
+        [file] => println!("{}（{}ページ）", file.display(), result.pages.len()),
+        files => files.iter().for_each(|f| println!("{}", f.display())),
+    }
     Ok(result.complete())
 }
 

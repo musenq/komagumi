@@ -15,6 +15,8 @@ use komagumi_core::manuscript::Side;
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
 use komagumi_core::{FORMAT_GUIDE, Project, activity, arrange, lines, schema, starter};
+use komagumi_render::export::{Export, Recipient};
+use komagumi_render::tone::Tone;
 use komagumi_render::{Area, Format, Options, render};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -238,6 +240,9 @@ struct RenderArgs {
     /// 真なら、コマごとに at の目盛り（0.1ごとの線）を重ねる。フキダシの置き場所を決めるときに使う
     #[serde(default)]
     grid: bool,
+    /// 真なら、印刷や製本で切れない、安全な範囲の線を重ねる。仕上がりから5mm、とじる側は10mm内側
+    #[serde(default)]
+    safe: bool,
 }
 
 /// 書き出す形式
@@ -258,11 +263,40 @@ enum Output {
     Webp,
     /// 1ページずつのPSD（レイヤー分け）
     Psd,
+    /// 1ページずつの、レイヤーを1枚にまとめたPSD。印刷所に出すときに使う
+    #[serde(rename = "psd-flat")]
+    PsdFlat,
+}
+
+/// 提出先
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum To {
+    /// 印刷所に出す、白黒の本文。600dpiのグレースケールのPSD
+    PrintMono,
+    /// 印刷所に出す、カラーの本文。350dpiのPSD
+    PrintColor,
+    /// Amazonのペーパーバック。1冊のPDF
+    Kdp,
+}
+
+/// 画像の色
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Ink {
+    /// グレースケール
+    Gray,
+    /// 黒と白だけ（2値）。灰色は網点にする。dpi は600以上にする
+    Bw,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportArgs {
+    /// 提出先。書くと、形式、細かさ、塗り足し、隠しノンブルが全部決まるので、pages のほかは書かない。
+    /// 印刷所に出すときは、まずこれを使い、印刷所の決まりと違う所があるときだけ、ほかの項目で決める
+    #[serde(default, rename = "for")]
+    recipient: Option<To>,
     /// pdf、epub、png、jpeg、webp、psd のどれか。省略すると pdf。epub は、ストアに出せる固定レイアウトの電子書籍。
     /// 作者と表紙は komagumi.toml の authors と cover、目次は各ページの layout の chapter から入る。psd は、絵、枠線、フキダシ、文字のレイヤーが分かれ、
     /// お絵描きソフトで仕上げの加筆ができる（文字も絵になる）
@@ -277,6 +311,15 @@ struct ExportArgs {
     /// 塗り足しまで含める（印刷用）
     #[serde(default)]
     bleed: bool,
+    /// トンボを付ける（印刷用）。塗り足しも入る
+    #[serde(default)]
+    marks: bool,
+    /// 番号の見えないページに、隠しノンブルを入れる（印刷用）。画像のファイル名もノンブルと同じ番号になり、out/print に入る
+    #[serde(default)]
+    hidden_numbers: bool,
+    /// 画像の色。省略すると、そのまま
+    #[serde(default)]
+    color: Option<Ink>,
     /// PDFと電子書籍だけで使う。真なら、絵を劣化させずに入れる（ファイルは大きくなる）。省略すると、高画質のJPEGにする（PDFでは、小さくなる絵だけ）。
     /// Kindleに出す電子書籍では真にしない（JPEGしか使えないため）
     #[serde(default)]
@@ -688,7 +731,7 @@ impl Server {
     )]
     async fn render_page(&self, Parameters(args): Parameters<RenderArgs>) -> CallToolResult {
         self.run(move |root| {
-            let RenderArgs { page, panel, ids, grid } = args;
+            let RenderArgs { page, panel, ids, grid, safe } = args;
             let project = Project::open(root)?;
             let source = project.page_source(page)?;
             let a = arrange(&project, &project.parse_page(page, &source)?)?;
@@ -698,7 +741,7 @@ impl Server {
             };
             let long = (shown[2] - shown[0]).max(shown[3] - shown[1]);
             let dpi = (LONG_SIDE / long * 25.4).min(MAX_DPI);
-            let scene = scene(a, Guides { ids, grid })?;
+            let scene = scene(a, Guides { ids, grid, safe })?;
             let image = render(&scene, Options { dpi, area: Area::Rect(shown) })?.jpeg(JPEG_QUALITY)?;
             let problems: Vec<_> = scene.diagnostics.iter().map(ToString::to_string).collect();
             let about = json!({
@@ -736,7 +779,8 @@ impl Server {
 
     #[tool(
         description = "作品を out/ に書き出す。省略すると1冊のPDF（out/book.pdf）、format に epub を書くと電子書籍（out/book.epub）、png、jpeg、webp、psd を書くと\
-            1ページずつの画像（out/001.png など）になる。psd はレイヤーが分かれ、お絵描きソフトで加筆できる。前に書き出したものは置き換える",
+            1ページずつの画像（out/001.png など）になる。psd はレイヤーが分かれ、お絵描きソフトで加筆できる。\
+            印刷所かAmazonのペーパーバックに出すときは for に提出先を書く。前に書き出したものは置き換える",
         annotations(
             title = "書き出す",
             read_only_hint = false,
@@ -747,33 +791,58 @@ impl Server {
     )]
     async fn export(&self, Parameters(args): Parameters<ExportArgs>) -> CallToolResult {
         self.run(move |root| {
-            let ExportArgs { format, dpi, pages, bleed, lossless, height } = args;
-            let kind = match format {
+            let ExportArgs {
+                recipient,
+                format,
+                dpi,
+                pages,
+                bleed,
+                marks,
+                hidden_numbers,
+                color,
+                lossless,
+                height,
+            } = args;
+            let image = match format {
                 Output::Pdf | Output::Epub => None,
                 Output::Png => Some(Format::Png),
                 Output::Jpeg => Some(Format::Jpeg),
                 Output::Webp => Some(Format::Webp),
                 Output::Psd => Some(Format::Psd),
+                Output::PsdFlat => Some(Format::PsdFlat),
             };
-            let kind = if let Some(format) = kind {
-                let dpi = dpi.unwrap_or(format.usual_dpi());
-                if !(10.0..=1200.0).contains(&dpi) {
+            let out = root.join("out");
+            let tone = match color {
+                None => Tone::Full,
+                Some(Ink::Gray) => Tone::Gray,
+                Some(Ink::Bw) => Tone::Bw,
+            };
+            let how = if let Some(to) = recipient {
+                let more = dpi.is_some() || height.is_some() || color.is_some();
+                if more || image.is_some() || format == Output::Epub || bleed || marks || hidden_numbers || lossless {
+                    bail!("for を書くと、ほかの決め方は全部決まります。pages のほかの項目を消すか、for を消してください。何も書き出していません");
+                }
+                let to = match to {
+                    To::PrintMono => Recipient::PrintMono,
+                    To::PrintColor => Recipient::PrintColor,
+                    To::Kdp => Recipient::Kdp,
+                };
+                Export::to(to, &out)
+            } else if let Some(format) = image {
+                if dpi.is_some_and(|dpi| !(10.0..=1200.0).contains(&dpi)) {
                     bail!("dpi は10〜1200の数にしてください。何も書き出していません");
                 }
-                if height.is_some() {
-                    bail!("height は電子書籍（epub）だけで使えます。画像の細かさは dpi で決めてください");
-                }
-                if lossless {
-                    bail!("lossless はPDFと電子書籍だけで使えます。画像を劣化させたくないときは、png か webp にしてください");
-                }
-                Kind::Pages { format, dpi }
+                let kind = work::image_kind(format, dpi, lossless, height)?;
+                work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
             } else {
                 if dpi.is_some() {
                     bail!("dpi は画像だけで使えます。電子書籍の絵の細かさは height で、画像にするなら format に png、jpeg、webp、psd のどれかを書いてください");
                 }
-                work::book_kind(format == Output::Epub, bleed, lossless, height)?
+                let kind = work::book_kind(format == Output::Epub, lossless, height)?;
+                work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
             };
-            let done = work::export(root, pages, kind, bleed, None)?;
+            let kind = how.kind;
+            let done = work::export(root, pages, how)?;
             let complete = done.complete();
             let mut files = done.files.iter().map(|f| work::location(root, f));
             let mut result = match kind {

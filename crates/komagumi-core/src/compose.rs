@@ -210,6 +210,8 @@ impl PlacedBalloon {
 pub struct Arrangement {
     pub size: [f32; 2],
     pub bleed: f32,
+    /// とじる側の辺。ページの番号が分からなければ `None`
+    pub spine: Option<Edge>,
     /// 枠線の太さ
     pub border: f32,
     pub border_color: Color,
@@ -417,7 +419,7 @@ pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> R
     }
 
     let number = match setup.page_number.as_ref().and_then(|n| n.setup()) {
-        Some(how) if page.layout.page_number && page.number > 0 => {
+        Some(how) if page.layout.page_number && page.number > 0 && how.position != NumberPosition::Hidden => {
             Some(number(project, page.number, &how, background, &mut fonts)?)
         }
         _ => None,
@@ -426,6 +428,7 @@ pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> R
     let mut arrangement = Arrangement {
         size: setup.size,
         bleed: setup.bleed,
+        spine: spread::binding(setup, page.number),
         border: setup.border,
         border_color: setup.border_color,
         background,
@@ -548,12 +551,13 @@ fn number(
             horizontal: true,
             spacing: style.letter_spacing,
         },
-        &(page - 1).saturating_add(how.start).to_string(),
+        &how.of(page).to_string(),
     );
     let ([w, h], margin) = (setup.size, &setup.margin);
     let side = setup.first_side().of(page);
     let left = match how.position {
-        NumberPosition::Center => None,
+        // 隠す番号は、`hidden_number` で置く
+        NumberPosition::Center | NumberPosition::Hidden => None,
         NumberPosition::Outer => Some(side == Side::Left),
         NumberPosition::Inner => Some(side == Side::Right),
     };
@@ -564,6 +568,20 @@ fn number(
         Some(false) => w - margin.right.max(SAFE) - half,
     };
     Ok(PlacedNumber { center: [x, (h - margin.bottom / 2.0).min(bottom)], text, ink: Ink::new(&style) })
+}
+
+/// とじる側の端に置く、本にすると見えないページ番号。印刷所が、ページの順を確かめるのに使う
+pub(crate) fn hidden_number(project: &Project, page: u32, a: &mut Arrangement) -> Result<Option<PlacedNumber>> {
+    /// 仕上がりの線から内側へ空ける幅（mm）
+    const INSIDE: f32 = 2.0;
+    let Some(spine) = a.spine else { return Ok(None) };
+    let setup = project.book.page.page_number.as_ref().and_then(|n| n.setup()).unwrap_or_default();
+    // 読めることが一番なので、決めてある書体は使わず、黒で書く
+    let how = NumberSetup { position: NumberPosition::Hidden, style: None, ..setup };
+    let mut placed = number(project, page, &how, Color::WHITE, &mut a.fonts)?;
+    let half = placed.text.width / 2.0 + INSIDE;
+    placed.center[0] = if spine == Edge::Left { half } else { a.size[0] - half };
+    Ok(Some(placed))
 }
 
 /// 組んだセリフと、フキダシの形と大きさ
@@ -644,6 +662,8 @@ pub struct Guides {
     pub ids: bool,
     /// `at` の目盛り
     pub grid: bool,
+    /// 印刷で切れたり隠れたりしない、安全な範囲
+    pub safe: bool,
 }
 
 /// コマどうしがこれより深く入り込んでいたら、重なっているとみなす（mm）
@@ -693,7 +713,7 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     items.extend(a.number.as_ref().map(|n| letters(Part::Number, n.center, &n.text, &n.ink)));
     items.extend(marks.over);
     let Arrangement { size, bleed, background, fonts, diagnostics, for_print, .. } = a;
-    Ok(Scene { size, bleed, background, items, fonts, diagnostics, for_print })
+    Ok(Scene { size, bleed, edges: [bleed; 4], background, items, fonts, diagnostics, for_print })
 }
 
 /// コマの枠線

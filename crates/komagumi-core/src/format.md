@@ -148,10 +148,12 @@ page_number = { start = 1, position = "outer", style = "number" }
 ```
 
 - `start`：`pages/001.toml` に入れる番号
-- `position`：`outer`（見開きの外側）/ `center`（中央）/ `inner`（見開きの内側）
+- `position`：`outer`（見開きの外側）/ `center`（中央）/ `inner`（見開きの内側）/ `hidden`（隠しノンブル。ふだんは出さず、印刷所に出すときだけ、とじる側の端に小さく入れる）
 - `style`：書体スタイル。省略すると12級で、紙の色に合わせて黒か白になる
 
 番号は一番上に描く。題名のページなどで消すときは、そのページの `[layout]` に `page_number = false` と書く。
+
+印刷所に出すファイルには、全部のページに番号が要ることが多い。`komagumi export --for print-mono`（白黒）か `--for print-color`（カラー）で書き出すと、番号の見えないページに隠しノンブルが入り、ファイル名も番号と同じになる。本文を3ページ目から数える本では、`start = 3` と書く。
 
 外側がどちらかは、1ページ目を置く側で決まる。省略すると、1ページ目が1人で始まり、2と3が向かい合う冊子の形になる。1と2を向かい合わせるときは、右から読む作品なら `first_side = "right"`、左から読む作品なら `first_side = "left"` と `[page]` に書く。
 
@@ -495,7 +497,7 @@ text = "駅前に新しいお店ができたの"
 3. 顔や手が隠れていたら `at` を動かす。人物が切れていたら `focus` と `zoom` を変える
 4. ページが2つ以上あれば、`komagumi overview` で全ページを見開きの形に並べ、流れを見る。`overview 2 3` のように絞ると大きく写る。`--first-side right` か `left` で、1ページ目を置く側を変えて見られる
 5. 切れたり隠れたりしては困る顔や手は `keepout` に書いておくと、検査で見つかる
-6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる。`--format psd` は、絵、枠線、フキダシ、文字のレイヤーが分かれたPSDで、CLIP STUDIO PAINTなどで仕上げの加筆ができる（文字も絵になる）
+6. 仕上がりは `komagumi export` で1冊のPDFにする。1ページずつの画像は `komagumi render --dpi 300` でPNGに、`--format jpeg` か `--format webp`（劣化なし）でほかの形式になる。`--format psd` は、絵、枠線、フキダシ、文字のレイヤーが分かれたPSDで、CLIP STUDIO PAINTなどで仕上げの加筆ができる（文字も絵になる）。印刷所に出すなら `komagumi export --for print-mono` か `print-color`、Amazonのペーパーバックなら `--for kdp`
 
 「印刷用の注意」は、`komagumi check --print`（MCPの `check` では `print: true`）と、印刷用に書き出すときにだけ出る。紙の本にしないなら気にしなくてよい。
 

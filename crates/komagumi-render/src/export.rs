@@ -7,12 +7,15 @@ use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::version;
 use komagumi_core::font::Fonts;
 use komagumi_core::history::{self, Target};
-use komagumi_core::manuscript::Direction;
-use komagumi_core::{Diagnostic, Project, arrange, compose, lock};
+use komagumi_core::manuscript::{Direction, Edge, PageNumber, PageSetup};
+use komagumi_core::press::{Press, compose_for};
+use komagumi_core::spread::binding;
+use komagumi_core::{Diagnostic, Project, arrange, lock};
 
 use crate::epub::Epub;
 use crate::pdf::{self, Pdf};
-use crate::{Area, Error, Format, Options, print, render, save, write};
+use crate::tone::Tone;
+use crate::{Area, Error, Format, Options, print, render, save_as, write};
 
 /// 書き出す形
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,16 +41,135 @@ pub const EPUB_HEIGHT: u32 = 2560;
 /// 電子書籍の絵の高さに使える値（px）
 pub const EPUB_HEIGHTS: std::ops::RangeInclusive<u32> = 600..=8000;
 
+/// 提出先。選ぶと、形式から塗り足しまで全部が決まる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipient {
+    /// 印刷所に、白黒の本文を出す
+    PrintMono,
+    /// 印刷所に、カラーの本文を出す
+    PrintColor,
+    /// Amazonのペーパーバック（KDP）
+    Kdp,
+}
+
+impl Recipient {
+    pub const ALL: [Self; 3] = [Self::PrintMono, Self::PrintColor, Self::Kdp];
+
+    /// コマンドで使う名前。書き出し先のフォルダの名前にもなる
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PrintMono => "print-mono",
+            Self::PrintColor => "print-color",
+            Self::Kdp => "kdp",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PrintMono => "印刷所（白黒の本文）",
+            Self::PrintColor => "印刷所（カラーの本文）",
+            Self::Kdp => "Amazonのペーパーバック",
+        }
+    }
+
+    /// 何ができるか
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::PrintMono => {
+                "1枚にまとめたPSD。600dpiのグレースケールで、塗り足しと隠しノンブルが付きます。ファイル名はノンブルと同じ番号です"
+            }
+            Self::PrintColor => {
+                "1枚にまとめたPSD。350dpiのRGBで、塗り足しと隠しノンブルが付きます。ファイル名はノンブルと同じ番号です"
+            }
+            Self::Kdp => {
+                "1冊のPDF。塗り足しは3.2mmで、とじる側には付きません。トンボは、付けると受け付けてもらえないので付けません"
+            }
+        }
+    }
+
+    /// 色のある絵にも求める解像度（dpi）
+    fn least(self) -> Option<f32> {
+        (self == Self::Kdp).then_some(KDP_DPI)
+    }
+}
+
+/// KDPの決まり。塗り足しの幅（mm）、絵の解像度、ページ数の下限、塗り足しのあるときの外側の余白（mm）
+const KDP_BLEED: f32 = 3.2;
+const KDP_DPI: f32 = 300.0;
+const KDP_PAGES: usize = 24;
+const KDP_MARGIN: f32 = 9.6;
+/// KDPで、とじる側に要る余白（mm）。左のページ数まで
+const KDP_SPINE: [(usize, f32); 5] = [(150, 9.6), (300, 12.7), (500, 15.9), (700, 19.1), (828, 22.3)];
+
 /// 書き出し方
 #[derive(Debug, Clone, PartialEq)]
 pub struct Export {
     pub kind: Kind,
     /// 塗り足しまで含める
     pub bleed: bool,
+    /// トンボや隠しノンブル
+    pub press: Press,
+    /// 画像の色
+    pub tone: Tone,
+    /// 提出先に合わせたとき
+    pub target: Option<Recipient>,
     /// 書き出し先のフォルダ
     pub folder: PathBuf,
     /// PDFか電子書籍のファイル。省略すると、フォルダの中の book.pdf か book.epub
     pub file: Option<PathBuf>,
+}
+
+impl Export {
+    /// 印刷用のものを何も付けない
+    pub fn new(kind: Kind, folder: PathBuf) -> Self {
+        Self { kind, bleed: false, press: Press::default(), tone: Tone::Full, target: None, folder, file: None }
+    }
+
+    /// 提出先に合わせる。画面で見るための画像を置き換えないよう、`out` の中のフォルダに分ける
+    pub fn to(target: Recipient, out: &Path) -> Self {
+        let pages = |dpi| Kind::Pages { format: Format::PsdFlat, dpi };
+        let (kind, tone) = match target {
+            Recipient::PrintMono => (pages(600.0), Tone::Gray),
+            Recipient::PrintColor => (pages(350.0), Tone::Full),
+            Recipient::Kdp => (Kind::Pdf { lossless: false }, Tone::Full),
+        };
+        let press = match target {
+            Recipient::Kdp => Press { open_spine: true, bleed: Some(KDP_BLEED), ..Press::default() },
+            _ => Press { numbers: true, ..Press::default() },
+        };
+        let folder = out.join(target.name());
+        Self { bleed: true, press, tone, target: Some(target), ..Self::new(kind, folder) }
+    }
+
+    /// 仕上がりの外まで書き出すか。トンボは、塗り足しの外に付く
+    fn bleeds(&self) -> bool {
+        self.bleed || self.press.marks
+    }
+
+    /// 一緒に使えない選び方なら、その理由と直し方
+    fn problem(&self) -> Option<&'static str> {
+        let image = match self.kind {
+            Kind::Pages { format, .. } => Some(format),
+            _ => None,
+        };
+        let marked = self.press.marks || self.press.numbers;
+        if matches!(self.kind, Kind::Epub { .. }) && (self.bleed || marked) {
+            return Some(
+                "塗り足し、トンボ、隠しノンブルは印刷用なので、電子書籍（epub）では使えません。付けずに書き出してください",
+            );
+        }
+        match self.tone {
+            Tone::Full => None,
+            _ if image.is_none() => Some("色を変えられるのは画像だけです。png か psd-flat にしてください"),
+            _ if image == Some(Format::Psd) => {
+                Some("レイヤーを分けたPSDの色は変えられません。1枚にまとめる psd-flat か、png にしてください")
+            }
+            Tone::Bw if !matches!(image, Some(Format::Png | Format::PsdFlat)) => {
+                Some("白黒2値にできるのは png と psd-flat だけです。jpeg では、線がにじみます")
+            }
+            _ => None,
+        }
+    }
 }
 
 /// 書き出したもの
@@ -109,15 +231,43 @@ pub fn remember(root: &Path, pages: &[u32]) {
     pages.iter().for_each(|n| history::remember(root, Target::Page(*n)));
 }
 
-/// 書き出すと、できるか置き換わるファイル
-pub fn files(export: &Export, pages: &[u32]) -> Vec<PathBuf> {
+/// 書き出すと、できるか置き換わるファイル。ノンブルを入れて印刷所に出すときは、名前もノンブルに合わせる
+pub fn files(setup: &PageSetup, export: &Export, pages: &[u32]) -> Vec<PathBuf> {
+    let numbers = setup.page_number.as_ref().and_then(PageNumber::setup).unwrap_or_default();
+    let name = |page: u32| if export.press.numbers { numbers.of(page) } else { page };
     match export.kind {
         Kind::Pdf { .. } => vec![export.file.clone().unwrap_or_else(|| export.folder.join("book.pdf"))],
         Kind::Epub { .. } => vec![export.file.clone().unwrap_or_else(|| export.folder.join("book.epub"))],
         Kind::Pages { format, .. } => {
-            pages.iter().map(|n| export.folder.join(format!("{n:03}.{}", format.extension()))).collect()
+            pages.iter().map(|n| export.folder.join(format!("{:03}.{}", name(*n), format.extension()))).collect()
         }
     }
+}
+
+/// KDPに断られるおそれのある所
+fn kdp(setup: &PageSetup, pages: &[u32]) -> Vec<String> {
+    let (count, mut notes) = (pages.len(), vec![]);
+    if count < KDP_PAGES || !count.is_multiple_of(2) {
+        notes.push(format!(
+            "KDPのペーパーバックは、{KDP_PAGES}ページ以上で、偶数のページ数に決まっています（今は{count}ページ）"
+        ));
+    }
+    let m = setup.margin;
+    let spine =
+        |page: u32| if binding(setup, page) == Some(Edge::Left) { [m.left, m.right] } else { [m.right, m.left] };
+    let inner = pages.iter().map(|p| spine(*p)[0]).fold(f32::MAX, f32::min);
+    let outer = pages.iter().map(|p| spine(*p)[1]).fold(m.top.min(m.bottom), f32::min);
+    let most = KDP_SPINE[KDP_SPINE.len() - 1];
+    let (_, need) = *KDP_SPINE.iter().find(|(to, _)| count <= *to).unwrap_or(&most);
+    if inner < need {
+        notes.push(format!("KDPでは、この厚さの本に、とじる側の余白が{need}mm以上要ります（今は{inner}mm）。[page] の margin を広げてください"));
+    }
+    if outer < KDP_MARGIN {
+        notes.push(format!(
+            "KDPでは、上下と外側の余白が{KDP_MARGIN}mm以上要ります（今は{outer}mm）。[page] の margin を広げてください"
+        ));
+    }
+    notes
 }
 
 /// `pages` を書き出す。1ページ終わるたびに、終わった数を `step` に渡す。`step` が `false` を返したらやめて、`None` を返す
@@ -127,6 +277,9 @@ pub fn export(
     export: &Export,
     mut step: impl FnMut(usize) -> bool,
 ) -> Result<Option<Exported>, Error> {
+    if let Some(problem) = export.problem() {
+        return Err(Error::Export(format!("{problem}。何も書き出していません")));
+    }
     let root = &project.root;
     remember(root, pages);
     let (mut pdf, mut epub) = (None, None);
@@ -136,14 +289,14 @@ pub fn export(
                 title: project.book.title.clone(),
                 authors: project.book.authors.clone(),
                 rtl: project.book.page.direction == Direction::Rtl,
-                bleed: export.bleed,
+                bleed: export.bleeds(),
                 lossless,
             }))
         }
         Kind::Epub { lossless, .. } => epub = Some(Epub::new(project, lossless)?),
         Kind::Pages { .. } => {}
     }
-    let files = files(export, pages);
+    let files = files(&project.book.page, export, pages);
     for folder in files.iter().filter_map(|f| f.parent()) {
         std::fs::create_dir_all(folder)
             .map_err(|e| Error::Save { path: folder.display().to_string(), message: e.to_string() })?;
@@ -152,9 +305,9 @@ pub fn export(
     for (i, &page) in pages.iter().enumerate() {
         let source = project.page_source(page)?;
         let written = project.parse_page(page, &source)?;
-        let mut scene = compose(project, &written)?;
+        let mut scene = compose_for(project, &written, export.press)?;
         fonts.add(&scene.fonts);
-        let mut printing = export.bleed && epub.is_none();
+        let mut printing = export.bleed || export.press.marks;
         if let Some(pdf) = &mut pdf {
             pdf.add_page(&scene)?;
         } else if let (Some(epub), Kind::Epub { height, .. }) = (&mut epub, export.kind) {
@@ -162,12 +315,16 @@ pub fn export(
             let image = render(&scene, Options { dpi, area: Area::Trim })?;
             epub.add_page(page, &image, written.layout.chapter.as_deref())?;
         } else if let Kind::Pages { format, dpi } = export.kind {
-            let area = if export.bleed { Area::Bleed } else { Area::Trim };
-            save(&scene, Options { dpi, area }, &files[i], format)?;
+            let area = if export.bleeds() { Area::Bleed } else { Area::Trim };
+            save_as(&scene, Options { dpi, area }, &files[i], format, export.tone)?;
             printing |= dpi >= print::MIN_DPI;
         }
         if printing {
-            print::check(&mut scene);
+            print::check_for(&mut scene, export.target.and_then(Recipient::least));
+            if export.target == Some(Recipient::Kdp) {
+                // KDPのページ数の決まりは、1冊全体のこととして知らせる
+                scene.diagnostics.retain(|d| d.rule != Rule::PageCount);
+            }
         }
         done.push(ExportedPage { page, version: version(&source), diagnostics: scene.diagnostics });
         if !step(i + 1) {
@@ -177,11 +334,11 @@ pub fn export(
     if let Some(pdf) = pdf {
         write(&files[0], &pdf.finish()?)?;
     }
-    let mut notes = vec![];
+    let mut notes = if export.target == Some(Recipient::Kdp) { kdp(&project.book.page, pages) } else { vec![] };
     if let Some(epub) = epub {
         let (data, found) = epub.finish()?;
         write(&files[0], &data)?;
-        notes = found;
+        notes.extend(found);
     }
     fonts.record(root, false)?;
     Ok(Some(Exported { files, pages: done, notes }))

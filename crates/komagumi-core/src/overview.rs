@@ -66,7 +66,16 @@ pub fn overview(pages: &[u32], page: [f32; 2], direction: Direction, first: Side
         tag(&mut items, &fonts.list[index], index, &n.to_string(), LABEL_SIZE, center, size);
     }
     let diagnostics = Vec::<Diagnostic>::new();
-    let scene = Scene { size, bleed: 0.0, background: Color::WHITE, items, fonts, diagnostics, for_print: vec![] };
+    let scene = Scene {
+        size,
+        bleed: 0.0,
+        edges: [0.0; 4],
+        background: Color::WHITE,
+        items,
+        fonts,
+        diagnostics,
+        for_print: vec![],
+    };
     Ok(Overview { pages, scene })
 }
 

@@ -15,6 +15,8 @@ pub struct Scene {
     /// 仕上がり寸法（mm）
     pub size: [f32; 2],
     pub bleed: f32,
+    /// 印刷用に書き出すとき、仕上がりから外へ広げる幅（mm） [左, 上, 右, 下]。ふつうは、どれも `bleed`
+    pub edges: [f32; 4],
     /// 紙の色。塗り足しまで塗る
     pub background: Color,
     /// 下から順に描く
@@ -90,6 +92,8 @@ pub enum Part {
     Balloon(String),
     /// ページ番号
     Number,
+    /// トンボ
+    Marks,
     /// 確認用の表示
     Guide,
 }

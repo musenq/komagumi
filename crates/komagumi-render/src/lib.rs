@@ -7,6 +7,7 @@ pub mod overview;
 pub mod pdf;
 pub mod print;
 mod psd;
+pub mod tone;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use tiny_skia::{
     Color, FillRule, GradientStop, IntSize, LineJoin, LinearGradient, Mask, Paint, Path as SkPath, PathBuilder, Pixmap,
     PixmapPaint, Point, SpreadMode, Stroke, Transform,
 };
+use tone::Tone;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -42,6 +44,8 @@ pub enum Error {
     Epub(String),
     #[error("PSDを作れません: {0}")]
     Psd(String),
+    #[error("{0}")]
+    Export(String),
     #[error(transparent)]
     Core(#[from] komagumi_core::Error),
 }
@@ -57,7 +61,7 @@ pub struct Options {
 pub enum Area {
     /// 仕上がり
     Trim,
-    /// 塗り足しまで（印刷用）
+    /// 塗り足しまで（印刷用）。トンボがあれば、その外まで
     Bleed,
     /// ページ上のmmで [左, 上, 右, 下]
     Rect([f32; 4]),
@@ -68,7 +72,10 @@ impl Area {
         let [w, h] = scene.size;
         match self {
             Self::Trim => [0.0, 0.0, w, h],
-            Self::Bleed => [-scene.bleed, -scene.bleed, w + scene.bleed, h + scene.bleed],
+            Self::Bleed => {
+                let [left, top, right, bottom] = scene.edges;
+                [-left, -top, w + right, h + bottom]
+            }
             Self::Rect(r) => r,
         }
     }
@@ -92,6 +99,8 @@ pub enum Format {
     Webp,
     /// 絵、枠線、フキダシ、文字のレイヤーを分けたもの
     Psd,
+    /// レイヤーを1枚にまとめたPSD。印刷所に出すときに使う
+    PsdFlat,
 }
 
 impl Format {
@@ -100,13 +109,13 @@ impl Format {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
-            Self::Psd => "psd",
+            Self::Psd | Self::PsdFlat => "psd",
         }
     }
 
     /// 解像度を決めないときの値。PSDは、続きを描くのに使うので細かくする
     pub fn usual_dpi(self) -> f32 {
-        if self == Self::Psd { 350.0 } else { 150.0 }
+        if matches!(self, Self::Psd | Self::PsdFlat) { 350.0 } else { 150.0 }
     }
 
     /// ファイル名の拡張子から決める
@@ -198,11 +207,22 @@ pub fn render_with(cache: &mut Cache, scene: &Scene, options: Options) -> Result
 
 /// 描いて保存する。返すのは幅と高さ（px）
 pub fn save(scene: &Scene, options: Options, path: &Path, format: Format) -> Result<[u32; 2], Error> {
+    save_as(scene, options, path, format, Tone::Full)
+}
+
+/// 色を `tone` に変えて保存する。レイヤーを分けたPSDの色は変わらない
+pub fn save_as(scene: &Scene, options: Options, path: &Path, format: Format, tone: Tone) -> Result<[u32; 2], Error> {
     let (size, data) = match format {
         Format::Psd => psd::encode(scene, options)?,
         format => {
-            let image = render(scene, options)?;
-            ([image.width, image.height], image.encode(format)?)
+            let mut image = render(scene, options)?;
+            tone::apply(&mut image, tone);
+            let data = match format {
+                Format::PsdFlat => psd::flat(&image, scene, options, tone)?,
+                Format::Png => image.png(tone == Tone::Bw)?,
+                format => image.encode(format)?,
+            };
+            ([image.width, image.height], data)
         }
     };
     write(path, &data)?;
@@ -397,10 +417,7 @@ impl Rendered {
         let mut data = Vec::new();
         let (w, h) = (self.width, self.height);
         let encoded = match format {
-            Format::Png => {
-                self.encode_png(&mut data).map_err(|e| Error::Encode(e.to_string()))?;
-                return Ok(data);
-            }
+            Format::Png => return self.png(false),
             Format::Jpeg => {
                 let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, QUALITY);
                 encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(self.dpi.round() as u16));
@@ -410,7 +427,9 @@ impl Rendered {
                 }
             }
             Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut data).encode(&self.rgb, w, h, Rgb8),
-            Format::Psd => return Err(Error::Psd("描き終わった1枚の絵からは、レイヤーを分けられません".into())),
+            Format::Psd | Format::PsdFlat => {
+                return Err(Error::Psd("描き終わった1枚の絵からは、レイヤーを分けられません".into()));
+            }
         };
         encoded.map_err(|e| Error::Encode(e.to_string()))?;
         Ok(data)
@@ -426,11 +445,25 @@ impl Rendered {
         write(path, &self.encode(Format::Png)?)
     }
 
-    fn encode_png(&self, out: &mut Vec<u8>) -> Result<(), png::EncodingError> {
+    /// `bits` なら、黒と白だけの絵を、1pxに1ビットで書く
+    fn png(&self, bits: bool) -> Result<Vec<u8>, Error> {
+        let mut data = Vec::new();
+        self.encode_png(&mut data, bits).map_err(|e| Error::Encode(e.to_string()))?;
+        Ok(data)
+    }
+
+    /// 黒と白だけの絵を、左から1pxずつ、上の位のビットに詰める。1が白
+    fn bits(&self) -> Vec<u8> {
+        let row = self.width as usize * 3;
+        let pack = |px: &[u8]| px.chunks(3).enumerate().fold(0, |v, (i, p)| v | (u8::from(p[0] > 127) << (7 - i)));
+        self.rgb.chunks(row).flat_map(|row| row.chunks(24).map(pack)).collect()
+    }
+
+    fn encode_png(&self, out: &mut Vec<u8>, bits: bool) -> Result<(), png::EncodingError> {
         let mut encoder = png::Encoder::new(out, self.width, self.height);
-        let gray = self.gray();
+        let gray = if bits { Some(self.bits()) } else { self.gray() };
         encoder.set_color(if gray.is_some() { png::ColorType::Grayscale } else { png::ColorType::Rgb });
-        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_depth(if bits { png::BitDepth::One } else { png::BitDepth::Eight });
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
         let ppm = (self.dpi / 0.0254).round() as u32;
         encoder.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));

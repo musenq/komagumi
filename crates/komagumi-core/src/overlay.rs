@@ -8,6 +8,7 @@ use crate::compose::{Arrangement, Guides};
 use crate::font::Font;
 use crate::layout::{Point, Polygon};
 use crate::manuscript::Shape;
+use crate::press::safe_area;
 use crate::scene::{Color, Glyph, Item, Part, Segment};
 
 /// 文字の大きさ（mm）
@@ -25,6 +26,9 @@ const TICK: f32 = 0.14;
 const TICK_COLOR: Color = Color([0, 130, 200]);
 /// 目盛りの数字の大きさ（mm）。コマの間の狭い所に収める
 const TICK_SIZE: f32 = 2.2;
+/// 安全な範囲の線の太さと色
+const SAFE: f32 = 0.4;
+const SAFE_COLOR: Color = Color([214, 40, 90]);
 /// 札の白さ。下の絵と文字が少し見えるようにする
 const CLEAR: f32 = 0.72;
 
@@ -39,13 +43,23 @@ pub struct Marks {
 
 /// 確認用の表示を作る。描くための書体は `a.fonts` に足す
 pub fn marks(a: &mut Arrangement, guides: Guides) -> Result<Marks> {
-    if !guides.ids && !guides.grid {
+    if guides == Guides::default() {
         return Ok(Marks::default());
     }
     // 内蔵の書体なので、作品フォルダは使わない
     let index = a.fonts.load("gothic", std::path::Path::new(""))?;
     let font = &a.fonts.list[index];
     let (mut under, mut out) = (Vec::new(), Vec::new());
+    if guides.safe {
+        let [l, t, r, b] = safe_area(a);
+        let band = |w: f32| {
+            let edges = [[l - w, t - w, r + w, t], [l - w, b, r + w, b + w], [l - w, t, l, b], [r, t, r + w, b]];
+            edges.map(rectangle).to_vec()
+        };
+        // 内側の縁が、安全な範囲の端になる
+        out.push(Item::plain(Part::Guide, band(SAFE + 0.2), Color::WHITE));
+        out.push(Item::plain(Part::Guide, band(SAFE), SAFE_COLOR));
+    }
     if guides.grid {
         for p in &a.panels {
             grid(&mut under, &p.shape.frame);

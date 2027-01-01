@@ -597,7 +597,7 @@ impl Work {
         section(ui, icons::HASH, "ページ番号");
         let number = page.page_number.as_ref().and_then(PageNumber::setup);
         let mut on = number.is_some();
-        if ui.checkbox(&mut on, "下の余白にページ番号を入れる").changed() {
+        if ui.checkbox(&mut on, "ページ番号を入れる").changed() {
             form.hold("page_number", if on { json!(true) } else { Value::Null });
         }
         if let Some(NumberSetup { start, position, style }) = number {
@@ -613,6 +613,7 @@ impl Work {
                     (NumberPosition::Outer, "外側", json!("outer")),
                     (NumberPosition::Center, "中央", json!("center")),
                     (NumberPosition::Inner, "内側（とじる側）", json!("inner")),
+                    (NumberPosition::Hidden, "隠す（印刷所に出すときだけ）", json!("hidden")),
                 ];
                 form.choice(ui, "page_number.position", ("置く所", ""), position, &places);
                 let styles = setting.book.styles.keys().map(|s| (Some(s.as_str()), s.as_str(), json!(s)));

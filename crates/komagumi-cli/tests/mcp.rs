@@ -456,6 +456,23 @@ fn pages_are_exported_as_images() {
 }
 
 #[test]
+fn pages_are_exported_for_a_printer() {
+    let mut c = Client::with_project("press");
+    let done = c.ok("export", json!({ "for": "print-color" }));
+    assert_eq!(done["files"][0]["file"], "out/print-color/001.psd", "{done}");
+    let done = c.ok("export", json!({ "for": "kdp" }));
+    assert!(done["file"] == "out/kdp/book.pdf" && done["notes"][0].as_str().unwrap().contains("24"), "{done}");
+    let args = json!({ "format": "png", "color": "bw", "dpi": 100, "marks": true, "hidden_numbers": true });
+    let done = c.ok("export", args);
+    assert_eq!(done["files"][0]["file"], "out/print/001.png", "{done}");
+    // 1pxに1ビットの、グレースケール
+    let data = std::fs::read(done["files"][0]["path"].as_str().unwrap()).unwrap();
+    assert_eq!(data[24..26], [1, 0]);
+    assert!(c.fails("export", json!({ "for": "kdp", "dpi": 300 })).contains("for"));
+    assert!(c.fails("export", json!({ "for": "shop" })).contains("print-mono"));
+}
+
+#[test]
 fn a_whole_page_can_be_replaced_and_undone() {
     let mut c = Client::with_project("replace");
     let start = c.ok("get_page", json!({ "page": 1 }));

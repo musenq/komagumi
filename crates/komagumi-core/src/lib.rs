@@ -22,6 +22,7 @@ pub mod overlay;
 pub mod overview;
 pub mod pages;
 mod phrase;
+pub mod press;
 pub mod scene;
 pub mod schema;
 pub mod script;

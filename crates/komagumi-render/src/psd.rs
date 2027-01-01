@@ -8,7 +8,8 @@ use komagumi_core::Scene;
 use komagumi_core::scene::{Color, Item, Part};
 use tiny_skia::Pixmap;
 
-use crate::{Area, Error, Options, Source, draw_items, render, sheet};
+use crate::tone::Tone;
+use crate::{Area, Error, Options, Rendered, Source, draw_items, render, sheet};
 
 /// PSDに書ける、1辺の長さの上限（px）
 const LONGEST: u32 = 30_000;
@@ -69,6 +70,43 @@ pub fn encode(scene: &Scene, options: Options) -> Result<([u32; 2], Vec<u8>), Er
     Ok((size, out))
 }
 
+/// 1枚にまとめたPSD。カラーの本では色のないページもRGBにして、全部のページをそろえる
+pub fn flat(image: &Rendered, scene: &Scene, options: Options, tone: Tone) -> Result<Vec<u8>, Error> {
+    let size = [image.width, image.height];
+    if size.iter().any(|v| *v > LONGEST) {
+        return Err(Error::Psd(format!("1辺が{LONGEST}pxを超えます。dpiを下げてください")));
+    }
+    /// 色の種類を表す番号
+    const BITMAP: u16 = 0;
+    const GRAY: u16 = 1;
+    const RGB: u16 = 3;
+    let plane = |i: usize| image.rgb.iter().skip(i).step_by(3).copied().collect::<Vec<_>>();
+    let (mode, depth, width, planes) = match tone {
+        // PSDの2階調は、1が黒
+        Tone::Bw => (BITMAP, 1u16, size[0].div_ceil(8), vec![image.bits().iter().map(|v| !v).collect()]),
+        Tone::Gray => (GRAY, 8, size[0], vec![plane(0)]),
+        Tone::Full => (RGB, 8, size[0], (0..3).map(plane).collect()),
+    };
+    let mut out = Vec::new();
+    out.extend(b"8BPS\0\x01\0\0\0\0\0\0");
+    out.extend((planes.len() as u16).to_be_bytes());
+    out.extend(size[1].to_be_bytes());
+    out.extend(size[0].to_be_bytes());
+    out.extend(depth.to_be_bytes());
+    out.extend(mode.to_be_bytes());
+    // 色の表はない
+    long(&mut out, 0)?;
+    block(&mut out, |out| resources(out, scene, options))?;
+    // レイヤーはない
+    long(&mut out, 0)?;
+    let (mut lengths, mut data) = (Vec::new(), Vec::new());
+    planes.iter().for_each(|p| pack(p, width, &mut lengths, &mut data));
+    out.extend(1u16.to_be_bytes());
+    out.extend(lengths);
+    out.extend(data);
+    Ok(out)
+}
+
 /// 解像度と、仕上がりの位置を示すガイド
 fn resources(out: &mut Vec<u8>, scene: &Scene, options: Options) -> Result<(), Error> {
     let mut resource = |id: u16, data: Vec<u8>| {
@@ -89,8 +127,8 @@ fn resources(out: &mut Vec<u8>, scene: &Scene, options: Options) -> Result<(), E
         data.extend(1u32.to_be_bytes());
         data.extend([576u32.to_be_bytes(), 576u32.to_be_bytes()].concat());
         data.extend(4u32.to_be_bytes());
-        for (length, direction) in [(scene.size[0], 0u8), (scene.size[1], 1)] {
-            for at in [scene.bleed, scene.bleed + length] {
+        for (length, from, direction) in [(scene.size[0], scene.edges[0], 0u8), (scene.size[1], scene.edges[1], 1)] {
+            for at in [from, from + length] {
                 // 1pxの32分の1の単位
                 data.extend(((at * options.dpi / 25.4 * 32.0).round() as i32).to_be_bytes());
                 data.push(direction);
@@ -195,6 +233,7 @@ impl Kind<'_> {
             Self::Text(Part::Balloon(id)) => format!("{id} 文字"),
             Self::Shape(Part::Border) | Self::Text(Part::Border) => "枠線".into(),
             Self::Shape(Part::Number) | Self::Text(Part::Number) => "ページ番号".into(),
+            Self::Shape(Part::Marks) | Self::Text(Part::Marks) => "トンボ".into(),
             Self::Shape(Part::Guide) | Self::Text(Part::Guide) => "確認用の表示".into(),
         }
     }

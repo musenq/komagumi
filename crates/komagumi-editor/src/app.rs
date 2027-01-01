@@ -466,7 +466,7 @@ impl App {
             "facing" => work.pair(true),
             "source" => work.open_source(ctx),
             "lines" => work.open_lines(ctx),
-            "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true }, true),
+            "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true, safe: true }, true),
             _ => work.open_settings(ctx, name.strip_prefix("styles.")),
         }
     }
@@ -2034,6 +2034,32 @@ mod tests {
         assert!(std::fs::read(work.0.join("out/001.psd")).unwrap().starts_with(b"8BPS"));
         assert!(!work.0.join("out/002.psd").exists());
         s.push("閉じる");
+
+        // 提出先を選ぶと、形式の欄は消え、ノンブルと同じ名前で別のフォルダに入る
+        s.push("書き出す…");
+        s.push("決めない（形式から選ぶ）");
+        s.push("印刷所（カラーの本文）");
+        s.send(vec![]);
+        assert!(s.find("塗り足しを含める").is_none() && s.find("形式").is_none(), "{:?}", s.texts);
+        finish(&mut s);
+        assert!(std::fs::read(work.0.join("out/print-color/001.psd")).unwrap().starts_with(b"8BPS"));
+        s.push("閉じる");
+        // 自分で決めるときは、トンボと2値も選べる
+        s.push("書き出す…");
+        s.push("印刷所（カラーの本文）");
+        s.push("決めない（形式から選ぶ）");
+        s.push("PNG");
+        s.push("トンボ");
+        s.push("隠しノンブル");
+        s.push("そのまま");
+        s.push("白黒2値（灰色は網点）");
+        finish(&mut s);
+        assert_eq!(std::fs::read(work.0.join("out/print/001.png")).unwrap()[24..26], [1, 0]);
+        s.push("閉じる");
+        s.push("書き出す…");
+        s.push("トンボ");
+        s.push("隠しノンブル");
+        s.push("やめる");
 
         // 電子書籍には、作者がいないことを知らせる
         s.push("書き出す…");

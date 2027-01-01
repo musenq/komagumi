@@ -24,7 +24,7 @@ cargo install --path crates/komagumi-editor   # 編集画面
 ```sh
 komagumi new my-manga             # 作品フォルダを作る
 komagumi -p my-manga render       # 全ページを out/ に書き出す
-komagumi -p my-manga render 1 --dpi 600 --bleed   # 印刷用（塗り足し込み）
+komagumi -p my-manga export --for print-mono      # 印刷所に出すPSD（600dpi、塗り足し込み）
 komagumi -p my-manga export       # 全ページを1冊のPDFにする
 komagumi -p my-manga export --format epub   # 電子書籍（EPUB）にする
 komagumi -p my-manga overview     # 全ページを見開きの形に並べた画像にする
@@ -76,7 +76,7 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 - フキダシ：楕円、トゲ、雲、四角、文字だけ。大きさは文字量から自動で決まる
 - 縦書き：縦中横、漢字がゴシックでかながアンチックの書体を内蔵。絵の上に置く文字には白フチを付けられる
 - ルビ、文節で折る自動改行（禁則つき）、漢字とかなの書体の使い分け
-- PNG、JPEG、WebP、PDFと、レイヤーの分かれたPSDの書き出し（塗り足しを指定できる）。白黒の絵はグレースケールになる。PDFの文字は文字のまま埋め込む
+- PNG、JPEG、WebP、PDFと、レイヤーの分かれたPSDの書き出し。印刷所に出すときは、塗り足し、トンボ、隠しノンブルを付けられ、白黒2値にもできる。白黒の絵はグレースケールになる。PDFの文字は文字のまま埋め込む
 - 全ページを見開きの形に並べた一覧
 - コメントを残したままの編集。人が先に直していたら上書きしない
 - 編集の履歴。人とAIの編集も、ページを足す、動かす、消す操作も、元に戻してやり直せる

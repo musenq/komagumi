@@ -177,6 +177,8 @@ impl Work {
                 ui.weak("確かめるための表示です。書き出す絵には入りません");
                 ui.checkbox(&mut self.guides.ids, "ID").on_hover_text("コマとフキダシのIDと、隠したくない範囲です");
                 ui.checkbox(&mut self.guides.grid, "目盛り").on_hover_text("コマの中の位置を、0.1ごとの線で出します");
+                ui.checkbox(&mut self.guides.safe, "安全な範囲")
+                    .on_hover_text("印刷や製本で切れない範囲です。仕上がりから5mm、とじる側は10mm内側。セリフと大事な絵を、この中に入れます");
                 ui.checkbox(&mut self.numbered, "読む順の番号");
             });
             menu.on_hover_text("IDや目盛りを、ページに重ねて出します");

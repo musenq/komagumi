@@ -185,7 +185,7 @@ fn a_panel_area_includes_its_balloons() {
 
     // 重ねたIDは、配置そのものを変えない
     let plain = compose(&project, &project.parse_page(1, &source).unwrap()).unwrap();
-    let marked = scene(a, Guides { ids: true, grid: false }).unwrap();
+    let marked = scene(a, Guides { ids: true, ..Default::default() }).unwrap();
     let names = |s: &Scene| -> Vec<String> {
         s.items
             .iter()
@@ -377,7 +377,7 @@ fn a_grid_and_keepouts_show_where_at_points() {
     assert!((x - face[0]).abs() < 2.0 && (y - face[1]).abs() < 2.0, "{shown:?} {face:?}");
 
     let count = a.panels.len();
-    let grid = scene(a, Guides { ids: false, grid: true }).unwrap();
+    let grid = scene(a, Guides { grid: true, ..Default::default() }).unwrap();
     let names: Vec<_> = grid
         .items
         .iter()

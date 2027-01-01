@@ -47,6 +47,7 @@ fn white_pixels(outline: f32) -> usize {
     let scene = Scene {
         size: [40.0, 40.0],
         bleed: 0.0,
+        edges: [0.0; 4],
         background: Color::WHITE,
         items,
         fonts,

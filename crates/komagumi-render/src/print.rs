@@ -18,11 +18,27 @@ const ENOUGH: f32 = 600.0;
 
 /// 印刷するときだけの注意を、`scene.diagnostics` に足す。白黒の絵が粗いという注意は、画面で読むための注意と置き換える
 pub fn check(scene: &mut Scene) {
+    check_for(scene, None);
+}
+
+/// `least` は、色のある絵にも求める解像度（dpi）
+pub fn check_for(scene: &mut Scene, least: Option<f32>) {
     let mut found = Vec::new();
     for item in &scene.items {
         let Item::Image { panel, path, fit, .. } = item else { continue };
         let dpi = fit.dpi();
         if dpi.round() >= MIN_DPI || !is_mono(path) {
+            if let Some(least) = least.filter(|least| dpi.round() < *least) {
+                let [w, h] = fit.image.map(|v| (v * least / dpi - 0.01).ceil());
+                found.push(Diagnostic::new(
+                    Rule::LowResolution,
+                    panel,
+                    format!(
+                        "提出先の決まりより、絵が粗くなります（仕上がりで約{dpi:.0}dpi、決まりは{least:.0}dpi以上）"
+                    ),
+                    format!("コマを小さくするか、{w:.0}×{h:.0}px以上の画像に替えてください"),
+                ));
+            }
             continue;
         }
         let [w, h] = fit.image.map(|v| (v * MIN_DPI / dpi - 0.01).ceil());

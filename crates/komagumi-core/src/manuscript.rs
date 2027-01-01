@@ -123,7 +123,7 @@ impl Side {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(
     untagged,
-    expecting = "page_number は true か、{ start = 1, position = \"outer\", style = \"スタイル名\" } の形で書いてください（position は outer、center、inner のどれか）"
+    expecting = "page_number は true か、{ start = 1, position = \"outer\", style = \"スタイル名\" } の形で書いてください（position は outer、center、inner、hidden のどれか）"
 )]
 pub enum PageNumber {
     /// 標準の置き方で入れるか
@@ -153,6 +153,13 @@ pub struct NumberSetup {
     pub style: Option<String>,
 }
 
+impl NumberSetup {
+    /// `pages` の `page` 番目のファイルに入れる番号
+    pub fn of(&self, page: u32) -> u32 {
+        page.saturating_sub(1).saturating_add(self.start)
+    }
+}
+
 impl Default for NumberSetup {
     fn default() -> Self {
         Self { start: 1, position: NumberPosition::Outer, style: None }
@@ -168,6 +175,8 @@ pub enum NumberPosition {
     Center,
     /// 見開きの内側（とじる側）
     Inner,
+    /// 隠しノンブル。ふだんは出さず、`komagumi export --for` などで印刷用に書き出すときだけ、とじる側の端に小さく入れる
+    Hidden,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]

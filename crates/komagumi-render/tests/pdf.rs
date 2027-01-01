@@ -7,6 +7,7 @@ use hayro::hayro_syntax::Pdf as Reader;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use komagumi_core::manuscript::{PageNumber, Style, TextColor};
+use komagumi_core::press::{Press, compose_for};
 use komagumi_core::scene::{Color, Item, Shadow};
 use komagumi_core::{Project, Scene, compose};
 use komagumi_render::pdf::{Options as PdfOptions, Pdf};
@@ -268,6 +269,22 @@ fn newer_looks_are_the_same() {
     // 色の移る向きと、つなぎ目の違いに気づけること
     assert!(difference(&pdf, &[scene(-150.0, &all)]) > SAME);
     assert!(difference(&pdf, &[scene(30.0, &all.replace("connect_to = \"c\"", ""))]) > SAME);
+}
+
+#[test]
+fn marks_and_numbers_for_printing_look_the_same() {
+    let project = sample();
+    let whole = Press { marks: true, numbers: true, ..Press::default() };
+    // とじる側には塗り足しのない、Amazonのペーパーバックの形
+    let book = Press { open_spine: true, bleed: Some(3.2), ..Press::default() };
+    for press in [whole, book] {
+        let scenes: Vec<_> =
+            [1, 2].map(|n| compose_for(&project, &project.page(n).unwrap(), press).unwrap()).into_iter().collect();
+        let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+        scenes.iter().for_each(|s| pdf.add_page(s).unwrap());
+        let worst = difference(&pdf.finish().unwrap(), &scenes);
+        assert!(worst < SAME, "{press:?}: 明るさが最大{worst}違います");
+    }
 }
 
 #[test]
