@@ -99,6 +99,7 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                         let behind = follows.then_some((&p.image, p.focus, p.zoom, p.flip));
                         format!("{:?}", (layout, &p.polygon, &p.cutout, behind))
                     }
+                    (None, "continues") => format!("{:?}", (&panel(target)?.image, &panel(target)?.continues)),
                     (None, "flip") => panel(target)?.flip.to_string(),
                     (None, "border") => panel(target)?.border.to_string(),
                     (None, "bleed") => format!("{:?}", panel(target)?.bleed),

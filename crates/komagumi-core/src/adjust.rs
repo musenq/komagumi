@@ -4,6 +4,7 @@ mod balloons;
 mod borders;
 mod cut;
 mod faces;
+mod join;
 mod parts;
 mod shapes;
 
@@ -19,6 +20,7 @@ use crate::figure::{Figure, Piece};
 use crate::fit::Fit;
 use crate::layout::{Border, Line, Place, Point, Polygon, Slot, plan};
 use crate::manuscript::{Cutout, Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
+use crate::spread::Joint;
 
 pub use cut::Cut;
 pub use faces::{Face, Hold};
@@ -94,6 +96,8 @@ struct PanelSpot {
     bleed: Vec<Edge>,
     /// 見せたい範囲
     keepout: Vec<[f32; 4]>,
+    /// 絵のつながっている、向かいのページのコマ
+    joint: Option<Joint>,
 }
 
 #[derive(Debug, Clone)]
@@ -135,7 +139,8 @@ impl Sheet {
             id: p.id.clone(),
             clip: p.shape.clip.clone(),
             frame: p.shape.frame.clone(),
-            fit: p.image.as_ref().map(|(_, fit)| *fit),
+            // 続きを描くコマの絵は、向かいのページで動かす
+            fit: p.whole.filter(|_| p.joint.as_ref().is_none_or(|j| !j.continues)),
             cutout: p.cutout.as_ref().zip(written(&p.id).and_then(|p| p.cutout.as_ref())).map(|(c, written)| {
                 let (at, height) = c.place(&p.shape.frame);
                 let (clip, figure, written) = (c.clip.clone(), c.figure.clone(), written.clone());
@@ -144,6 +149,7 @@ impl Sheet {
             zoom: written(&p.id).map_or(1.0, |p| p.zoom),
             bleed: written(&p.id).map(|p| p.bleed.clone()).unwrap_or_default(),
             keepout: p.keepout.iter().map(|k| k.1).collect(),
+            joint: p.joint.clone(),
         });
         let balloons = a.balloons.iter().enumerate().map(|(i, b)| BalloonSpot {
             id: b.id.clone(),
@@ -654,6 +660,7 @@ text = "やあ"
             cutout: None,
             zoom,
             bleed: vec![],
+            joint: None,
             keepout: vec![],
         }];
         Sheet { panels, balloons: vec![], borders: vec![], ..placed(SOURCE).1 }

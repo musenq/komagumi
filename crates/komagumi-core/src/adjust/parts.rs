@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 use super::borders::number;
 use super::{BalloonSpot, MIN_PANEL, PanelSpot, Sheet, pair, rows_at, set};
 use crate::edit::{Edit, round};
-use crate::layout::Slot;
-use crate::manuscript::{Cell, Edge, HEADER, Panel, Row, WHOLE_PAGE};
+use crate::layout::{Slot, outer_edges};
+use crate::manuscript::{Edge, HEADER, Panel, Row, WHOLE_PAGE};
 use crate::templates::Template;
 
 /// 足すフキダシを置く場所の候補。コマに対する割合で、読む順に合わせて右か左から試す
@@ -41,28 +41,7 @@ impl Sheet {
 
     /// ページの外側に面していて、断ち切りにできる辺
     pub fn outer_edges(&self, panel: &str) -> Vec<Edge> {
-        self.outer_in(&self.page.layout.rows, panel)
-    }
-
-    /// `rows` の中で、コマのページの外側に面する辺。段にないコマにはない
-    pub(super) fn outer_in(&self, rows: &[Row], panel: &str) -> Vec<Edge> {
-        let (first, last) = if self.rtl { (Edge::Right, Edge::Left) } else { (Edge::Left, Edge::Right) };
-        let found = rows.iter().enumerate().find_map(|(i, row)| {
-            let at = row.panels.iter().position(|cell| cell.ids().contains(&panel))?;
-            Some((i, at, row))
-        });
-        let Some((i, at, row)) = found else { return vec![] };
-        let inner = match &row.panels[at] {
-            Cell::Panel(_) => [Edge::Top, Edge::Bottom, first, last].into(),
-            Cell::Rows(stack) => self.outer_in(&stack.rows, panel),
-        };
-        let here = |e: &Edge| match e {
-            Edge::Top => i == 0,
-            Edge::Bottom => i + 1 == rows.len(),
-            e if *e == first => at == 0,
-            _ => at + 1 == row.panels.len(),
-        };
-        inner.into_iter().filter(here).collect()
+        outer_edges(&self.page.layout.rows, panel, self.rtl)
     }
 
     /// 段を `rows` に変えると、外側に面さなくなる辺の断ち切りを外す編集
@@ -71,7 +50,7 @@ impl Sheet {
         let placed: Vec<_> = after.iter().flat_map(Row::ids).collect();
         let panels = self.panels.iter().filter(|p| placed.contains(&p.id.as_str()));
         let edits = panels.filter_map(|p| {
-            let outer = self.outer_in(&after, &p.id);
+            let outer = outer_edges(&after, &p.id, self.rtl);
             p.bleed.iter().any(|e| !outer.contains(e)).then(|| bleed(p, |e| outer.contains(&e)))
         });
         edits.collect()
@@ -146,7 +125,8 @@ impl Sheet {
     }
 
     fn blank(&self, panel: &str) -> bool {
-        let used = |p: &Panel| p.image.is_some() || p.cutout.is_some() || !p.keepout.is_empty();
+        let used =
+            |p: &Panel| p.image.is_some() || p.continues.is_some() || p.cutout.is_some() || !p.keepout.is_empty();
         !self.page.panels.iter().any(|p| p.id == panel && used(p)) && !self.balloons.iter().any(|b| b.panel == panel)
     }
 
@@ -432,7 +412,7 @@ pub(super) fn add(kind: &str, values: &[(&str, Value)], place: Option<(&str, &St
 mod tests {
     use super::*;
     use crate::edit::apply;
-    use crate::manuscript::{Page, parse_book, parse_page};
+    use crate::manuscript::{Cell, Page, parse_book, parse_page};
     use crate::{Project, arrange};
 
     const PAGE: &str = r#"schema = 1

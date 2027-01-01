@@ -430,13 +430,18 @@ fn print_balloon(b: &BalloonView) {
 }
 
 fn print_view(v: &PageView) {
-    println!("{}ページ {}×{}mm（版 {}）", v.page, v.size[0], v.size[1], v.version);
+    let facing = v.facing.map(|n| format!("、向かいは{n}ページ")).unwrap_or_default();
+    println!("{}ページ {}×{}mm{facing}（版 {}）", v.page, v.size[0], v.size[1], v.version);
     for p in &v.panels {
         let [l, t, r, b] = p.frame;
         print!("コマ {} [{l:.1}, {t:.1}]〜[{r:.1}, {b:.1}]", p.id);
-        match &p.image {
-            Some(i) => println!(" {}（約{}dpi）", i.path, i.dpi),
-            None => println!(" 画像なし"),
+        match (&p.image, &p.joined) {
+            (_, Some(j)) if j.continues => println!(" {}ページのコマ {} の絵の続き", j.page, j.panel),
+            (Some(i), joined) => {
+                let to = joined.as_ref().map(|j| format!("、{}ページのコマ {} に続く", j.page, j.panel));
+                println!(" {}（約{}dpi{}）", i.path, i.dpi, to.unwrap_or_default());
+            }
+            (None, _) => println!(" 画像なし"),
         }
         if let Some(c) = &p.cutout {
             let [x, y] = c.at;

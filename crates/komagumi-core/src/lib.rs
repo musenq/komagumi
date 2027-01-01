@@ -24,6 +24,7 @@ mod phrase;
 pub mod scene;
 pub mod schema;
 pub mod show;
+pub mod spread;
 pub mod starter;
 pub mod templates;
 pub mod text;

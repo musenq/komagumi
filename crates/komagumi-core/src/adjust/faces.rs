@@ -215,7 +215,7 @@ impl Sheet {
         self.balloons.iter().filter(move |b| b.panel == panel).filter(named)
     }
 
-    fn pin_tails(&self, panel: &str, label: &str) -> Vec<Edit> {
+    pub(super) fn pin_tails(&self, panel: &str, label: &str) -> Vec<Edit> {
         let pin = |b: &BalloonSpot| b.tip.and_then(|tip| self.tail_at(b, tip)).unwrap_or(Value::Null);
         self.tails_to(panel, label).map(|b| set(&b.id, [("tail_to", pin(b))])).collect()
     }
@@ -224,7 +224,10 @@ impl Sheet {
     pub fn speakers(&self, balloon: &str) -> (Vec<String>, Option<String>) {
         let Some(b) = self.balloon(balloon).filter(|b| b.shape != Shape::None) else { return (vec![], None) };
         let faces = self.faces(&b.panel).into_iter().map(|f| f.label);
-        let names = faces.filter(|l| self.faces_named(&b.panel, l) == 1).collect();
+        let mut names: Vec<_> = faces.filter(|l| self.faces_named(&b.panel, l) == 1).collect();
+        // 向かいのページから続く絵の顔
+        let joint = self.joint(&b.panel).filter(|j| j.continues);
+        names.extend(joint.into_iter().flat_map(|j| &j.source.keepout).map(|k| k.label.clone()));
         let written = self.page.balloons.iter().find(|o| o.id == balloon).and_then(|o| o.tail_to.as_ref());
         let now = if let Some(TailTo::Keepout(label)) = written { Some(label.clone()) } else { None };
         (names, now)

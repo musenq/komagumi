@@ -14,6 +14,7 @@ use crate::manuscript::{
     WHOLE_PAGE, inside,
 };
 use crate::scene::{Color, Glyph, Gradient, Item, Part, Scene, Segment, Shadow, flatten};
+use crate::spread::{self, Joint};
 use crate::text::{Block, Face, Setting, Wrap, typeset};
 use crate::{Error, Page, Project, Result, balloon, check, layout, overlay};
 
@@ -69,6 +70,10 @@ pub struct PlacedPanel {
     pub keepout: Vec<(String, [f32; 4])>,
     /// `keepout` のうち、コマの絵のもの。残りは飛び出す絵のもの
     pub behind: usize,
+    /// 絵のつながっている、向かいのページのコマ
+    pub joint: Option<Joint>,
+    /// 2つのコマを合わせた範囲での、絵の置き方。つながっていなければ、`image` と同じ
+    pub whole: Option<Fit>,
 }
 
 /// 文字の色と飾り
@@ -287,10 +292,15 @@ fn joined(links: &[(&str, Option<&str>)], index: usize) -> Vec<usize> {
 
 /// 配置を決めて検査する
 pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
+    arrange_beside(project, page, None)
+}
+
+/// 向かいのページを `other` として配置を決める。`None` なら、ファイルのとおりにする
+pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> Result<Arrangement> {
     let setup = &project.book.page;
-    let mut diagnostics = Vec::new();
+    let (mut joints, mut diagnostics) = spread::joints(project, page, other);
     let mut fonts = Fonts::default();
-    let mut shapes = layout::panels(page, setup, &mut diagnostics);
+    let mut shapes = layout::panels(&spread::opened(page, &joints), setup, &mut diagnostics);
 
     let [w, h] = setup.size;
     let mut panels = Vec::new();
@@ -303,8 +313,19 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
                 None
             }
         };
-        let image = p.image.as_ref().and_then(&mut found);
-        let image = image.map(|(path, size)| (path, Fit::new(size, &shape.clip, p.focus, p.zoom, p.flip)));
+        let joint = joints.iter().position(|j| j.panel == p.id).map(|i| joints.swap_remove(i));
+        // 続きを描くコマの絵は、向かいのコマに書いてある
+        let source = joint.as_ref().map_or(p, |j| &j.source);
+        let image = source.image.as_ref().and_then(&mut found);
+        let mut whole = None;
+        let image = image.map(|(path, size)| {
+            let area = joint.as_ref().map(|j| j.whole(&shape.clip, w));
+            let fit = Fit::new(size, area.as_ref().unwrap_or(&shape.clip), source.focus, source.zoom, source.flip);
+            whole = Some(fit);
+            // 描くのは、このページの中だけ
+            let own = |_| Fit::placed(size, fit.origin(), fit.scale, fit.flip, &shape.clip);
+            (path, joint.as_ref().map_or(fit, own))
+        });
         let cutout = p.cutout.as_ref().and_then(|c| Some((c, found(&c.image)?.0)));
         let cutout = cutout.and_then(|(c, path)| {
             let border = if p.border { setup.border } else { 0.0 };
@@ -321,12 +342,13 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
         let places = |all: &[Keepout], fit: &Fit| -> Vec<_> {
             all.iter().map(|k| (k.label.clone(), fit.rect_to_page(k.rect))).collect()
         };
-        let mut keepout = image.as_ref().map(|(_, fit)| places(&p.keepout, fit)).unwrap_or_default();
+        let mut keepout = whole.as_ref().map(|fit| places(&source.keepout, fit)).unwrap_or_default();
         let behind = keepout.len();
         if let (Some(c), Some(placed)) = (&p.cutout, &cutout) {
             keepout.extend(places(&c.keepout, &placed.fit));
         }
-        panels.push(PlacedPanel { id: p.id.clone(), shape, border: p.border, image, cutout, keepout, behind });
+        let (id, border) = (p.id.clone(), p.border);
+        panels.push(PlacedPanel { id, shape, border, image, cutout, keepout, behind, joint, whole });
     }
 
     let area = |[l, t, r, b]: [f32; 4]| {

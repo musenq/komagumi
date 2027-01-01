@@ -13,8 +13,8 @@ const INTERVAL: Duration = Duration::from_millis(500);
 
 /// 画面からの頼み
 pub enum Request {
-    /// 見ているページと、必要な解像度、重ねる表示
-    Look(u32, f32, Guides),
+    /// 見ているページと、並べて見る向かいのページ、必要な解像度、重ねる表示
+    Look(u32, Option<u32>, f32, Guides),
     /// 印刷するときだけの注意も出すか
     Printing(bool),
     /// まだ保存していない変更を絵に入れる。`None` でやめる
@@ -66,7 +66,7 @@ fn run(mut loader: Loader, requests: &Receiver<(u64, Request)>, updates: &Sender
                 for (number, request) in std::iter::once(first).chain(requests.try_iter()) {
                     loader.seen = number;
                     match request {
-                        Request::Look(page, dpi, guides) => loader.look_at(page, dpi, guides),
+                        Request::Look(page, other, dpi, guides) => loader.look_at(page, other, dpi, guides),
                         Request::Printing(printing) => loader.set_printing(printing),
                         Request::Draft(draft) => loader.set_draft(draft),
                         Request::Rescan(page) => {

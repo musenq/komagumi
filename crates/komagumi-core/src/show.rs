@@ -6,6 +6,7 @@ use crate::compose::{Arrangement, Q};
 use crate::diagnostic::Diagnostic;
 use crate::edit::round;
 use crate::layout::Point;
+use crate::spread::facing;
 use crate::{Page, Project, Result, arrange, edit};
 
 /// 位置と長さはページ左上からのmm。範囲は [左, 上, 右, 下]
@@ -16,6 +17,9 @@ pub struct PageView {
     pub version: String,
     pub size: [f64; 2],
     pub bleed: f64,
+    /// 見開きで向かい合うページ。ページがなければ書かない
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facing: Option<u32>,
     pub panels: Vec<PanelView>,
     /// 描く順。後のものが上
     pub balloons: Vec<BalloonView>,
@@ -33,12 +37,23 @@ pub struct PanelView {
     /// `at` と `tail_to` の基準になる範囲
     pub frame: [f64; 4],
     pub image: Option<ImageView>,
+    /// 1枚の絵でつながっている、向かいのページのコマ
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<JoinedView>,
     /// 枠線より手前に描く絵
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cutout: Option<CutoutView>,
     /// `keepout` の位置。原稿と違い、`at` と同じ基準の割合で、コマの切り抜きや `flip` を反映してある
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepout: Vec<KeepoutView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JoinedView {
+    pub page: u32,
+    pub panel: String,
+    /// `true` なら、絵は向かいのコマに書いてある。`false` なら、向かいのコマが、このコマの絵の続き
+    pub continues: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,7 +134,8 @@ fn rect(r: [f32; 4], digits: i32) -> [f64; 4] {
 pub fn show(project: &Project, number: u32, source: &str) -> Result<PageView> {
     let page = project.parse_page(number, source)?;
     let a = arrange(project, &page)?;
-    Ok(view(number, source, &page, a))
+    let facing = facing(&project.book.page, number).filter(|n| project.page_path(*n).exists());
+    Ok(PageView { facing, ..view(number, source, &page, a) })
 }
 
 fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
@@ -135,12 +151,18 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
                     .panels
                     .iter()
                     .find(|q| q.id == p.id)
+                    .map(|q| p.joint.as_ref().map_or(q, |j| &j.source))
                     .and_then(|q| q.image.as_ref())
                     .map(|i| i.display().to_string())
                     .unwrap_or_default(),
                 size: fit.image.map(|v| v as u32),
                 visible: rect(fit.visible(&p.shape.clip, a.size), 3),
                 dpi: round(fit.dpi(), 0),
+            }),
+            joined: p.joint.as_ref().map(|j| JoinedView {
+                page: j.page,
+                panel: j.other.clone(),
+                continues: j.continues,
             }),
             cutout: p.cutout.as_ref().map(|c| {
                 let (at, height) = c.place(&p.shape.frame);
@@ -193,6 +215,7 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
         version: edit::version(source),
         size: point(a.size),
         bleed: round(a.bleed, 2),
+        facing: None,
         panels,
         balloons,
         page_number: a.number.as_ref().map(|n| rect(n.area().bounds(), 2)),

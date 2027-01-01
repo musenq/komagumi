@@ -29,6 +29,8 @@ pub enum Rule {
     TextHidden,
     /// 文字がコマの枠で切れる
     TextCut,
+    /// 見開きの絵が、向かいのページのコマとつながらない
+    SpreadBroken,
     /// 裁断で文字が切れる
     OutOfPage,
     /// 断ち切りにできない辺
@@ -61,10 +63,14 @@ pub enum Rule {
     TextAcrossPanel,
     /// 1ページのコマが多すぎる
     ManyPanels,
+    /// 見開きの絵の、上か下の辺が、谷間で食い違う
+    SpreadStep,
     /// 横のコマの間が、段の間より広い
     GapOrder,
     /// とじる側の断ち切り。印刷するときだけ調べる
     BleedBinding,
+    /// 見せたい範囲が、見開きの谷間にかかる。印刷するときだけ調べる
+    KeepoutFold,
     /// セリフが余白にはみ出す。印刷するときだけ調べる
     TextInMargin,
     /// 本にしにくいページ数。印刷するときだけ調べる
@@ -83,6 +89,7 @@ impl Rule {
             | Self::MissingGlyph
             | Self::TextHidden
             | Self::TextCut
+            | Self::SpreadBroken
             | Self::OutOfPage => Severity::Error,
             _ => Severity::Warning,
         }
@@ -90,7 +97,7 @@ impl Rule {
 
     /// 印刷するときだけ調べるもの
     pub fn print_only(self) -> bool {
-        matches!(self, Self::BleedBinding | Self::TextInMargin | Self::PageCount)
+        matches!(self, Self::BleedBinding | Self::KeepoutFold | Self::TextInMargin | Self::PageCount)
     }
 
     /// JSONと同じ名前
@@ -103,6 +110,9 @@ impl Rule {
             Self::MissingGlyph => "missing-glyph",
             Self::TextHidden => "text-hidden",
             Self::TextCut => "text-cut",
+            Self::SpreadBroken => "spread-broken",
+            Self::SpreadStep => "spread-step",
+            Self::KeepoutFold => "keepout-fold",
             Self::OutOfPage => "out-of-page",
             Self::BleedInner => "bleed-inner",
             Self::FocusStopped => "focus-stopped",
@@ -184,6 +194,9 @@ mod tests {
             Rule::BleedBinding,
             Rule::TextInMargin,
             Rule::PageCount,
+            Rule::SpreadBroken,
+            Rule::SpreadStep,
+            Rule::KeepoutFold,
         ] {
             assert_eq!(serde_json::to_value(rule).unwrap(), rule.name());
         }

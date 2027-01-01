@@ -54,6 +54,8 @@ pub(super) enum Act {
     Cut(String, Line),
     /// 何番目かのひな形で、コマ割りを決め直す
     Template(usize),
+    /// 向かいのページのコマの絵の続きを、このページに描く
+    Join(u32, String),
 }
 
 /// 足したフキダシの、初めのセリフ
@@ -104,10 +106,15 @@ pub(super) fn slider<'a>(
 impl Work {
     /// 決めたことを使う。書きかけを保存したときは、読み直すまで待つ
     pub(super) fn act(&mut self, ctx: &egui::Context, act: Act) {
+        self.act_on(ctx, self.selected, act);
+    }
+
+    /// `page` は、見ているページか、その向かいのページ
+    pub(super) fn act_on(&mut self, ctx: &egui::Context, page: u32, act: Act) {
         self.notice = None;
         self.told = None;
         if self.save(ctx) {
-            self.pending = Some((self.selected, act));
+            self.pending = Some((page, act));
             self.act_now();
         }
     }
@@ -117,12 +124,17 @@ impl Work {
         let Some((page, act)) = &self.pending else { return };
         let (page, act) = (*page, act.clone());
         let Some(state) = self.pages.get(&page).filter(|s| s.fresh()) else { return };
+        let owner = if let Act::Join(n, _) = &act { self.pages.get(n).filter(|s| !s.stale) } else { None };
+        if owner.is_some_and(|s| !s.fresh()) {
+            return;
+        }
         self.pending = None;
         let Some((sheet, base)) = state.placed.as_ref().filter(|_| !state.stale) else {
             self.notice = Some("このページは読めないので、直せません。下の検査結果を見てください".into());
             return;
         };
         let base = base.clone();
+        let mut told = None;
         let (edits, added) = match &act {
             Act::Set(id, values) => {
                 // 人物を替えると、その顔を指すしっぽの相手がなくなる
@@ -192,25 +204,53 @@ impl Work {
             // 続けて切れるように、新しいコマは選ばない
             Act::Cut(id, line) => (sheet.cut_panel(id, *line).map(|c| c.edits), None),
             Act::Template(at) => (templates::all().get(*at).and_then(|t| sheet.use_template(t)), None),
+            Act::Join(from, panel) => {
+                let joined = owner.and_then(|s| sheet.join(&s.placed.as_ref()?.0, panel));
+                told = joined.as_ref().map(|(id, _)| {
+                    format!("{page}ページの {id} に続けました。絵を動かすときは、{from}ページの {panel} を選びます")
+                });
+                joined.map(|(id, edits)| (edits, id)).unzip()
+            }
+        };
+        // 絵の続きのコマは、新しい名前を指すようにする
+        let follow = match &act {
+            Act::Rename(id, name) => sheet
+                .joint(id)
+                .filter(|j| !j.continues)
+                .map(|j| (j.page, set(&j.other, vec![("continues", json!(name))]))),
+            _ => None,
         };
         let Some(edits) = edits else {
             self.notice = Some(match act {
                 Act::AddPanel(..) => "コマが小さくなりすぎるので、ここには足せません".into(),
                 Act::Cut(..) => "細くなりすぎるので、ここでは切れません".into(),
                 Act::Template(_) => "絵やフキダシの入ったコマが、このひな形より多くあります".into(),
+                Act::Join(..) => "とじる側の端まで届くコマが、向かいのページにありません".into(),
                 Act::Shape(..) => "角を消すと、コマがつぶれるか、辺が交わります".into(),
                 _ => moving::CHANGED.into(),
             });
             return;
         };
         if self.put(page, &base, edits) {
+            if let Some((other, edit)) = follow
+                && let Some(base) = self.pages.get(&other).and_then(|s| Some(s.placed.as_ref()?.1.clone()))
+            {
+                self.put(other, &base, vec![edit]);
+            }
+            if page != self.selected {
+                // 元に戻せるよう、書き換えたほうのページへ移る
+                self.pair(true);
+                self.step_over(page);
+                self.picked = act_target(&act).map(|id| (page, id.to_owned()));
+            }
+            self.told = told;
             if matches!(act, Act::Remove(_) | Act::Rename(..)) {
                 self.editing = None;
                 self.picked = None;
                 self.renaming = None;
             }
             // すぐに書き換えられるように、足したフキダシの初めのセリフを選んでおく
-            self.select_all = !matches!(act, Act::Rename(..)) && added.is_some();
+            self.select_all = !matches!(act, Act::Rename(..) | Act::Join(..)) && added.is_some();
             self.pick_later = added.map(|id| (page, id));
         }
     }
@@ -302,7 +342,9 @@ impl Work {
         let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
 
         section(ui, icons::IMAGE, "絵");
+        let drawn = panel.continues.is_none();
         match &panel.image {
+            _ if !drawn => {}
             Some(image) => {
                 _ = {
                     let path = ui.add(egui::Label::new(image.display().to_string()).truncate());
@@ -312,12 +354,15 @@ impl Work {
             None => _ = ui.weak("まだありません。絵のファイルを、ここに放り込んでも入ります"),
         }
         let mut choose = false;
-        ui.horizontal_wrapped(|ui| {
-            choose = button(ui, icons::FOLDER_OPEN, "絵を選ぶ…").clicked();
-            if panel.image.is_some() && button(ui, icons::X, "絵を外す").clicked() {
-                change("image", Value::Null);
-            }
-        });
+        if drawn {
+            ui.horizontal_wrapped(|ui| {
+                choose = button(ui, icons::FOLDER_OPEN, "絵を選ぶ…").clicked();
+                if panel.image.is_some() && button(ui, icons::X, "絵を外す").clicked() {
+                    change("image", Value::Null);
+                }
+            });
+        }
+        let joint = self.joint_form(ui, id, panel.continues.as_deref());
         let mut zoomed = None;
         if let Some(zoom) = zoom {
             let mut flip = panel.flip;
@@ -368,8 +413,12 @@ impl Work {
             self.preview(edit);
         }
         self.settle_preview(ui);
-        if let Some(act) = act {
-            self.act(ui.ctx(), act);
+        if let Some((page, act)) = joint.act.or_else(|| Some((self.selected, act?))) {
+            self.act_on(ui.ctx(), page, act);
+        }
+        if let Some((page, panel)) = joint.go.filter(|_| self.leave(ui.ctx())) {
+            self.step_over(page);
+            self.picked = Some((page, panel));
         }
         if choose && let Some(file) = self.image_dialog(window).pick_file() {
             self.take_images(ui.ctx(), &[file]);
@@ -682,7 +731,12 @@ impl Work {
         match (&added[..], panel) {
             ([], _) => {}
             ([image], Some(panel)) if files.len() == 1 => {
-                self.act(ctx, Act::Set(panel, vec![("image", json!(image))]));
+                let page = self.written().map(|p| &p.panels);
+                let continued = page.into_iter().flatten().any(|p| p.id == panel && p.continues.is_some());
+                let mut values = vec![("image", json!(image))];
+                // 向かいのページの絵の続きをやめて、自分の絵にする
+                values.extend(continued.then_some(("continues", Value::Null)));
+                self.act(ctx, Act::Set(panel, values));
                 self.told = kept;
             }
             _ => {
@@ -691,6 +745,11 @@ impl Work {
             }
         }
     }
+}
+
+/// 書き換えるもののID
+fn act_target(act: &Act) -> Option<&str> {
+    if let Act::Set(id, _) = act { Some(id) } else { None }
 }
 
 /// 絵をコピーした先の知らせ

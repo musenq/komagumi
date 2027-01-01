@@ -7,14 +7,15 @@ use std::path::{Path, PathBuf};
 
 use komagumi_core::activity::{self, Activity};
 use komagumi_core::adjust::Sheet;
-use komagumi_core::compose::{self, Arrangement, Guides};
+use komagumi_core::compose::{self, Arrangement, Guides, arrange_beside};
 use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::{self, Edit};
 use komagumi_core::history::{self, Neighbors, Target};
 use komagumi_core::lock::LOCK_FILE;
 use komagumi_core::manuscript::{BOOK_FILE, Direction};
 use komagumi_core::scene::{Item, Part};
-use komagumi_core::{Diagnostic, Page, Project, Result, Scene, arrange};
+use komagumi_core::spread::facing;
+use komagumi_core::{Diagnostic, Page, Project, Result, Scene};
 use komagumi_render::{Area, Cache, Options, Rendered, print, render, render_with};
 
 use crate::setting::Setting;
@@ -161,17 +162,17 @@ pub struct Loader {
     known: BTreeMap<u32, Known>,
     /// 読み直すページ
     dirty: BTreeSet<u32>,
-    /// 見ているページと、必要な解像度
-    view: Option<(u32, f32)>,
+    /// 見ているページ、並べて見ている向かいのページ、必要な解像度
+    view: Option<(u32, Option<u32>, f32)>,
     /// 大きい絵に重ねる、確認用の表示
     guides: Guides,
     /// 印刷するときだけの注意も出すか
     printing: bool,
-    /// 大きい絵を描き直すか
-    redraw: bool,
+    /// 大きい絵を描き直すページ
+    redraw: BTreeSet<u32>,
     draft: Option<Draft>,
-    /// 見ているページの画像。動かしている間に、すぐ描き直せるようにする
-    cache: Cache,
+    /// 見ているページと、向かいのページの画像。動かしている間に、すぐ描き直せるようにする。向かい合うページは、番号の偶数と奇数で分かれる
+    caches: [Cache; 2],
     neighbors: Option<(u32, Neighbors)>,
     order: Neighbors,
     setting: Neighbors,
@@ -191,9 +192,9 @@ impl Loader {
             view: None,
             guides: Guides::default(),
             printing: false,
-            redraw: false,
+            redraw: BTreeSet::new(),
             draft: None,
-            cache: Cache::default(),
+            caches: Default::default(),
             neighbors: None,
             order: Neighbors::default(),
             setting: Neighbors::default(),
@@ -206,6 +207,18 @@ impl Loader {
     pub fn reread(&mut self, page: u32) {
         if self.known.contains_key(&page) {
             self.dirty.insert(page);
+        }
+        self.follow(page);
+    }
+
+    /// `page` の絵の続きを描いている向かいのページも、読み直す
+    fn follow(&mut self, page: u32) {
+        let Some(project) = &self.project else { return };
+        let other = beside(project, page, project.page_source(page).ok().as_deref()).map(|(n, _)| n);
+        if let Some((n, known)) = other.and_then(|n| Some((n, self.known.get_mut(&n)?))) {
+            // この画面で変えたものなので、強調しない
+            known.own.insert("layout".into());
+            self.dirty.insert(n);
         }
     }
 
@@ -224,6 +237,7 @@ impl Loader {
         if self.draft == draft {
             return;
         }
+        let pages: Vec<_> = [&self.draft, &draft].into_iter().flatten().map(|d| d.page).collect();
         for d in [&self.draft, &draft].into_iter().flatten() {
             if let Some(known) = self.known.get_mut(&d.page) {
                 known.own.extend(d.targets().map(str::to_owned));
@@ -231,12 +245,24 @@ impl Loader {
             }
         }
         self.draft = draft;
+        pages.into_iter().for_each(|page| self.follow(page));
     }
 
-    pub fn look_at(&mut self, page: u32, dpi: f32, guides: Guides) {
-        self.redraw |= self.view != Some((page, dpi)) || self.guides != guides;
-        self.view = Some((page, dpi));
+    /// `other` は、並べて見る向かいのページ
+    pub fn look_at(&mut self, page: u32, other: Option<u32>, dpi: f32, guides: Guides) {
+        let same = self.view.is_some_and(|v| v.2 == dpi) && self.guides == guides;
+        let now = self.looked();
+        self.view = Some((page, other, dpi));
         self.guides = guides;
+        let looked = self.looked();
+        self.redraw.extend(looked.iter().filter(|n| !same || !now.contains(n)));
+        self.redraw.retain(|n| looked.contains(n));
+    }
+
+    /// 大きい絵の要るページ。見ているページが先
+    fn looked(&self) -> Vec<u32> {
+        let pages = self.view.iter().flat_map(|(page, other, _)| [Some(*page), *other]).flatten();
+        pages.filter(|n| self.known.contains_key(n)).collect()
     }
 
     pub fn set_printing(&mut self, printing: bool) {
@@ -251,13 +277,17 @@ impl Loader {
         let changed = self.book_stamp.replace(stamp) != Some(stamp);
         let mut updates: Vec<_> = changed.then(|| Update::Book(Box::new(self.open()))).into_iter().collect();
         if let Some(project) = &self.project {
+            let sources: BTreeMap<u32, _> = self.known.keys().map(|n| (*n, project.page_source(*n).ok())).collect();
             for (n, known) in &self.known {
-                if known.stamp != page_stamp(project, project.page_source(*n).ok().as_deref(), &known.files) {
+                let own = sources.get(n).and_then(Option::as_deref);
+                let other = facing(&project.book.page, *n).and_then(|n| sources.get(&n)?.as_deref());
+                let other = other.filter(|other| linked(own, other));
+                if known.stamp != page_stamp(project, own, other, &known.files) {
                     self.dirty.insert(*n);
                 }
             }
         }
-        if let Some((page, _)) = self.view.filter(|v| self.known.contains_key(&v.0)) {
+        if let Some((page, ..)) = self.view.filter(|v| self.known.contains_key(&v.0)) {
             let found = Some((page, history::neighbors(&self.root, Target::Page(page))));
             if self.neighbors != found {
                 self.neighbors.clone_from(&found);
@@ -314,41 +344,50 @@ impl Loader {
         }
     }
 
-    /// 残っている仕事を1つ進める。見ているページを先にする
+    /// 残っている仕事を1つ進める。見ているページ、向かいのページの順に、先にする
     pub fn step(&mut self) -> Option<Update> {
         let project = self.project.as_ref()?;
-        let viewed = self.view.filter(|(n, _)| self.known.contains_key(n));
-        let next = viewed.map(|v| v.0).filter(|n| self.dirty.contains(n));
-        if next.is_none()
-            && let Some((page, dpi)) = viewed
-            && std::mem::take(&mut self.redraw)
-        {
+        let dpi = self.view.map(|v| v.2);
+        let looked = self.looked();
+        let next = looked.iter().copied().find(|n| self.dirty.contains(n) || self.redraw.contains(n));
+        let cache = |n: u32| (n % 2) as usize;
+        if let (Some(page), Some(dpi)) = (next.filter(|n| !self.dirty.contains(n)), dpi) {
+            self.redraw.remove(&page);
             // 読めない原稿は、ページを読んだときに知らせてある
             let source = project.page_source(page).ok()?;
-            let scene =
-                compose::scene(place(project, page, &source, self.draft.as_ref()).ok()?.arrangement, self.guides)
-                    .ok()?;
-            let image = render_with(&mut self.cache, &scene, Options { dpi, area: Area::Trim }).ok()?;
+            let placed = place(project, page, &source, self.draft.as_ref()).ok()?;
+            let scene = compose::scene(placed.arrangement, self.guides).ok()?;
+            let image = render_with(&mut self.caches[cache(page)], &scene, Options { dpi, area: Area::Trim }).ok()?;
             return Some(Update::Picture(Picture { page, image }));
         }
         let number = next.or_else(|| self.dirty.first().copied())?;
         self.dirty.remove(&number);
-        let dpi = viewed.filter(|v| v.0 == number).map(|v| v.1);
+        let dpi = dpi.filter(|_| looked.contains(&number));
         let known = self.known.get_mut(&number)?;
-        let draft = self.draft.as_ref().filter(|d| d.page == number);
-        let view = dpi.map(|dpi| (dpi, self.guides, &mut self.cache));
-        let mut page = load(project, number, known, view, draft, self.printing);
+        let view = dpi.map(|dpi| (dpi, self.guides, &mut self.caches[cache(number)]));
+        let mut page = load(project, number, known, view, self.draft.as_ref(), self.printing);
         page.seen = self.seen;
         if dpi.is_some() {
-            self.redraw = false;
+            self.redraw.remove(&number);
         }
         Some(Update::Page(Box::new(page)))
     }
 
     pub fn busy(&self) -> bool {
-        let redraw = self.redraw && self.view.is_some_and(|(n, _)| self.known.contains_key(&n));
-        self.project.is_some() && (redraw || !self.dirty.is_empty())
+        self.project.is_some() && (!self.redraw.is_empty() || !self.dirty.is_empty())
     }
+}
+
+/// 見開きの絵でつながることがあるか。どちらにも `continues` がなければ、向かいのページは絵に関わらない
+fn linked(own: Option<&str>, other: &str) -> bool {
+    other.contains("continues") || own.is_some_and(|s| s.contains("continues"))
+}
+
+/// 絵がつながる、向かいのページの番号と原稿
+fn beside(project: &Project, number: u32, own: Option<&str>) -> Option<(u32, String)> {
+    let other = facing(&project.book.page, number)?;
+    let source = project.page_source(other).ok()?;
+    linked(own, &source).then_some((other, source))
 }
 
 struct Placed {
@@ -361,17 +400,23 @@ struct Placed {
 fn place(project: &Project, number: u32, source: &str, draft: Option<&Draft>) -> Result<Placed> {
     let page = project.parse_page(number, source)?;
     let setup = &project.book.page;
+    // 向かいのページで絵を動かしている間は、その途中のものに続ける
+    let other = draft.filter(|d| facing(setup, number) == Some(d.page)).and_then(|d| {
+        let edited = edit::apply(&project.page_source(d.page).ok()?, &d.edits).ok()?;
+        project.parse_page(d.page, &edited).ok()
+    });
+    let arrange = |page: &Page| arrange_beside(project, page, other.as_ref());
     let drafted = draft.filter(|d| d.page == number).and_then(|d| {
         let edited = edit::apply(source, &d.edits).ok()?;
         // 書きかけで読めなくなるときは、ファイルのとおりに描く
         let page = project.parse_page(number, &edited).ok()?;
-        let arrangement = arrange(project, &page).ok()?;
+        let arrangement = arrange(&page).ok()?;
         Some((Sheet::new(&arrangement, &page, setup, &edited), arrangement))
     });
     let (sheet, arrangement) = match drafted {
         Some(found) => found,
         None => {
-            let arrangement = arrange(project, &page)?;
+            let arrangement = arrange(&page)?;
             (Sheet::new(&arrangement, &page, setup, source), arrangement)
         }
     };
@@ -391,12 +436,19 @@ fn load(
     printing: bool,
 ) -> PageView {
     let source = project.page_source(number);
-    if let Ok(page) = source.as_ref().map_err(drop).and_then(|s| project.parse_page(number, s).map_err(drop)) {
+    let other = beside(project, number, source.as_deref().ok());
+    let images = |page: &Page| -> Vec<_> {
         let images = page.panels.iter().flat_map(|p| p.image.iter().chain(p.cutout.iter().map(|c| &c.image)));
-        known.files = images.map(|i| project.root.join(i)).collect();
+        images.map(|i| project.root.join(i)).collect()
+    };
+    if let Some(page) = source.as_ref().ok().and_then(|s| project.parse_page(number, s).ok()) {
+        known.files = images(&page);
+        // 続きを描くときは、向かいのページの絵も
+        let other = other.as_ref().and_then(|(n, s)| project.parse_page(*n, s).ok());
+        known.files.extend(other.iter().flat_map(images));
     }
     // 描いている間に変わったファイルは、次に調べたときに気づけるよう、描く前の値を覚える
-    known.stamp = page_stamp(project, source.as_deref().ok(), &known.files);
+    known.stamp = page_stamp(project, source.as_deref().ok(), other.as_ref().map(|o| o.1.as_str()), &known.files);
 
     let version = source.as_deref().map(edit::version).unwrap_or_default();
     let read = |drawn, diagnostics| PageView { number, seen: 0, version, drawn, diagnostics };
@@ -409,7 +461,12 @@ fn load(
     // コマを変えると、中のフキダシも動く
     let own = |c: &Change| known.own.contains("layout") || c.target.split('/').any(|id| known.own.contains(id));
     changes.retain(|c| !own(c));
-    known.own.retain(|id| draft.is_some_and(|d| d.targets().any(|t| t == id)));
+    known.own.retain(|id| match draft {
+        Some(d) if d.page == number => d.targets().any(|t| t == id),
+        // 向かいのページを動かしている間は、続きの絵も変わり続ける
+        Some(d) => facing(&project.book.page, number) == Some(d.page),
+        None => false,
+    });
     let guides = view.as_ref().map(|v| v.1).unwrap_or_default();
     let mut scene = match compose::scene(placed, guides) {
         Ok(scene) => scene,
@@ -511,8 +568,8 @@ fn book_stamp(root: &Path) -> u64 {
     hash(&(std::fs::read(root.join(BOOK_FILE)).ok(), names))
 }
 
-/// ページの絵に関わるものが変わると変わる値
-fn page_stamp(project: &Project, source: Option<&str>, files: &[PathBuf]) -> u64 {
+/// ページの絵に関わるものが変わると変わる値。`other` は、絵がつながる向かいのページの原稿
+fn page_stamp(project: &Project, source: Option<&str>, other: Option<&str>, files: &[PathBuf]) -> u64 {
     let styles = project.book.styles.values();
     let fonts = styles.flat_map(|s| {
         let parts = [&s.kanji, &s.kana].into_iter().flatten().filter_map(|p| p.font.as_ref());
@@ -521,7 +578,7 @@ fn page_stamp(project: &Project, source: Option<&str>, files: &[PathBuf]) -> u64
     let fonts: Vec<_> = fonts.map(|f| file_stamp(&project.root.join(f))).collect();
     let files: Vec<_> = files.iter().map(|f| file_stamp(f)).collect();
     let lock = std::fs::read(project.root.join(LOCK_FILE)).ok();
-    hash(&(source, lock, fonts, files, format!("{:?}", project.book)))
+    hash(&(source, other, lock, fonts, files, format!("{:?}", project.book)))
 }
 
 #[cfg(test)]
@@ -557,7 +614,7 @@ mod tests {
     fn viewed_page_comes_first() {
         let work = Work::new("first");
         let mut loader = Loader::new(work.0.clone());
-        loader.look_at(2, 60.0, Guides::default());
+        loader.look_at(2, None, 60.0, Guides::default());
         let (book, pages, pictures) = settle(&mut loader);
         let book = book.unwrap();
         assert_eq!((book.title.as_str(), book.pages.as_slice(), book.error), ("試し", &[1, 2][..], None));
@@ -647,7 +704,7 @@ mod tests {
     fn draft_is_drawn_but_not_reported_as_a_change() {
         let work = Work::new("draft");
         let mut loader = Loader::new(work.0.clone());
-        loader.look_at(1, 60.0, Guides::default());
+        loader.look_at(1, None, 60.0, Guides::default());
         let before = settle(&mut loader).1.remove(0).drawn.unwrap();
         let draft = |text: &str| {
             let values = [("text".to_owned(), text.into())].into_iter().collect();
@@ -678,7 +735,7 @@ mod tests {
     fn nothing_is_written() {
         let work = Work::new("readonly");
         let mut loader = Loader::new(work.0.clone());
-        loader.look_at(1, 60.0, Guides::default());
+        loader.look_at(1, None, 60.0, Guides::default());
         settle(&mut loader);
         let mut names: Vec<_> = fs::read_dir(&work.0).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
@@ -690,5 +747,42 @@ mod tests {
         let mut loader = Loader::new(std::env::temp_dir().join("komagumi-editor-none"));
         let (book, pages, _) = settle(&mut loader);
         assert!(book.unwrap().error.unwrap().contains("komagumi.toml") && pages.is_empty());
+    }
+
+    #[test]
+    fn facing_pages_are_drawn_together_and_follow_each_other() {
+        let work = Work::new("facing");
+        image::RgbImage::from_fn(300, 100, |x, _| image::Rgb([x as u8, 0, 99])).save(work.0.join("a.png")).unwrap();
+        let one = |more: &str| {
+            format!(
+                "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p\"] }}]\n[[panel]]\nid = \"p\"\n{more}\n"
+            )
+        };
+        work.write("pages/002.toml", &one("image = \"a.png\""));
+        work.write("pages/003.toml", &one("continues = \"p\""));
+        let mut loader = Loader::new(work.0.clone());
+        loader.look_at(3, Some(2), 60.0, Guides::default());
+        let pages = settle(&mut loader).1;
+        assert_eq!(pages.iter().map(|p| p.number).collect::<Vec<_>>(), [3, 2, 1]);
+        let picture = |p: &PageView| p.drawn.as_ref().unwrap().picture.as_ref().map(|p| p.image.rgb.clone());
+        assert!(picture(&pages[0]).is_some() && picture(&pages[1]).is_some());
+        // 見るほうを替えただけなら、描き直さない
+        loader.look_at(2, Some(3), 60.0, Guides::default());
+        assert!(!loader.busy());
+        // 保存する前から、続きの絵も一緒に動く。自分で変えたものは、強調しない
+        let edits = serde_json::from_str("[{ \"op\": \"set\", \"target\": \"p\", \"zoom\": 2 }]").unwrap();
+        loader.set_draft(Some(Draft { page: 2, edits }));
+        let moved = settle(&mut loader).1;
+        assert_eq!(moved.iter().map(|p| p.number).collect::<Vec<_>>(), [2, 3]);
+        assert!(picture(&moved[1]) != picture(&pages[0]) && changes(&moved[1]).is_empty());
+        loader.set_draft(None);
+        work.write("pages/002.toml", &one("image = \"a.png\"\nzoom = 2"));
+        loader.reread(2);
+        let saved = settle(&mut loader).1;
+        assert!(saved.iter().all(|p| changes(p).is_empty()) && picture(&saved[1]) == picture(&moved[1]));
+        // ほかで変わったときは、続きのページも読み直して知らせる
+        work.write("pages/002.toml", &one("image = \"a.png\"\nzoom = 3"));
+        let found = settle(&mut loader).1;
+        assert_eq!(found.iter().map(|p| (p.number, changes(p).len())).collect::<Vec<_>>(), [(2, 1), (3, 1)]);
     }
 }

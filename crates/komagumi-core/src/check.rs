@@ -7,8 +7,9 @@ use crate::compose::{Arrangement, PlacedBalloon, PlacedCutout, PlacedPanel, Q, r
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::{Edit, round};
 use crate::layout::{PanelShape, Place, Point, Polygon, beyond, borders};
-use crate::manuscript::{Balloon, Cutout, Direction, Edge, PageGutter, PageSetup, Panel, Row, Shape, Side, TailTo};
+use crate::manuscript::{Balloon, Cutout, Direction, Edge, PageGutter, PageSetup, Panel, Row, Shape, TailTo};
 use crate::scene::flatten;
+use crate::spread::{Joint, binding};
 use crate::{Page, Project, balloon, lock};
 
 /// 裁断のずれを見込み、文字を置かない幅（mm）
@@ -69,6 +70,7 @@ pub fn printing(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnost
     let mut out = Vec::new();
     let setup = &project.book.page;
     bleed_binding(page, setup, a, &mut out);
+    on_fold(a, &mut out);
     for b in &a.balloons {
         in_margin(a, b, setup, &mut out);
     }
@@ -96,8 +98,13 @@ fn image<'a>(
     keepouts: &mut Vec<Keepout<'a>>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some((_, fit)) = &placed.image else { return };
+    let Some(fit) = &placed.whole else { return };
     let (id, clip) = (&panel.id, &placed.shape.clip);
+    if let Some(joint) = placed.joint.as_ref().filter(|j| j.continues) {
+        // 絵のことは、絵の書いてあるページで知らせる
+        joint_step(a, placed, joint, out);
+        return;
+    }
 
     let shown = fit.center();
     let far = |i: usize| (panel.focus[i] - shown[i]).abs() * fit.image[i] > fit.view[i] * FOCUS_SLACK;
@@ -123,7 +130,11 @@ fn image<'a>(
 
     for k in &panel.keepout {
         let rect = fit.rect_to_page(k.rect);
-        if !shown_whole(a, rect, clip) {
+        let whole = match &placed.joint {
+            Some(joint) => joint.holds(clip, a.size[0], inner(rect)),
+            None => shown_whole(a, rect, clip),
+        };
+        if !whole {
             out.push(Diagnostic::new(
                 Rule::KeepoutCut,
                 id,
@@ -157,10 +168,31 @@ fn image<'a>(
     }
 }
 
+/// 見開きの絵の、上と下の辺が、谷間でそろっているか
+fn joint_step(a: &Arrangement, placed: &PlacedPanel, joint: &Joint, out: &mut Vec<Diagnostic>) {
+    let Some(steps) = joint.steps(&placed.shape, a.size[0]) else { return };
+    let (page, other) = (joint.page, &joint.other);
+    let part = |name: &str, step: f32| {
+        let way = if step > 0.0 { "下" } else { "上" };
+        (step.abs() > TOLERANCE).then(|| format!("{name}の辺が{:.1}mm{way}", step.abs()))
+    };
+    let parts: Vec<_> = [part("上", steps[0]), part("下", steps[1])].into_iter().flatten().collect();
+    out.push(Diagnostic::new(
+        Rule::SpreadStep,
+        &placed.id,
+        format!("見開きの絵が、谷間で食い違っています。向かいの{page}ページの「{other}」より、{}です", parts.join("、")),
+        "2つのページで、段の height と gap_below、slant、コマの bleed、[layout] の top をそろえてください。わざと段を付けるなら、このままで構いません",
+    ));
+}
+
+/// 誤差のぶんだけ小さくした範囲
+fn inner(rect: Rect) -> Rect {
+    [rect[0] + TOLERANCE, rect[1] + TOLERANCE, rect[2] - TOLERANCE, rect[3] - TOLERANCE]
+}
+
 /// 見せたい範囲が、`clip` とページの中に全部入っているか
 fn shown_whole(a: &Arrangement, rect: Rect, clip: &Polygon) -> bool {
-    // 誤差のぶんだけ小さくして調べる
-    let [l, t, r, b] = [rect[0] + TOLERANCE, rect[1] + TOLERANCE, rect[2] - TOLERANCE, rect[3] - TOLERANCE];
+    let [l, t, r, b] = inner(rect);
     let on_page = l >= 0.0 && t >= 0.0 && r <= a.size[0] && b <= a.size[1];
     on_page && [[l, t], [r, t], [r, b], [l, b]].iter().all(|p| clip.contains(*p))
 }
@@ -523,6 +555,25 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
     let remove = set(&b.id, "tail_to", Value::Null);
     let target = b.target();
     let Some(tip) = b.tip else {
+        if let (Some(TailTo::Keepout(label)), Some(joint)) =
+            (&source.tail_to, a.panel(&b.panel).and_then(|p| p.joint.as_ref()).filter(|j| j.continues))
+        {
+            let known: Vec<_> = joint.source.keepout.iter().map(|k| k.label.as_str()).collect();
+            let known = if known.is_empty() { "なし".into() } else { known.join(", ") };
+            out.push(
+                Diagnostic::new(
+                    Rule::TailTarget,
+                    target,
+                    format!(
+                        "tail_to の「{label}」が、向かいの{}ページの「{}」の keepout にないので、しっぽを描けません（使えるもの: {known}）",
+                        joint.page, joint.other
+                    ),
+                    "向かいのコマの keepout の label か、[横, 縦] で書いてください",
+                )
+                .fix(remove),
+            );
+            return;
+        }
         // 画像を読めないときは、そちらのエラーで知らせている
         if let (Some(TailTo::Keepout(label)), false) = (&source.tail_to, drawn) {
             out.push(
@@ -1045,18 +1096,32 @@ fn gap_order(page: &Page, setup: &PageSetup, out: &mut Vec<Diagnostic>) {
     );
 }
 
-/// このページの、とじる側の辺。番号が分からなければ `None`
-fn binding(page: &Page, setup: &PageSetup) -> Option<Edge> {
-    (page.number > 0).then(|| match setup.first_side().of(page.number) {
-        Side::Left => Edge::Right,
-        Side::Right => Edge::Left,
-    })
+/// 見開きの谷間にかかる顔など。本では、綴じ目に入って見えにくい
+fn on_fold(a: &Arrangement, out: &mut Vec<Diagnostic>) {
+    /// 谷間から、これより近ければ知らせる（mm）
+    const NEAR: f32 = 5.0;
+    for p in &a.panels {
+        let Some(joint) = p.joint.as_ref().filter(|j| !j.continues) else { continue };
+        let fold = joint.fold(a.size[0]);
+        for (label, [l, _, r, _]) in &p.keepout[..p.behind] {
+            if l - NEAR < fold && fold < r + NEAR {
+                out.push(Diagnostic::new(
+                    Rule::KeepoutFold,
+                    &p.id,
+                    format!("keepout「{label}」が、見開きの谷間にかかっています。本では、綴じ目に入って見えにくくなります"),
+                    "focus を左右に動かすか zoom を変えて、谷間から5mm以上離してください。画面で読むだけなら、このままで構いません",
+                ));
+            }
+        }
+    }
 }
 
 fn bleed_binding(page: &Page, setup: &PageSetup, a: &Arrangement, out: &mut Vec<Diagnostic>) {
-    let Some(edge) = binding(page, setup) else { return };
+    let Some(edge) = binding(setup, page.number) else { return };
     for p in &page.panels {
-        let Some([l, _, r, _]) = a.panel(&p.id).map(|p| p.shape.clip.bounds()) else { continue };
+        // 見開きの絵は、谷間までつなげる
+        let placed = a.panel(&p.id).filter(|p| p.joint.is_none());
+        let Some([l, _, r, _]) = placed.map(|p| p.shape.clip.bounds()) else { continue };
         let past = if edge == Edge::Left { l < -TOLERANCE } else { r > a.size[0] + TOLERANCE };
         if !past {
             continue;
@@ -1073,7 +1138,7 @@ fn bleed_binding(page: &Page, setup: &PageSetup, a: &Arrangement, out: &mut Vec<
                 &p.id,
                 format!("{side}はとじる側なので、断ち切りにした絵が、本の谷間に隠れて見えにくくなります"),
                 if fix.is_some() {
-                    "bleed からこの辺を外してください。見開きの絵など、わざと広げるなら、このままで構いません"
+                    "bleed からこの辺を外してください。1枚の絵を見開きの2ページに続けるなら、bleed ではなく、向かいのページのコマに continues を書きます"
                 } else {
                     "polygon の頂点を、余白の内側に動かしてください。わざと広げるなら、このままで構いません"
                 },

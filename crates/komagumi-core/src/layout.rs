@@ -260,6 +260,27 @@ pub fn sides([tl, tr, br, bl]: [Point; 4]) -> [f32; 4] {
 /// 断ち切りの辺は、枠線が塗り足しの内側に残らないよう少し外まで延ばす
 const OVERSHOOT: f32 = 2.0;
 
+/// 段の中で、コマのページの外側に面する辺。段にないコマにはない
+pub fn outer_edges(rows: &[Row], panel: &str, rtl: bool) -> Vec<Edge> {
+    let (first, last) = if rtl { (Edge::Right, Edge::Left) } else { (Edge::Left, Edge::Right) };
+    let found = rows.iter().enumerate().find_map(|(i, row)| {
+        let at = row.panels.iter().position(|cell| cell.ids().contains(&panel))?;
+        Some((i, at, row))
+    });
+    let Some((i, at, row)) = found else { return vec![] };
+    let inner = match &row.panels[at] {
+        Cell::Panel(_) => [Edge::Top, Edge::Bottom, first, last].into(),
+        Cell::Rows(stack) => outer_edges(&stack.rows, panel, rtl),
+    };
+    let here = |e: &Edge| match e {
+        Edge::Top => i == 0,
+        Edge::Bottom => i + 1 == rows.len(),
+        e if *e == first => at == 0,
+        _ => at + 1 == row.panels.len(),
+    };
+    inner.into_iter().filter(here).collect()
+}
+
 /// ページのコマ割りを計算した結果
 #[derive(Debug, Default)]
 pub struct Plan {

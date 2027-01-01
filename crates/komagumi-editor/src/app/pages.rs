@@ -154,7 +154,7 @@ impl Work {
         if let Some(book) = &mut self.book {
             book.pages = pages;
         }
-        self.picture = None;
+        self.pictures.clear();
         self.wanted = None;
         self.selected = 0;
         self.go(to);

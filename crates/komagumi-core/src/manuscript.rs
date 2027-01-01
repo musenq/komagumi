@@ -524,6 +524,9 @@ pub struct Panel {
     /// 枠線を引くか
     #[serde(default = "yes")]
     pub border: bool,
+    /// 向かいのページのコマのID。そのコマの絵の続きを、谷間をまたいで描く。見開きで1枚の絵を見せるときに、片方のページにだけ書く。
+    /// `image`、`focus`、`zoom`、`flip`、`keepout` は、向かいのコマに書く
+    pub continues: Option<String>,
     /// 段組みを使わず、頂点（ページ上のmm）で形を決める
     pub polygon: Option<Vec<[f32; 2]>>,
 }
@@ -671,7 +674,7 @@ pub struct Balloon {
 pub enum TailTo {
     /// コマに対する割合
     At([f32; 2]),
-    /// 同じコマの `keepout` の `label`。その手前まで伸ばす
+    /// 同じコマの `keepout` の `label`（`continues` のコマなら、向かいのコマのもの）。その手前まで伸ばす
     Keepout(String),
 }
 
@@ -1073,6 +1076,24 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 format!("コマ「{}」: zoom は1以上にしてください（1でコマをちょうど覆う）", p.id),
             ));
         }
+        let own = [
+            ("image", p.image.is_some()),
+            ("focus", p.focus != center()),
+            ("zoom", p.zoom != one()),
+            ("flip", p.flip),
+            ("keepout", !p.keepout.is_empty()),
+        ];
+        if p.continues.is_some()
+            && let Some((key, _)) = own.iter().find(|(_, written)| *written)
+        {
+            return Err(invalid(
+                path,
+                format!(
+                    "コマ「{}」: continues のコマには {key} を書けません。向かいのページのコマに書いてください",
+                    p.id
+                ),
+            ));
+        }
         if p.image.as_ref().is_some_and(|i| i.as_os_str().is_empty()) {
             return Err(invalid(path, format!("コマ「{}」: image が空です", p.id)));
         }
@@ -1133,7 +1154,10 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         if let Some(problem) = b.connect_to.as_ref().and_then(|to| unjoinable(&page.balloons, b, to)) {
             return Err(invalid(path, format!("フキダシ「{}」: {problem}", b.id)));
         }
-        if let Some(TailTo::Keepout(label)) = &b.tail_to {
+        // 向かいのページの絵にある名前は、ここでは分からない
+        if let Some(TailTo::Keepout(label)) = &b.tail_to
+            && panel.is_none_or(|p| p.continues.is_none())
+        {
             let known: Vec<_> = panel.iter().flat_map(|p| p.keepouts()).map(|k| k.label.as_str()).collect();
             let problem = match known.iter().filter(|k| *k == label).count() {
                 1 => None,

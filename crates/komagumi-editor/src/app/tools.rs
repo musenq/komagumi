@@ -101,18 +101,17 @@ impl Work {
 
     /// ページの上の道具。前後のページへ移るものと、何かを足すもの
     pub(super) fn tools(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
-        let pages = self.book.as_ref().map(|b| b.pages.as_slice()).unwrap_or_default();
-        let (at, count) = (pages.iter().position(|n| *n == self.selected), pages.len());
-        let (mut turn, mut act, mut images, mut cut) = (None, None, false, false);
+        let known = self.book.as_ref().is_some_and(|b| b.pages.contains(&self.selected));
+        let (mut turn, mut act, mut images, mut cut, mut pair) = (None, None, false, false, false);
         let panel = self.chosen_panel();
         let ready = self.written().is_some_and(|p| !p.panels.is_empty());
         let middle: [f32; 2] = self.visible.center().into();
         ui.horizontal_wrapped(|ui| {
-            if tool(ui, icons::CARET_UP, "前のページ", at.is_some_and(|i| i > 0)).clicked() {
+            if tool(ui, icons::CARET_UP, "前のページ", self.next_page(-1).is_some()).clicked() {
                 turn = Some(-1);
             }
             ui.label(RichText::new(format!("{}ページ", self.selected)).strong());
-            if tool(ui, icons::CARET_DOWN, "次のページ", at.is_some_and(|i| i + 1 < count)).clicked() {
+            if tool(ui, icons::CARET_DOWN, "次のページ", self.next_page(1).is_some()).clicked() {
                 turn = Some(1);
             }
             ui.separator();
@@ -131,7 +130,7 @@ impl Work {
                     act = Some(Act::AddTitle);
                 }
             });
-            ui.add_enabled_ui(at.is_some(), |ui| {
+            ui.add_enabled_ui(known, |ui| {
                 let menu = ui.menu_button((icon(icons::LAYOUT), "コマ"), |ui| {
                     if panel.is_some() {
                         ui.weak("選んだコマの、どちら側に足しますか");
@@ -162,6 +161,9 @@ impl Work {
             let knife = egui::Button::new((icon(icons::KNIFE), "切る")).selected(self.cutting.is_some());
             let about = "ページの上で線を引いて、コマを2つに切ります。縦にも横にも、斜めにも切れます";
             cut = ui.add_enabled(ready, knife).on_hover_text(about).clicked();
+            let about = "向かい合うページを、並べて見ます。押したほうのページを直せます";
+            let both = egui::Button::new((icon(icons::BOOK_OPEN), "見開き")).selected(self.paired);
+            pair = ui.add_enabled(known, both).on_hover_text(about).clicked();
             let any = self.guides != Guides::default() || self.numbered;
             let look = egui::Button::new((icon(icons::EYE), "重ねて見る")).selected(any);
             let stay = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -178,6 +180,9 @@ impl Work {
         }
         if let Some(act) = act {
             self.act(ui.ctx(), act);
+        }
+        if pair {
+            self.pair(!self.paired);
         }
         if cut {
             match self.cutting.take() {

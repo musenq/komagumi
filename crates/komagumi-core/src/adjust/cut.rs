@@ -112,7 +112,7 @@ impl Sheet {
         if self.polygon(&old.id).is_some() {
             values.insert("polygon".into(), written(&shape.0));
         }
-        let outer = self.outer_in(&page.layout.rows, id);
+        let outer = layout::outer_edges(&page.layout.rows, id, self.rtl);
         let bleed: Vec<_> = old.bleed.iter().filter(|e| outer.contains(e)).map(|e| e.name()).collect();
         if !bleed.is_empty() {
             values.insert("bleed".into(), json!(bleed));
