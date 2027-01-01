@@ -1,6 +1,4 @@
-# ふだんはLinuxだけで確かめ、3つのOSでの確認は必要なときに手動で行う。
-# - プッシュしたときは、Linuxだけで確かめる
-# - 手動で動かすと、3つのOSで確かめる。配布のタグを付ける前や、OSごとに違う所を変えたときに使う
+# プッシュするたびに、3つのOSで確かめる
 name: CI
 on:
   push:
@@ -20,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

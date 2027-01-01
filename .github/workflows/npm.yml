@@ -1,0 +1,88 @@
+# Releasesで配布しているファイルから、npmのパッケージを作る（本体はビルドし直さない）。
+# - Releasesで公開すると、3つのOSで確かめてから、npmへ「承認待ち」として送る。公開は、人がnpmの画面で承認して行う
+# - 手動で動かすと、作って確かめるだけ。stage を選ぶと、承認待ちとして送る
+# npmの鍵は置かない。npm側で、このリポジトリの npm.yml を信頼する設定（Trusted Publisher）をしておく
+name: npm
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 公開済みのタグ（v0.4.0 など）
+        required: true
+      stage:
+        description: npmへ承認待ちとして送る
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - name: 配布しているファイルを受け取って、包む
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --dir files --pattern 'komagumi-*'
+          node dist/npm/pack.mjs files "${TAG#v}"
+          ls -l target/npm/*.tgz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm
+          path: target/npm/*.tgz
+          if-no-files-found: error
+
+  test:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm
+          path: files
+      - run: node dist/npm/test.mjs files "${TAG#v}"
+
+  stage:
+    needs: test
+    if: github.event_name == 'release' || inputs.stage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm
+          path: files
+      - name: npmへ承認待ちとして送る
+        run: |
+          # OS別の本体が先。komagumi だけが先に公開されると、本体が見つからない
+          for name in komagumi-win32-x64 komagumi-darwin komagumi-linux-x64 komagumi; do
+            npm stage publish "./files/$name-${TAG#v}.tgz"
+          done
