@@ -49,8 +49,11 @@ impl Work {
         let area = area.pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(space.center_bottom() - vec2(0.0, 4.0));
         area.show(ctx, |ui| {
             ui.set_max_width((space.width() - 24.0).clamp(160.0, 520.0));
-            let about = "コマの端から端へドラッグして線を引くと分割されます（Escで終了）";
-            if message(ui, icons::KNIFE, PICKED, about, Some("終了")) {
+            let about = tr!(
+                "コマの端から端へドラッグして線を引くと分割されます（Escで終了）",
+                "Drag a line from one edge of a panel to another to split it (Esc to finish)"
+            );
+            if message(ui, icons::KNIFE, PICKED, about, Some(tr!("終了", "Done"))) {
                 self.cutting = None;
             }
         });
@@ -101,11 +104,11 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("templates")).show(ctx, |ui| {
             ui.set_width((THUMB + 12.0) * ACROSS as f32 + 24.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{}ページのコマ割りテンプレート", self.selected)).strong().size(18.0));
-                close = button(ui, icons::X, "閉じる").clicked();
+                ui.label(RichText::new(trf!("{}ページのコマ割りテンプレート", "Layout templates for page {}", self.selected)).strong().size(18.0));
+                close = button(ui, icons::X, tr!("閉じる", "Close")).clicked();
             });
             ui.weak(
-                "クリックすると現在のコマを読む順に当てはめます。不足するコマは追加され、余った空のコマは削除されます",
+                tr!("クリックすると現在のコマを読む順に当てはめます。不足するコマは追加され、余った空のコマは削除されます", "Click a template to fit the current panels into it in reading order. Missing panels are added, and leftover empty panels are removed"),
             );
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
@@ -118,7 +121,7 @@ impl Work {
                     for group in numbered.chunk_by(|a, b| a.1.count == b.1.count) {
                         let count = group[0].1.count;
                         ui.add_space(4.0);
-                        ui.strong(format!("{count}コマ"));
+                        ui.strong(trf!("{count}コマ", "Panels: {count}"));
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(12.0, 8.0);
                             for (i, template) in group {
@@ -142,8 +145,7 @@ impl Work {
                                 let response = response.on_hover_text(if able {
                                     template.name.to_owned()
                                 } else {
-                                    format!(
-                                        "画像やフキダシの入ったコマが{filled}個あるため、{count}コマには変更できません"
+                                    trf!("画像やフキダシの入ったコマが{filled}個あるため、{count}コマには変更できません", "Too few panels: {filled} panels already hold images or balloons, and this template has {count}"
                                     )
                                 });
                                 if able && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {

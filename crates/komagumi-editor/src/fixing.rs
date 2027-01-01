@@ -5,63 +5,79 @@ use std::path::Path;
 use komagumi_core::Project;
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request};
 use komagumi_core::manuscript::Language;
+use komagumi_core::{tr, trf};
 use serde_json::Value;
 
 /// ボタンに出す言葉。何がどう変わるかを、原稿の書き方を知らなくても分かるように書く
 pub fn label(edit: &Edit) -> String {
     let (target, values) = match edit {
         Edit::Set { target, values } => (target, values),
-        Edit::Move { target, before: Some(before), .. } => return format!("{target} を {before} より先に読む順に変更"),
-        Edit::Move { target, after: Some(after), .. } => return format!("{target} を {after} の次に読む順に変更"),
-        Edit::Move { target, .. } => return format!("{target} の順番を変更"),
-        Edit::Remove { target } => return format!("{target} を削除"),
-        Edit::Add { .. } => return "追加".into(),
+        Edit::Move { target, before: Some(before), .. } => {
+            return trf!("{target} を {before} より先に読む順に変更", "Read {target} before {before}");
+        }
+        Edit::Move { target, after: Some(after), .. } => {
+            return trf!("{target} を {after} の次に読む順に変更", "Read {target} right after {after}");
+        }
+        Edit::Move { target, .. } => return trf!("{target} の順番を変更", "Change the order of {target}"),
+        Edit::Remove { target } => return trf!("{target} を削除", "Delete {target}"),
+        Edit::Add { .. } => return tr!("追加", "Add").into(),
     };
     let parts: Vec<_> = values
         .iter()
         .map(|(key, value)| match (key.as_str(), value.as_array().map(Vec::as_slice)) {
-            ("at", _) => "の位置を調整".to_owned(),
-            ("size", Some([w, h])) => format!("のサイズを {w}×{h}mm に変更"),
-            ("font_scale", _) => format!("の文字倍率を {value} に変更"),
-            ("tail_to", _) if value.is_null() => "のしっぽを削除".into(),
-            ("tail_to", _) => "のしっぽの先端を調整".into(),
-            ("focus", _) => "の画像位置を調整".into(),
-            ("zoom", _) => format!("の拡大率を {value} に変更"),
+            ("at", _) => tr!("の位置を調整", "adjust the position").to_owned(),
+            ("size", Some([w, h])) => trf!("のサイズを {w}×{h}mm に変更", "set the size to {w} x {h} mm"),
+            ("font_scale", _) => trf!("の文字倍率を {value} に変更", "set the text scale to {value}"),
+            ("tail_to", _) if value.is_null() => tr!("のしっぽを削除", "remove the tail").into(),
+            ("tail_to", _) => tr!("のしっぽの先端を調整", "adjust the tip of the tail").into(),
+            ("focus", _) => tr!("の画像位置を調整", "adjust the image position").into(),
+            ("zoom", _) => trf!("の拡大率を {value} に変更", "set the zoom to {value}"),
             ("cutout", _) => figure(value),
-            ("clip", _) if value.is_null() => "の枠内クリップを解除".into(),
-            ("bleed", Some(edges)) => format!("の断ち切りを {} のみに変更", sides(edges)),
-            ("bleed", _) => "の断ち切りを解除".into(),
+            ("clip", _) if value.is_null() => tr!("の枠内クリップを解除", "stop clipping to the panel").into(),
+            ("bleed", Some(edges)) => trf!("の断ち切りを {} のみに変更", "bleed only at {}", sides(edges)),
+            ("bleed", _) => tr!("の断ち切りを解除", "remove the bleed").into(),
             ("gutter", _) => {
-                format!("のコマ間隔を段 {}mm・横 {}mm に変更", value["rows"], value["panels"])
+                trf!(
+                    "のコマ間隔を段 {}mm・横 {}mm に変更",
+                    "set the gutters to {} mm between rows and {} mm between panels",
+                    value["rows"],
+                    value["panels"]
+                )
             }
-            _ => format!("の {key} を {value} に変更"),
+            _ => trf!("の {key} を {value} に変更", "set {key} to {value}"),
         })
         .collect();
-    let target = if target == "layout" { "ページ" } else { target };
-    format!("{target}{}", parts.join("、"))
+    let target = if target == "layout" { tr!("ページ", "Page") } else { target };
+    trf!("{target}{}", "{target}: {}", parts.join(tr!("、", ", ")))
 }
 
 /// 枠から飛び出す人物の置き方
 fn figure(value: &Value) -> String {
     let edges = value["edges"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let height = value["height"].as_f64().map(|h| format!("・高さ {:.0}%", h * 100.0)).unwrap_or_default();
-    if edges.is_empty() {
-        return format!(
-            "の飛び出し画像を枠内に収める{}",
-            height.replace("・", "（") + if height.is_empty() { "" } else { "）" }
-        );
+    let height = value["height"].as_f64().map(|h| format!("{:.0}%", h * 100.0));
+    match (edges.is_empty(), height) {
+        (true, None) => tr!("の飛び出し画像を枠内に収める", "keep the breakout image inside the panel").into(),
+        (true, Some(height)) => trf!(
+            "の飛び出し画像を枠内に収める（高さ {height}）",
+            "keep the breakout image inside the panel (height {height})"
+        ),
+        (false, None) => trf!("の飛び出し辺を {} に変更", "let the breakout image cross {}", sides(edges)),
+        (false, Some(height)) => trf!(
+            "の飛び出し辺を {}・高さ {height} に変更",
+            "let the breakout image cross {}, height {height}",
+            sides(edges)
+        ),
     }
-    format!("の飛び出し辺を {}{height} に変更", sides(edges))
 }
 
 fn sides(edges: &[Value]) -> String {
     let name = |e: &Value| match e.as_str() {
-        Some("top") => "上",
-        Some("bottom") => "下",
-        Some("left") => "左",
-        _ => "右",
+        Some("top") => tr!("上", "the top"),
+        Some("bottom") => tr!("下", "the bottom"),
+        Some("left") => tr!("左", "the left"),
+        _ => tr!("右", "the right"),
     };
-    edges.iter().map(name).collect::<Vec<_>>().join("と")
+    edges.iter().map(name).collect::<Vec<_>>().join(tr!("と", " and "))
 }
 
 /// `version` のときに出た候補を使う。そのあとで原稿が変わっていたら断る
@@ -70,12 +86,17 @@ pub fn apply((root, edition): (&Path, Option<Language>), page: u32, version: &st
     let request = Request { version: version.to_owned(), edits: vec![edit.clone()] };
     match apply_request(&project, page, &request, false) {
         Ok(_) => Ok(()),
-        Err(ApplyError::Stale { .. }) => Err(CHANGED.into()),
+        Err(ApplyError::Stale { .. }) => Err(changed().into()),
         Err(ApplyError::Failed(e)) => Err(e.to_string()),
     }
 }
 
-pub const CHANGED: &str = "ページが更新されたため再検査しました。修正案を選び直してください";
+pub fn changed() -> &'static str {
+    tr!(
+        "ページが更新されたため再検査しました。修正案を選び直してください",
+        "The page has changed, so it was checked again. Choose a fix from the new list"
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -104,6 +125,25 @@ mod tests {
                 "ページのコマ間隔を段 6mm・横 2.5mm に変更",
             ),
             (json!({"op": "move", "target": "b2", "before": "b1"}), "b2 を b1 より先に読む順に変更"),
+        ] {
+            assert_eq!(label(&serde_json::from_value(edit).unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn labels_follow_the_screen_language() {
+        let _here = komagumi_core::locale::Here::speak(Language::En);
+        for (edit, expected) in [
+            (
+                json!({"op": "set", "target": "b1", "at": [0.2, 0.3], "size": [30.5, 42]}),
+                "b1: adjust the position, set the size to 30.5 x 42 mm",
+            ),
+            (json!({"op": "set", "target": "p1", "bleed": ["top", "left"]}), "p1: bleed only at the top and the left"),
+            (
+                json!({"op": "set", "target": "p1", "cutout": {"image": "a.png", "edges": ["top"], "height": 1.5}}),
+                "p1: let the breakout image cross the top, height 150%",
+            ),
+            (json!({"op": "move", "target": "b2", "before": "b1"}), "Read b2 before b1"),
         ] {
             assert_eq!(label(&serde_json::from_value(edit).unwrap()), expected);
         }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{DroppedFile, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Vec2, pos2, vec2};
+use komagumi_core::trf;
 
 /// 1回の描画で行うこと。位置は、撮った画像の上の点
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +53,9 @@ impl Play {
         for (i, line) in script.lines().enumerate() {
             let line = line.trim();
             if !line.is_empty() && !line.starts_with('#') {
-                let read = one(line).ok_or_else(|| format!("台本の{}行目を読めません：{line}", i + 1))?;
+                let read = one(line).ok_or_else(|| {
+                    trf!("台本の{}行目を読めません：{line}", "Cannot read line {} of the script: {line}", i + 1)
+                })?;
                 steps.extend(read);
             }
         }

@@ -91,7 +91,12 @@ pub(super) fn amount(
         .custom_formatter(|v, _| komagumi_core::edit::round(v as f32, 2).to_string())
         .suffix(unit)
         .update_while_editing(false);
-    ui.add(drag).on_hover_text("左右にドラッグするか、クリックして数値を入力します").changed()
+    ui.add(drag)
+        .on_hover_text(tr!(
+            "左右にドラッグするか、クリックして数値を入力します",
+            "Drag left or right, or click to type a number"
+        ))
+        .changed()
 }
 
 /// 値を選ぶつまみ
@@ -137,8 +142,13 @@ impl Work {
         }
         self.pending = None;
         let Some((sheet, base)) = state.placed.as_ref().filter(|_| !state.stale) else {
-            self.notice =
-                Some("このページに読み込みエラーがあるため編集できません。下の検査結果を確認してください".into());
+            self.notice = Some(
+                tr!(
+                    "このページに読み込みエラーがあるため編集できません。下の検査結果を確認してください",
+                    "This page has errors and cannot be edited. See the check results below"
+                )
+                .into(),
+            );
             return;
         };
         let base = base.clone();
@@ -230,8 +240,7 @@ impl Work {
             Act::Join(from, panel) => {
                 let joined = owner.and_then(|s| sheet.join(&s.placed.as_ref()?.0, panel));
                 told = joined.as_ref().map(|(id, _)| {
-                    format!(
-                        "{page}ページの {id} と見開きで連結しました。画像の位置調整は {from}ページの {panel} で行います"
+                    trf!("{page}ページの {id} と見開きで連結しました。画像の位置調整は {from}ページの {panel} で行います", "The image now continues into {id} on page {page}. Adjust its position in {panel} on page {from}"
                     )
                 });
                 joined.map(|(id, edits)| (edits, id)).unzip()
@@ -246,19 +255,40 @@ impl Work {
             _ => None,
         };
         if let Some((other, _)) = follow.as_ref().filter(|f| self.locked(f.0)) {
-            self.notice = Some(format!(
-                "{other}ページがこのコマと見開き連結しています。{other}ページが編集ロック中のためIDを変更できません"
+            self.notice = Some(trf!(
+                "{other}ページがこのコマと見開き連結しています。{other}ページが編集ロック中のためIDを変更できません",
+                "Page {other} continues this panel and is locked, so the ID cannot be changed. Unlock page {other} first"
             ));
             return;
         }
         let Some(edits) = edits else {
             self.notice = Some(match act {
-                Act::AddPanel(..) => "コマが小さくなりすぎるため、ここには追加できません".into(),
-                Act::Cut(..) => "コマが細くなりすぎるため、ここでは分割できません".into(),
-                Act::Template(_) => "画像やフキダシが入ったコマ数が、このテンプレートのコマ数を超えています".into(),
-                Act::Join(..) => "のど側の端に接するコマが向かいのページにありません".into(),
-                Act::Shape(..) => "この頂点を削除すると、コマがつぶれるか辺が交差します".into(),
-                _ => moving::CHANGED.into(),
+                Act::AddPanel(..) => tr!(
+                    "コマが小さくなりすぎるため、ここには追加できません",
+                    "Cannot add a panel here: the panels would become too small"
+                )
+                .into(),
+                Act::Cut(..) => tr!(
+                    "コマが細くなりすぎるため、ここでは分割できません",
+                    "Cannot split here: the panels would become too thin"
+                )
+                .into(),
+                Act::Template(_) => tr!(
+                    "画像やフキダシが入ったコマ数が、このテンプレートのコマ数を超えています",
+                    "More panels hold images or balloons than this template has"
+                )
+                .into(),
+                Act::Join(..) => tr!(
+                    "のど側の端に接するコマが向かいのページにありません",
+                    "No panel on the facing page touches the spine side"
+                )
+                .into(),
+                Act::Shape(..) => tr!(
+                    "この頂点を削除すると、コマがつぶれるか辺が交差します",
+                    "Without this corner the panel would collapse or its sides would cross"
+                )
+                .into(),
+                _ => moving::changed().into(),
             });
             return;
         };
@@ -376,13 +406,20 @@ impl Work {
         let mut act = None;
         ui.horizontal(|ui| {
             ui.label(icon(icons::LAYOUT).color(PICKED));
-            ui.label(RichText::new("コマ").strong());
-            ui.label(format!("{}ページ {id}", self.selected));
+            ui.label(RichText::new(tr!("コマ", "Panel")).strong());
+            ui.label(trf!("{}ページ {id}", "Page {}, {id}", self.selected));
             self.rename_button(ui, id);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let remove = ui.add_enabled(!last, egui::Button::new((icon(icons::TRASH), "コマを削除")));
-                let remove = remove.on_hover_text("コマ内のフキダシも同時に削除します（「元に戻す」で復元できます）");
-                if remove.on_disabled_hover_text("最後の1コマは削除できません").clicked() {
+                let remove =
+                    ui.add_enabled(!last, egui::Button::new((icon(icons::TRASH), tr!("コマを削除", "Delete"))));
+                let remove = remove.on_hover_text(tr!(
+                    "コマ内のフキダシも同時に削除します（「元に戻す」で復元できます）",
+                    "Also deletes the balloons in it (Undo brings them back)"
+                ));
+                if remove
+                    .on_disabled_hover_text(tr!("最後の1コマは削除できません", "The last panel cannot be deleted"))
+                    .clicked()
+                {
                     act = Some(Act::Remove(id.into()));
                 }
             });
@@ -393,23 +430,28 @@ impl Work {
         let (zoom, outer) = (sheet.zoom_of(id), sheet.outer_edges(id));
         let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
 
-        section(ui, icons::IMAGE, "画像");
+        section(ui, icons::IMAGE, tr!("画像", "Image"));
         let drawn = panel.continues.is_none();
         match &panel.image {
             _ if !drawn => {}
             Some(image) => {
                 _ = {
                     let path = ui.add(egui::Label::new(image.display().to_string()).truncate());
-                    path.on_hover_text(format!("画像ファイル\n{}", self.root.join(image).display()))
+                    path.on_hover_text(trf!("画像ファイル\n{}", "Image file\n{}", self.root.join(image).display()))
                 }
             }
-            None => _ = ui.weak("未設定（画像ファイルをここにドラッグ＆ドロップしても配置できます）"),
+            None => {
+                _ = ui.weak(tr!(
+                    "未設定（画像ファイルをここにドラッグ＆ドロップしても配置できます）",
+                    "None (you can also drop an image file here)"
+                ))
+            }
         }
         let mut choose = false;
         if drawn {
             ui.horizontal_wrapped(|ui| {
-                choose = button(ui, icons::FOLDER_OPEN, "画像を選択…").clicked();
-                if panel.image.is_some() && button(ui, icons::X, "画像を解除").clicked() {
+                choose = button(ui, icons::FOLDER_OPEN, tr!("画像を選択…", "Choose image...")).clicked();
+                if panel.image.is_some() && button(ui, icons::X, tr!("画像を解除", "Remove")).clicked() {
                     change("image", Value::Null);
                 }
             });
@@ -418,13 +460,17 @@ impl Work {
         let mut zoomed = None;
         if let Some(zoom) = zoom {
             let mut flip = panel.flip;
-            if ui.checkbox(&mut flip, (icon(icons::FLIP_HORIZONTAL), "左右反転")).changed() {
+            if ui.checkbox(&mut flip, (icon(icons::FLIP_HORIZONTAL), tr!("左右反転", "Flip horizontally"))).changed()
+            {
                 change("flip", if flip { json!(true) } else { Value::Null });
             }
             let mut value = self.previewed(id, "zoom").unwrap_or(zoom);
-            zoomed = ui.add(slider(&mut value, 1.0..=MAX_ZOOM.max(zoom), 0.01, "拡大率")).changed().then_some(value);
+            zoomed = ui
+                .add(slider(&mut value, 1.0..=MAX_ZOOM.max(zoom), 0.01, tr!("拡大率", "Zoom")))
+                .changed()
+                .then_some(value);
             ui.weak(
-                "ページ上で画像をドラッグすると表示位置を調整できます（拡大率 1.0 では、画像がコマからはみ出している方向にのみ動きます）",
+                tr!("ページ上で画像をドラッグすると表示位置を調整できます（拡大率 1.0 では、画像がコマからはみ出している方向にのみ動きます）", "Drag the image on the page to choose the part shown (at zoom 1.0 it only moves in the direction where it is larger than the panel)"),
             );
         }
 
@@ -433,13 +479,16 @@ impl Work {
         act = self.face_list(ui, id, ime).or(act);
         let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
 
-        section(ui, icons::SQUARE, "コマ枠");
+        section(ui, icons::SQUARE, tr!("コマ枠", "Border"));
         let mut border = panel.border;
-        if ui.checkbox(&mut border, "枠線を描画").changed() {
+        if ui.checkbox(&mut border, tr!("枠線を描画", "Draw the border")).changed() {
             change("border", if border { Value::Null } else { json!(false) });
         }
         if !outer.is_empty() {
-            ui.label("断ち切り").on_hover_text("画像を紙端まで広げる辺を選択します");
+            ui.label(tr!("断ち切り", "Bleed")).on_hover_text(tr!(
+                "画像を紙端まで広げる辺を選択します",
+                "Choose the sides where the image runs to the edge of the paper"
+            ));
             if let Some(edge) = edges(ui, "bleed", &panel.bleed, &outer) {
                 let bleed: Vec<_> = toggled(&panel.bleed, edge).into_iter().map(Edge::name).collect();
                 change("bleed", if bleed.is_empty() { Value::Null } else { json!(bleed) });
@@ -449,12 +498,15 @@ impl Work {
         let (shaped, bent) = self.shape_form(ui, id);
         act = shaped.or(act);
 
-        section(ui, icons::PLUS, "追加");
-        if button(ui, icons::CHAT_CIRCLE, "フキダシを追加").clicked() {
+        section(ui, icons::PLUS, tr!("追加", "Add"));
+        if button(ui, icons::CHAT_CIRCLE, tr!("フキダシを追加", "Add balloon")).clicked() {
             act = Some(Act::AddBalloon(id.into()));
         }
         if !outer.is_empty() || panel.polygon.is_none() {
-            ui.label("隣にコマを追加").on_hover_text("このコマ（上下の場合はこの段）を2分割して新しいコマを追加します");
+            ui.label(tr!("隣にコマを追加", "Add a panel next to this")).on_hover_text(tr!(
+                "このコマ（上下の場合はこの段）を2分割して新しいコマを追加します",
+                "Splits this panel in two (for top and bottom, this row) and adds the new panel there"
+            ));
             if let Some(edge) = edges(ui, "add-panel", &[], &ALL_EDGES) {
                 act = Some(Act::AddPanel(id.into(), edge));
             }
@@ -484,10 +536,17 @@ impl Work {
 
     /// 枠から飛び出す人物。すぐ使う変更、つまみで確かめている変更、絵を選ぶか
     fn cutout(&self, ui: &mut egui::Ui, id: &str, now: Option<&Cutout>) -> (Option<Act>, Option<Edit>, bool) {
-        section(ui, icons::PERSON_ARMS_SPREAD, "飛び出し画像");
+        section(ui, icons::PERSON_ARMS_SPREAD, tr!("飛び出し画像", "Breakout image"));
         let Some(now) = now else {
-            ui.weak("背景透過画像（人物など）をコマ枠より手前に重ねて配置できます");
-            return (None, None, button(ui, icons::FOLDER_OPEN, "飛び出し画像を選択…").clicked());
+            ui.weak(tr!(
+                "背景透過画像（人物など）をコマ枠より手前に重ねて配置できます",
+                "Place an image with a transparent background, such as a character, in front of the panel border"
+            ));
+            return (
+                None,
+                None,
+                button(ui, icons::FOLDER_OPEN, tr!("飛び出し画像を選択…", "Choose breakout image...")).clicked(),
+            );
         };
         let mut act = None;
         let mut change = |with: Cutout| act = Some(Act::Set(id.into(), vec![("cutout", with.value())]));
@@ -495,23 +554,28 @@ impl Work {
         let mut choose = false;
         let mut remove = false;
         ui.horizontal_wrapped(|ui| {
-            choose = button(ui, icons::FOLDER_OPEN, "飛び出し画像を選択…").clicked();
-            remove = button(ui, icons::X, "解除").clicked();
+            choose = button(ui, icons::FOLDER_OPEN, tr!("飛び出し画像を選択…", "Choose breakout image...")).clicked();
+            remove = button(ui, icons::X, tr!("解除", "Remove")).clicked();
         });
         let mut resized = None;
         if let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref())
             && let Some(height) = sheet.cutout_height(id)
         {
-            ui.label("飛び出しを許可する辺").on_hover_text("選択していない辺では枠線の内側でクリップされます");
+            ui.label(tr!("飛び出しを許可する辺", "Sides it may cross")).on_hover_text(tr!(
+                "選択していない辺では枠線の内側でクリップされます",
+                "On the other sides the image is clipped at the border"
+            ));
             if let Some(edge) = edges(ui, "cutout", &now.edges, &ALL_EDGES) {
                 change(Cutout { edges: toggled(&now.edges, edge), ..now.clone() });
             }
             let people = sheet.people(id);
             if people.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("対象パーツ")
-                        .on_hover_text("画像内に複数の要素が離れて写っている場合、1つだけ抽出できます");
-                    let all = egui::Button::selectable(now.pick.is_none(), (icon(icons::USERS), "すべて"));
+                    ui.label(tr!("対象パーツ", "Use")).on_hover_text(tr!(
+                        "画像内に複数の要素が離れて写っている場合、1つだけ抽出できます",
+                        "If the image holds several separate figures, you can use just one of them"
+                    ));
+                    let all = egui::Button::selectable(now.pick.is_none(), (icon(icons::USERS), tr!("すべて", "All")));
                     if ui.add(all).clicked() && now.pick.is_some() {
                         change(Cutout { pick: None, ..now.clone() });
                     }
@@ -519,7 +583,11 @@ impl Work {
                     for (i, one) in people.iter().enumerate() {
                         let name = (icon(icons::USER), (i + 1).to_string());
                         let pick = ui.add(egui::Button::selectable(chosen == Some(i), name));
-                        let pick = pick.on_hover_text(format!("左から{}番目のみを使用します", i + 1));
+                        let pick = pick.on_hover_text(trf!(
+                            "左から{}番目のみを使用します",
+                            "Use only number {} from the left",
+                            i + 1
+                        ));
                         if pick.clicked() && chosen != Some(i) {
                             change(Cutout { pick: Some(one.at), ..now.clone() });
                         }
@@ -527,24 +595,33 @@ impl Work {
                 });
             }
             let mut flip = now.flip;
-            if ui.checkbox(&mut flip, (icon(icons::FLIP_HORIZONTAL), "左右反転")).changed() {
+            if ui.checkbox(&mut flip, (icon(icons::FLIP_HORIZONTAL), tr!("左右反転", "Flip horizontally"))).changed()
+            {
                 change(Cutout { flip, ..now.clone() });
             }
             let mut percent = self.previewed(id, "height").unwrap_or(height) * 100.0;
             let range = HEIGHTS[0].min(percent)..=HEIGHTS[1].max(percent);
             if ui
-                .add(slider(&mut percent, range, 1.0, "高さ").suffix("%"))
-                .on_hover_text("コマの高さに対する割合です（足元の位置を基準に拡縮します）")
+                .add(slider(&mut percent, range, 1.0, tr!("高さ", "Height")).suffix("%"))
+                .on_hover_text(tr!(
+                    "コマの高さに対する割合です（足元の位置を基準に拡縮します）",
+                    "Relative to the height of the panel (scales from the feet)"
+                ))
                 .changed()
             {
                 resized = sheet.resize_cutout(id, percent / 100.0);
             }
             let placed = now.at.is_some() || now.height.is_some();
-            if placed && sheet.can_follow(id) && button(ui, icons::STACK, "背景画像と位置を合わせる").clicked()
+            if placed
+                && sheet.can_follow(id)
+                && button(ui, icons::STACK, tr!("背景画像と位置を合わせる", "Match the background image")).clicked()
             {
                 change(Cutout { at: None, height: None, ..now.clone() });
             }
-            ui.weak("ページ上でドラッグすると飛び出し画像の位置を調整できます");
+            ui.weak(tr!(
+                "ページ上でドラッグすると飛び出し画像の位置を調整できます",
+                "Drag the breakout image on the page to move it"
+            ));
         }
         if remove {
             act = Some(Act::Set(id.into(), vec![("cutout", Value::Null)]));
@@ -567,18 +644,37 @@ impl Work {
         };
         let mut act = None;
         ui.horizontal(|ui| self.copy_buttons(ui));
-        section(ui, icons::SHAPES, "形");
+        section(ui, icons::SHAPES, tr!("形", "Shape"));
         if let Some(shape) = shapes(ui, balloon.shape) {
             act = Some(Act::Reshape(id.clone(), shape));
         }
         let sized = self.size_form(ui, &balloon, &mut act);
         if let Some(clipped) = self.clipped(&id) {
             ui.add_space(4.0);
-            ui.label("コマ枠のクリップ").on_hover_text("連結したフキダシにはまとめて適用されます");
+            ui.label(tr!("コマ枠のクリップ", "Panel border")).on_hover_text(tr!(
+                "連結したフキダシにはまとめて適用されます",
+                "Applies to all connected balloons together"
+            ));
             ui.horizontal(|ui| {
                 for (clip, code, name, about) in [
-                    (false, icons::ARROWS_OUT_SIMPLE, "枠外にはみ出す", "コマ枠線の上や余白にも重ねて描画します"),
-                    (true, icons::CROP, "枠内に収める", "はみ出した部分をコマ枠線の内側でクリップします"),
+                    (
+                        false,
+                        icons::ARROWS_OUT_SIMPLE,
+                        tr!("枠外にはみ出す", "Cross border"),
+                        tr!(
+                            "コマ枠線の上や余白にも重ねて描画します",
+                            "Draw the balloon over the panel border and the margin"
+                        ),
+                    ),
+                    (
+                        true,
+                        icons::CROP,
+                        tr!("枠内に収める", "Clip to panel"),
+                        tr!(
+                            "はみ出した部分をコマ枠線の内側でクリップします",
+                            "Cut off what extends past the panel border"
+                        ),
+                    ),
                 ] {
                     let choice = ui.add(egui::Button::selectable(clip == clipped, (icon(code), name)));
                     if choice.on_hover_text(about).clicked() && clip != clipped {
@@ -587,17 +683,20 @@ impl Work {
                 }
             });
         }
-        section(ui, icons::TEXT_AA, "文字");
+        section(ui, icons::TEXT_AA, tr!("文字", "Text"));
         let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
         let mut edit_style = false;
         ui.horizontal(|ui| {
-            let auto = if balloon.style_by_shape { "（自動）" } else { "" };
-            let shown = format!("スタイル：{}{auto}", balloon.style);
+            let auto = if balloon.style_by_shape { tr!("（自動）", " (auto)") } else { "" };
+            let shown = trf!("スタイル：{}{auto}", "Style: {}{auto}", balloon.style);
             egui::ComboBox::from_id_salt("style").selected_text(shown).show_ui(ui, |ui| {
                 let usual =
                     self.book.as_ref().and_then(|b| b.setting.as_ref()).map(|s| s.book.style_for(balloon.shape));
-                let name = format!("形に応じて自動（{}）", usual.unwrap_or("normal"));
-                let about = "形状ごとの自動適用スタイルは「作品設定」→「スタイル」で設定します";
+                let name = trf!("形に応じて自動（{}）", "By shape ({})", usual.unwrap_or("normal"));
+                let about = tr!(
+                    "形状ごとの自動適用スタイルは「作品設定」→「スタイル」で設定します",
+                    "Set which style goes with each shape under Settings > Styles"
+                );
                 let by_shape = ui.selectable_label(balloon.style_by_shape, name).on_hover_text(about);
                 if by_shape.clicked() && !balloon.style_by_shape {
                     act = Some(Act::Set(id.clone(), vec![("style", Value::Null)]));
@@ -609,19 +708,21 @@ impl Work {
                     }
                 }
             });
-            let about =
-                "このスタイルの文字サイズ・色・フキダシ装飾を編集します（同じスタイルを使う全フキダシに反映されます）";
+            let about = tr!(
+                "このスタイルの文字サイズ・色・フキダシ装飾を編集します（同じスタイルを使う全フキダシに反映されます）",
+                "Edit the text size, color, and balloon look of this style (applies to every balloon that uses it)"
+            );
             edit_style = tool(ui, icons::PENCIL_SIMPLE, about, true).clicked();
         });
         let mut scale = self.previewed(&id, "font_scale").unwrap_or(balloon.font_scale);
         let range = balloon.font_scale.min(0.5)..=balloon.font_scale.max(2.0);
         let mut slid = ui
-            .add(slider(&mut scale, range, 0.05, "文字倍率"))
+            .add(slider(&mut scale, range, 0.05, tr!("文字倍率", "Text scale")))
             .changed()
             .then(|| ("font_scale", komagumi_core::edit::round(scale, 2)));
         let wrapped = self.wrap_form(ui, &balloon, &mut act);
         let mut horizontal = balloon.horizontal;
-        if ui.checkbox(&mut horizontal, "横書き").changed() {
+        if ui.checkbox(&mut horizontal, tr!("横書き", "Horizontal text")).changed() {
             // 作品の言葉で決まる向きと同じなら、書かない
             let usual = self.language() == Language::En;
             let written = if horizontal == usual { Value::Null } else { json!(horizontal) };
@@ -631,14 +732,14 @@ impl Work {
             let mut angle = self.previewed(&id, "angle").unwrap_or(balloon.angle);
             let most = balloon.angle.abs().max(90.0);
             if ui
-                .add(slider(&mut angle, -most..=most, 1.0, "傾き").suffix("°"))
-                .on_hover_text("右に動かすと時計回りに回転します")
+                .add(slider(&mut angle, -most..=most, 1.0, tr!("傾き", "Rotation")).suffix("°"))
+                .on_hover_text(tr!("右に動かすと時計回りに回転します", "Move right to rotate clockwise"))
                 .changed()
             {
                 slid = Some(("angle", komagumi_core::edit::round(angle, 0)));
             }
         }
-        section(ui, icons::CHAT_TEARDROP, "しっぽ・連結");
+        section(ui, icons::CHAT_TEARDROP, tr!("しっぽ・連結", "Tail and connection"));
         self.tail(ui);
         act = self.speaker(ui, &id).or(act);
         let spaced = self.gap_form(ui, &balloon, &mut act);
@@ -675,13 +776,14 @@ impl Work {
         let name = |id: &str| {
             let text = page.balloons.iter().find(|b| b.id == id).map_or("", |b| b.text.trim());
             let line = text.lines().next().unwrap_or_default();
-            format!("{id}「{line}」")
+            trf!("{id}「{line}」", "{id} \"{line}\"")
         };
         let mut chosen = None;
-        let shown = now.map_or("なし".into(), name);
-        let menu = egui::ComboBox::from_id_salt("connect").selected_text(format!("連結先：{shown}"));
+        let shown = now.map_or(tr!("なし", "none").into(), name);
+        let menu =
+            egui::ComboBox::from_id_salt("connect").selected_text(trf!("連結先：{shown}", "Connected to: {shown}"));
         let menu = menu.show_ui(ui, |ui| {
-            if ui.selectable_label(now.is_none(), "なし").clicked() && now.is_some() {
+            if ui.selectable_label(now.is_none(), tr!("なし", "none")).clicked() && now.is_some() {
                 chosen = Some(Value::Null);
             }
             for partner in partners {
@@ -690,7 +792,10 @@ impl Work {
                 }
             }
         });
-        menu.response.on_hover_text("同じ話者が続けて話すときに、2つのフキダシを1つに連結します");
+        menu.response.on_hover_text(tr!(
+            "同じ話者が続けて話すときに、2つのフキダシを1つに連結します",
+            "Join two balloons into one when the same character keeps talking"
+        ));
         chosen
     }
 
@@ -698,11 +803,11 @@ impl Work {
     pub(super) fn tail_change(&self, id: &str) -> Option<(&'static str, Act)> {
         let (sheet, _) = self.pages.get(&self.selected)?.placed.as_ref()?;
         let (name, tail) = if sheet.tip(id).is_some() {
-            ("しっぽを削除", Value::Null)
+            (tr!("しっぽを削除", "Remove tail"), Value::Null)
         } else {
             // 形のないフキダシには、しっぽがない
             let Some(Edit::Set { values, .. }) = sheet.add_tail(id) else { return None };
-            ("しっぽを追加", values.get("tail_to")?.clone())
+            (tr!("しっぽを追加", "Add tail"), values.get("tail_to")?.clone())
         };
         Some((name, Act::Set(id.into(), vec![("tail_to", tail)])))
     }
@@ -716,24 +821,60 @@ impl Work {
             self.act(ui.ctx(), act);
         }
         ui.weak(if tailed {
-            "ページ上でフキダシや、しっぽ先端のハンドルをドラッグして移動できます"
+            tr!(
+                "ページ上でフキダシや、しっぽ先端のハンドルをドラッグして移動できます",
+                "Drag the balloon, or the handle at the tip of its tail, to move it on the page"
+            )
         } else {
-            "ページ上でドラッグしてフキダシを移動できます"
+            tr!("ページ上でドラッグしてフキダシを移動できます", "Drag the balloon to move it on the page")
         });
     }
 
     /// 何も選んでいないときの、使い方
     pub(super) fn nothing(ui: &mut egui::Ui) {
         for (code, text) in [
-            (icons::CHAT_CIRCLE_TEXT, "フキダシをクリックすると、セリフや形状を編集できます"),
-            (icons::IMAGE, "コマをクリックすると、画像の配置や飛び出し画像を設定できます"),
-            (icons::ARROWS_OUT_CARDINAL, "フキダシとコマの境界線はドラッグで移動できます"),
-            (icons::ANGLE, "コマの境界線をクリックすると、傾きと間隔を調整できます"),
-            (icons::CURSOR_CLICK, "右クリックでその位置への追加や削除ができます"),
-            (icons::SELECTION_PLUS, "Shift+クリックまたはShift+ドラッグで複数のフキダシを選択できます"),
+            (
+                icons::CHAT_CIRCLE_TEXT,
+                tr!(
+                    "フキダシをクリックすると、セリフや形状を編集できます",
+                    "Click a balloon to edit its text and shape"
+                ),
+            ),
+            (
+                icons::IMAGE,
+                tr!(
+                    "コマをクリックすると、画像の配置や飛び出し画像を設定できます",
+                    "Click a panel to place its image or add a breakout image"
+                ),
+            ),
             (
                 icons::ARROWS_OUT_CARDINAL,
-                "選択中のフキダシをもう一度クリックすると、矢印キーで0.5mm（Shift併用で5mm）ずつ微調整できます",
+                tr!("フキダシとコマの境界線はドラッグで移動できます", "Drag balloons and panel borders to move them"),
+            ),
+            (
+                icons::ANGLE,
+                tr!(
+                    "コマの境界線をクリックすると、傾きと間隔を調整できます",
+                    "Click the border between panels to change its slant and gutter"
+                ),
+            ),
+            (
+                icons::CURSOR_CLICK,
+                tr!("右クリックでその位置への追加や削除ができます", "Right-click to add or delete things at that spot"),
+            ),
+            (
+                icons::SELECTION_PLUS,
+                tr!(
+                    "Shift+クリックまたはShift+ドラッグで複数のフキダシを選択できます",
+                    "Shift+click or Shift+drag to select several balloons"
+                ),
+            ),
+            (
+                icons::ARROWS_OUT_CARDINAL,
+                tr!(
+                    "選択中のフキダシをもう一度クリックすると、矢印キーで0.5mm（Shift併用で5mm）ずつ微調整できます",
+                    "Click a selected balloon again to nudge it with the arrow keys: 0.5 mm a step, 5 mm with Shift"
+                ),
             ),
         ] {
             ui.horizontal_top(|ui| {
@@ -746,8 +887,10 @@ impl Work {
     pub(super) fn image_dialog(&self, window: Option<&eframe::Frame>) -> rfd::FileDialog {
         let assets = self.root.join("assets");
         let near = if assets.is_dir() { &assets } else { &self.root };
-        let dialog =
-            rfd::FileDialog::new().set_title("画像を選択").add_filter("画像", &making::IMAGES).set_directory(near);
+        let dialog = rfd::FileDialog::new()
+            .set_title(tr!("画像を選択", "Choose an image"))
+            .add_filter(tr!("画像", "Image"), &making::IMAGES)
+            .set_directory(near);
         match window {
             Some(window) => dialog.set_parent(window),
             None => dialog,
@@ -817,8 +960,13 @@ impl Work {
                 self.told = kept;
             }
             _ => {
-                let kept = kept.unwrap_or_else(|| "既に作品フォルダ内にある画像です".into());
-                self.told = Some(format!("{kept}。コマを選択して「画像を選択…」から配置できます"));
+                let kept = kept.unwrap_or_else(|| {
+                    tr!("既に作品フォルダ内にある画像です", "The image is already in the project folder").into()
+                });
+                self.told = Some(trf!(
+                    "{kept}。コマを選択して「画像を選択…」から配置できます",
+                    "{kept}. To place it, select a panel and use \"Choose image...\""
+                ));
             }
         }
     }
@@ -847,8 +995,14 @@ fn act_target(act: &Act) -> Option<&str> {
 /// 絵をコピーした先の知らせ
 pub(super) fn kept(copied: &[String]) -> String {
     match copied {
-        [path] => format!("画像を作品フォルダの {path} にコピーしました"),
-        _ => format!("画像{}枚を作品フォルダの assets にコピーしました", copied.len()),
+        [path] => {
+            trf!("画像を作品フォルダの {path} にコピーしました", "The image was copied to {path} in the project folder")
+        }
+        _ => trf!(
+            "画像{}枚を作品フォルダの assets にコピーしました",
+            "Images copied to assets in the project folder: {}",
+            copied.len()
+        ),
     }
 }
 

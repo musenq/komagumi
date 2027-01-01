@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use komagumi_core::font::Fonts;
 use komagumi_core::manuscript::{Language, inside};
-use komagumi_core::starter;
+use komagumi_core::{starter, tr, trf};
 
 /// 使えるフォントの種類
 pub const FONTS: [&str; 3] = ["ttf", "otf", "ttc"];
@@ -20,16 +20,24 @@ pub fn is_image(path: &Path) -> bool {
 pub fn create(place: &Path, title: &str, language: Language) -> Result<PathBuf, String> {
     let title = title.trim();
     if title.is_empty() {
-        return Err("作品名を入力してください".into());
+        return Err(tr!("作品名を入力してください", "Enter a title").into());
     }
     // Windowsでフォルダの名前に使えない文字は、どのPCでも断る。作品をほかのPCへ移せるようにするため
     if title.ends_with('.') || title.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c)) {
-        return Err(r#"作品名に < > : " / \ | ? * や末尾の . は使用できません"#.into());
+        return Err(tr!(
+            "作品名に < > : \" / \\ | ? * や末尾の . は使用できません",
+            "A title cannot contain < > : \" / \\ | ? * or end with a dot"
+        )
+        .into());
     }
     let root = place.join(title);
     // 関係のないファイルに混ぜない
     if std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
-        return Err(format!("{} は既に使用されています。別の名前にしてください", root.display()));
+        return Err(trf!(
+            "{} は既に使用されています。別の名前にしてください",
+            "{} is already in use. Choose another name",
+            root.display()
+        ));
     }
     starter::create(&root, Some(title), language).map_err(|e| e.to_string())?;
     Ok(root)
@@ -38,7 +46,11 @@ pub fn create(place: &Path, title: &str, language: Language) -> Result<PathBuf, 
 /// 絵を作品で使えるようにし、原稿に書くパスを返す。作品フォルダの外にあれば `assets` にコピーする
 pub fn add_image(root: &Path, file: &Path) -> Result<String, String> {
     if !is_image(file) {
-        return Err(format!("{} は対応していない形式です。PNG・JPEG・WebP画像を選択してください", file.display()));
+        return Err(trf!(
+            "{} は対応していない形式です。PNG・JPEG・WebP画像を選択してください",
+            "{} is not a supported format. Choose a PNG, JPEG, or WebP image",
+            file.display()
+        ));
     }
     bring(root, file, "assets")
 }
@@ -58,13 +70,15 @@ pub fn add_font(root: &Path, file: &Path) -> Result<String, String> {
 
 /// 作品フォルダの外にあるファイルを `place` にコピーし、作品フォルダからのパスを返す
 fn bring(root: &Path, file: &Path, place: &str) -> Result<String, String> {
-    let real = |path: &Path| std::fs::canonicalize(path).map_err(|e| format!("{} を開けません: {e}", path.display()));
+    let real = |path: &Path| {
+        std::fs::canonicalize(path).map_err(|e| trf!("{} を開けません: {e}", "Cannot open {}: {e}", path.display()))
+    };
     let (home, from) = (real(root)?, real(file)?);
     if let Ok(path) = from.strip_prefix(&home) {
         return written(path);
     }
     let folder = root.join(place);
-    let failed = |e: std::io::Error| format!("{} にコピーできません: {e}", folder.display());
+    let failed = |e: std::io::Error| trf!("{} にコピーできません: {e}", "Cannot copy to {}: {e}", folder.display());
     std::fs::create_dir_all(&folder).map_err(failed)?;
     let data = std::fs::read(&from).map_err(failed)?;
     let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
@@ -90,16 +104,19 @@ fn bring(root: &Path, file: &Path, place: &str) -> Result<String, String> {
         }
         return written(&Path::new(place).join(name));
     }
-    unreachable!("番号は尽きない")
+    unreachable!("no number is left")
 }
 
 /// 原稿には、どのPCでも読める `/` 区切りで書く
 fn written(path: &Path) -> Result<String, String> {
     let parts: Option<Vec<_>> = path.iter().map(|p| p.to_str()).collect();
-    parts
-        .filter(|_| inside(path))
-        .map(|p| p.join("/"))
-        .ok_or_else(|| format!("{} は使用できないファイル名です。名前を変更してください", path.display()))
+    parts.filter(|_| inside(path)).map(|p| p.join("/")).ok_or_else(|| {
+        trf!(
+            "{} は使用できないファイル名です。名前を変更してください",
+            "{} is not a usable file name. Rename the file",
+            path.display()
+        )
+    })
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use komagumi_core::adjust::{Drag, Grip, Sheet};
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request, version};
 use komagumi_core::layout::Point;
 use komagumi_core::manuscript::{HEADER, Language, WHOLE_PAGE};
-use komagumi_core::{Page, Project};
+use komagumi_core::{Page, Project, tr};
 
 /// 動かしているもの。離して保存したあとも、読み直すまでは残す
 pub struct Moving {
@@ -28,8 +28,12 @@ impl Moving {
     }
 }
 
-pub const CHANGED: &str =
-    "操作中にAIまたは他のアプリが同じ箇所を変更したため、反映を中止しました。もう一度やり直してください";
+pub fn changed() -> &'static str {
+    tr!(
+        "操作中にAIまたは他のアプリが同じ箇所を変更したため、反映を中止しました。もう一度やり直してください",
+        "An AI or another app changed the same thing while you were working, so your change was not applied. Please try again"
+    )
+}
 
 /// 編集を保存して、新しい原稿を返す。`base` のときと同じところが変わっていたら断る。ほかの場所の変更は残る
 pub fn save(
@@ -46,7 +50,7 @@ pub fn save(
         let now = project.parse_page(number, &source).map_err(|e| e.to_string())?;
         let found = places(&now);
         if found.is_none() || found != places(base) {
-            return Err(CHANGED.into());
+            return Err(changed().into());
         }
         match apply_request(&project, number, &Request { version: version(&source), edits: edits.to_vec() }, false) {
             Ok(saved) => return project.parse_page(number, &saved).map_err(|e| e.to_string()),
@@ -55,7 +59,7 @@ pub fn save(
             Err(ApplyError::Failed(e)) => return Err(e.to_string()),
         }
     }
-    Err(CHANGED.into())
+    Err(changed().into())
 }
 
 /// コマとフキダシの、書いてある順のID
@@ -164,14 +168,17 @@ mod tests {
         let again = edit(json!({"op": "set", "target": "b1", "at": [0.4, 0.4]}));
         assert!(save((&work.0, None), 1, &saved, &[again]).is_ok());
         // 同じフキダシの位置、コマの形、フキダシそのものが変わっていたら断る
-        for changed in [
+        for edited in [
             PAGE.replacen("at = [0.5, 0.5]", "at = [0.6, 0.5]", 1),
             PAGE.replace("panels = [\"p1\", \"p2\"]", "panels = [\"p1\", \"p2\"], widths = [2, 1]"),
             PAGE.replace("id = \"b1\"", "id = \"b7\""),
         ] {
-            work.write("pages/001.toml", &changed);
-            assert_eq!(save((&work.0, None), 1, &base, std::slice::from_ref(&balloon)).err().as_deref(), Some(CHANGED));
-            assert_eq!(file(), changed);
+            work.write("pages/001.toml", &edited);
+            assert_eq!(
+                save((&work.0, None), 1, &base, std::slice::from_ref(&balloon)).err().as_deref(),
+                Some(changed())
+            );
+            assert_eq!(file(), edited);
         }
         let rows = edit(json!({"op": "set", "target": "layout", "rows": [
             {"height": 1, "panels": ["p1", "p2"], "widths": [3, 2]}]}));
@@ -190,13 +197,13 @@ mod tests {
         ];
         // 消すコマの中のセリフが直されていたら、断る
         work.write("pages/001.toml", &PAGE.replace("おはよう", "やあ"));
-        assert_eq!(save((&work.0, None), 1, &base, &gone).err().as_deref(), Some(CHANGED));
+        assert_eq!(save((&work.0, None), 1, &base, &gone).err().as_deref(), Some(changed()));
         // 別のコマのセリフなら、消してもその変更は残る
         work.write("pages/001.toml", &PAGE.replace("こんにちは", "やあ"));
         let saved = save((&work.0, None), 1, &base, &gone).unwrap();
         assert_eq!((saved.panels.len(), saved.balloons[0].text.as_str()), (1, "やあ"));
         // 同じ名前のものを、先に足されていたら断る
         let added = edit(json!({"op": "add", "balloon": {"id": "b2", "panel": "p2", "at": [0.2, 0.2], "text": "ね"}}));
-        assert_eq!(save((&work.0, None), 1, &base, &[added]).err().as_deref(), Some(CHANGED));
+        assert_eq!(save((&work.0, None), 1, &base, &[added]).err().as_deref(), Some(changed()));
     }
 }

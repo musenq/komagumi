@@ -67,15 +67,15 @@ impl Work {
             past.list = Some((Instant::now(), selected, history::list(&self.root, target)));
         }
         let (mut open, mut chosen) = (true, None);
-        let window = egui::Window::new("編集履歴").id(egui::Id::unique("past")).open(&mut open);
+        let window = egui::Window::new(tr!("編集履歴", "History")).id(egui::Id::unique("past")).open(&mut open);
         let corner = ctx.content_rect().right_top() + vec2(-16.0, 100.0);
         window.default_size([440.0, 420.0]).pivot(egui::Align2::RIGHT_TOP).default_pos(corner).show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let names = [
-                    (Show::Page, format!("{selected}ページ")),
-                    (Show::Book, "作品設定".into()),
-                    (Show::Pages, "ページ構成".into()),
-                    (Show::All, "すべて".into()),
+                    (Show::Page, trf!("{selected}ページ", "Page {selected}")),
+                    (Show::Book, tr!("作品設定", "Settings").into()),
+                    (Show::Pages, tr!("ページ構成", "Page order").into()),
+                    (Show::All, tr!("すべて", "All").into()),
                 ];
                 for (show, name) in names {
                     if ui.selectable_label(past.show == show, name).clicked() && past.show != show {
@@ -84,29 +84,35 @@ impl Work {
                     }
                 }
             });
-            ui.weak("新しい順に表示しています。過去の版へ戻しても他の履歴は消えないため、いつでも切り替えられます");
+            ui.weak(tr!(
+                "新しい順に表示しています。過去の版へ戻しても他の履歴は消えないため、いつでも切り替えられます",
+                "Newest first. Going back to an earlier version deletes nothing, so you can switch at any time"
+            ));
             ui.separator();
             let list = past.list.as_ref().map(|l| l.2.as_slice()).unwrap_or_default();
             if list.is_empty() {
-                ui.label("履歴はまだありません。編集または書き出しを行うと記録されます");
+                ui.label(tr!(
+                    "履歴はまだありません。編集または書き出しを行うと記録されます",
+                    "No history yet. It is recorded when you edit or export"
+                ));
             }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for entry in list.iter().take(MOST) {
                     ui.horizontal(|ui| {
-                        let about = "この版の状態へ戻します";
-                        let back = egui::Button::new("この版へ戻す");
+                        let about = tr!("この版の状態へ戻します", "Go back to this version");
+                        let back = egui::Button::new(tr!("この版へ戻す", "Go back"));
                         if ui.add_enabled(!entry.current, back).on_hover_text(about).clicked() {
                             chosen = Some(entry.clone());
                         }
                         let place = match entry.target.as_str() {
                             _ if past.show != Show::All => String::new(),
-                            "book" => "作品設定：".into(),
-                            "pages" => "ページ構成：".into(),
-                            n => format!("{n}ページ："),
+                            "book" => tr!("作品設定：", "Settings: ").into(),
+                            "pages" => tr!("ページ構成：", "Page order: ").into(),
+                            n => trf!("{n}ページ：", "Page {n}: "),
                         };
                         let state = match (entry.current, entry.undone) {
-                            (true, _) => "（現在）",
-                            (_, true) => "（取り消し済み）",
+                            (true, _) => tr!("（現在）", " (current)"),
+                            (_, true) => tr!("（取り消し済み）", " (undone)"),
                             _ => "",
                         };
                         let text = RichText::new(format!("{}　{place}{}{state}", entry.ago, entry.note));

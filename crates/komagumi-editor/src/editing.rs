@@ -4,7 +4,7 @@ use std::path::Path;
 
 use komagumi_core::edit::{ApplyError, Edit, Request, apply_request, version};
 use komagumi_core::manuscript::Language;
-use komagumi_core::{Error, Project};
+use komagumi_core::{Error, Project, tr};
 
 pub struct Editing {
     pub page: u32,
@@ -140,7 +140,13 @@ fn save(
             Err(ApplyError::Failed(e)) => return Err(failed(e)),
         }
     }
-    Err(Problem::Failed("他のアプリが同じページを連続して書き換えています。少し待ってから再度保存してください".into()))
+    Err(Problem::Failed(
+        tr!(
+            "他のアプリが同じページを連続して書き換えています。少し待ってから再度保存してください",
+            "Another app keeps rewriting this page. Wait a moment and save again"
+        )
+        .into(),
+    ))
 }
 
 #[cfg(test)]

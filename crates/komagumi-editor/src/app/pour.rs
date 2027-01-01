@@ -80,9 +80,9 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("pour")).show(ctx, |ui| {
             ui.set_width((screen.x - 80.0).min(1180.0));
             ui.horizontal(|ui| {
-                ui.label(RichText::new("台本流し込み").strong().size(18.0));
+                ui.label(RichText::new(tr!("台本流し込み", "Import script")).strong().size(18.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, icons::ARROW_LEFT, "セリフ一覧へ戻る").clicked() {
+                    if button(ui, icons::ARROW_LEFT, tr!("セリフ一覧へ戻る", "Back to Dialogue")).clicked() {
                         chosen = Some(Do::Back);
                     }
                 });
@@ -103,12 +103,12 @@ impl Work {
             }
             ui.horizontal(|ui| {
                 let count = plan.as_ref().map_or(0, |p| p.spots.iter().flatten().count());
-                let pour = primary(icons::CHECK_CIRCLE, &format!("{count}件のセリフを流し込む"));
-                let about = "直後であればまとめて元に戻せます";
+                let pour = primary(icons::CHECK_CIRCLE, &trf!("{count}件のセリフを流し込む", "Import lines ({count})"));
+                let about = tr!("直後であればまとめて元に戻せます", "Right afterwards you can undo it all");
                 if ui.add_enabled(count > 0 && ready, pour).on_hover_text(about).clicked() {
                     chosen = Some(Do::Pour);
                 }
-                if ui.button("キャンセル").clicked() {
+                if ui.button(tr!("キャンセル", "Cancel")).clicked() {
                     chosen = Some(Do::Back);
                 }
             });
@@ -134,22 +134,28 @@ impl Work {
     /// 行き先の一覧。人が変えられる
     fn preview_form(&self, ui: &mut egui::Ui, plan: &Plan, pour: &mut Pour, height: f32, chosen: &mut Option<Do>) {
         let lost = plan.spots.iter().enumerate().filter(|(i, s)| s.is_none() && !pour.own.contains_key(i)).count();
-        ui.label(RichText::new("割り当て先プレビュー").strong());
+        ui.label(RichText::new(tr!("割り当て先プレビュー", "Where each line goes")).strong());
         if plan.lines.is_empty() {
-            ui.weak("左側に台本を貼り付けると、各セリフの割り当て先が表示されます");
+            ui.weak(tr!(
+                "左側に台本を貼り付けると、各セリフの割り当て先が表示されます",
+                "Paste a script on the left to see where each line goes"
+            ));
         }
         if !plan.missing.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(WARNING, format!("ページが{}ページ不足しています", plan.missing.len()));
-                let about = "台本のコマ数に合わせたコマ割りで末尾にページを追加します（コマ割りは後から変更できます）";
-                if button(ui, icons::FILE_PLUS, "不足ページを追加").on_hover_text(about).clicked() {
+                ui.colored_label(WARNING, trf!("ページが{}ページ不足しています", "Pages missing: {}", plan.missing.len()));
+                let about = tr!("台本のコマ数に合わせたコマ割りで末尾にページを追加します（コマ割りは後から変更できます）", "Add pages at the end, laid out with as many panels as the script has (you can change the layout later)");
+                if button(ui, icons::FILE_PLUS, tr!("不足ページを追加", "Add missing pages")).on_hover_text(about).clicked() {
                     *chosen = Some(Do::AddPages(plan.missing.clone()));
                 }
             });
         } else if lost > 0 {
             ui.colored_label(
                 WARNING,
-                format!("割り当て先が決まっていないセリフが{lost}件あります。ページとコマを選択してください"),
+                trf!(
+                    "割り当て先が決まっていないセリフが{lost}件あります。ページとコマを選択してください",
+                    "Lines without a place: {lost}. Choose a page and a panel for them"
+                ),
             );
         }
         let homes = |page: u32| {
@@ -162,15 +168,15 @@ impl Work {
                     ui.horizontal(|ui| {
                         let out = pour.own.get(&i).is_some_and(Option::is_none);
                         let mut on = !out;
-                        if ui.checkbox(&mut on, "").on_hover_text("オフにするとこのセリフを取り込み対象から除外します").changed() {
+                        if ui.checkbox(&mut on, "").on_hover_text(tr!("オフにするとこのセリフを取り込み対象から除外します", "Turn off to leave this line out")).changed() {
                             if on { _ = pour.own.remove(&i) } else { _ = pour.own.insert(i, None) }
                         }
                         ui.add_enabled_ui(!out, |ui| {
                             let page = spot.as_ref().map(|s| s.page);
-                            let shown = page.map_or("ページ".into(), |n| format!("{n}ページ"));
+                            let shown = page.map_or(tr!("ページ", "Page").into(), |n| trf!("{n}ページ", "Page {n}"));
                             egui::ComboBox::from_id_salt("page").width(74.0).selected_text(shown).show_ui(ui, |ui| {
                                 for n in self.pages.keys() {
-                                    if ui.selectable_label(page == Some(*n), format!("{n}ページ")).clicked()
+                                    if ui.selectable_label(page == Some(*n), trf!("{n}ページ", "Page {n}")).clicked()
                                         && let Some(panel) = homes(*n).first()
                                     {
                                         let spot = Spot { page: *n, panel: (*panel).into(), balloon: None };
@@ -194,16 +200,16 @@ impl Work {
                         });
                         let shape = line.shape.and_then(|shape| shape_names().into_iter().find(|s| s.0 == shape)).map(|s| s.1);
                         let how = match spot.as_ref().map(|s| &s.balloon) {
-                            Some(Some(id)) => format!("{id} に上書き"),
-                            Some(None) => "新規追加".into(),
-                            None if out => "除外".into(),
-                            None => "割り当て先なし".into(),
+                            Some(Some(id)) => trf!("{id} に上書き", "replaces {id}"),
+                            Some(None) => tr!("新規追加", "new balloon").into(),
+                            None if out => tr!("除外", "left out").into(),
+                            None => tr!("割り当て先なし", "no place yet").into(),
                         };
                         let notes = [line.speaker.as_deref(), shape].into_iter().flatten();
                         let notes: Vec<_> = notes.chain(std::iter::once(how.as_str())).collect();
-                        ui.weak(notes.join("・"));
+                        ui.weak(notes.join(tr!("・", ", ")));
                     });
-                    let text = line.text.replace('\n', "／");
+                    let text = line.text.replace('\n', tr!("／", " / "));
                     ui.horizontal(|ui| {
                         ui.add_space(26.0);
                         ui.add(egui::Label::new(text).truncate()).on_hover_text(&line.text);
@@ -212,8 +218,8 @@ impl Work {
             }
             if !plan.skipped.is_empty() {
                 ui.separator();
-                ui.weak("ト書き等として除外された行").on_hover_text(
-                    "「」付きのセリフがある台本では、囲みのない行をト書き・場面説明とみなして除外します（※で始まる行も除外）",
+                ui.weak(tr!("ト書き等として除外された行", "Lines skipped as stage directions")).on_hover_text(
+                    tr!("「」付きのセリフがある台本では、囲みのない行をト書き・場面説明とみなして除外します（※で始まる行も除外）", "In a script that puts speech in 「」, lines without them are taken as stage directions and skipped (so are lines that start with ※)"),
                 );
                 for row in &plan.skipped {
                     ui.add(egui::Label::new(RichText::new(row).weak()).truncate());
@@ -245,29 +251,40 @@ impl Work {
         let mut ready = vec![];
         for (page, items) in &pages {
             if self.locked(*page) {
-                return Err(format!(
-                    "{page}ページは編集ロック中のため流し込めません。ロックを解除するか対象ページを変更してください"
+                return Err(trf!(
+                    "{page}ページは編集ロック中のため流し込めません。ロックを解除するか対象ページを変更してください",
+                    "Page {page} is locked. Unlock it or choose other pages"
                 ));
             }
             let placed = self.pages.get(page).filter(|s| !s.stale).and_then(|s| s.placed.as_ref());
-            let (sheet, base) =
-                placed.ok_or_else(|| format!("{page}ページの原稿を読み込めません。先にエラーを修正してください"))?;
+            let (sheet, base) = placed.ok_or_else(|| {
+                trf!(
+                    "{page}ページの原稿を読み込めません。先にエラーを修正してください",
+                    "Page {page} cannot be read. Fix its errors first"
+                )
+            })?;
             let edits =
-                sheet.pour(&project, items).map_err(|e| e.to_string())?.ok_or_else(|| moving::CHANGED.to_owned())?;
+                sheet.pour(&project, items).map_err(|e| e.to_string())?.ok_or_else(|| moving::changed().to_owned())?;
             ready.push((*page, base.clone(), edits, items.len()));
         }
         let (mut count, mut done, mut failed) = (0, vec![], None);
         for (page, base, edits, items) in ready {
             if !self.put(page, &base, edits) {
-                failed =
-                    Some(format!("{page}ページへの流し込みに失敗しました。{}", self.notice.take().unwrap_or_default()));
+                failed = Some(trf!(
+                    "{page}ページへの流し込みに失敗しました。{}",
+                    "Could not import into page {page}. {}",
+                    self.notice.take().unwrap_or_default()
+                ));
                 break;
             }
             count += items;
             done.push(page);
         }
         let first = done.first().copied();
-        self.batched(format!("セリフ{count}件を{}ページに流し込みました", done.len()), done);
+        self.batched(
+            trf!("セリフ{count}件を{}ページに流し込みました", "Lines imported: {count} (pages: {})", done.len()),
+            done,
+        );
         match failed {
             Some(e) => Err(e),
             None => {
@@ -282,11 +299,12 @@ impl Work {
 /// 台本を書く欄と、読み方。変わったら `true`
 fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, language: Language, here: u32, height: f32) -> bool {
     let mut changed = false;
-    ui.label(RichText::new("台本").strong());
+    ui.label(RichText::new(tr!("台本", "Script")).strong());
     egui::ScrollArea::vertical().id_salt("script").max_height(height - 96.0).min_scrolled_height(height - 96.0).auto_shrink(false).show(ui, |ui| {
         let id = egui::Id::unique("script");
         let example = match language {
             Language::Ja => {
+                // 訳さない：日本語の台本の例
                 "1ページ\n1コマ目\n太郎「おはよう」\n花子「おはよう！」\n2コマ目\nナレーション：その日の朝\nSE：ガラッ"
             }
             Language::En => {
@@ -294,7 +312,7 @@ fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, language: Lang
                  CAPTION: Later that day.\nSFX: CRASH"
             }
         };
-        let hint = format!("ここに台本を貼り付けてください（原則1行＝1フキダシ）\n\n{example}");
+        let hint = trf!("ここに台本を貼り付けてください（原則1行＝1フキダシ）\n\n{example}", "Paste your script here (one line = one balloon)\n\n{example}");
         let edit = egui::TextEdit::multiline(&mut pour.text)
             .id(id)
             .font(egui::FontId::proportional(15.0))
@@ -309,14 +327,26 @@ fn script_form(ui: &mut egui::Ui, ime: &mut Ime, pour: &mut Pour, language: Lang
         ime.keep_undo(ui.ctx(), id);
         changed |= edit.changed();
     });
-    let about = "セリフ内に改行を含む台本の場合にオンにします。空行で区切られたブロックを1つのフキダシとし、ブロック内の改行を保持します";
-    changed |= ui.checkbox(&mut pour.blocks, "空行区切りで1つのセリフにする").on_hover_text(about).changed();
-    let about = "オフの場合は未入力のフキダシ（「セリフ」など）のみ上書きし、不足分を新規追加します";
-    changed |= ui.checkbox(&mut pour.replace, "既存のセリフも順番に上書きする").on_hover_text(about).changed();
+    let about = tr!(
+        "セリフ内に改行を含む台本の場合にオンにします。空行で区切られたブロックを1つのフキダシとし、ブロック内の改行を保持します",
+        "Turn on if speeches in your script run over several lines. Each block between empty lines becomes one balloon, with its line breaks kept"
+    );
+    changed |= ui
+        .checkbox(&mut pour.blocks, tr!("空行区切りで1つのセリフにする", "One balloon per block"))
+        .on_hover_text(about)
+        .changed();
+    let about = tr!(
+        "オフの場合は未入力のフキダシ（「セリフ」など）のみ上書きし、不足分を新規追加します",
+        "When off, only balloons that still hold placeholder text are replaced, and new ones are added as needed"
+    );
+    changed |= ui
+        .checkbox(&mut pour.replace, tr!("既存のセリフも順番に上書きする", "Also replace existing text, in order"))
+        .on_hover_text(about)
+        .changed();
     ui.horizontal(|ui| {
-        ui.label("対象ページ");
-        let only = egui::TextEdit::singleline(&mut pour.only).desired_width(120.0).hint_text("台本の見出しに従う");
-        let about = format!("1-4 のように指定します。空欄時は台本内の「1ページ」等の見出しに従い、見出しがなければ現在の{here}ページに流し込みます");
+        ui.label(tr!("対象ページ", "Pages"));
+        let only = egui::TextEdit::singleline(&mut pour.only).desired_width(120.0).hint_text(tr!("台本の見出しに従う", "from the script"));
+        let about = trf!("1-4 のように指定します。空欄時は台本内の「1ページ」等の見出しに従い、見出しがなければ現在の{here}ページに流し込みます", "For example 1-4. Leave it empty to follow headings such as \"PAGE 1\" in the script. Without headings, the lines go to the current page ({here})");
         changed |= ui.add(only).on_hover_text(about).changed();
     });
     changed

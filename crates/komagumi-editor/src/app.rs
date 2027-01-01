@@ -60,8 +60,12 @@ const CHANGED: Color32 = Color32::from_rgb(230, 120, 0);
 /// 読む順の番号の地の色
 const NUMBER: Color32 = Color32::from_rgb(120, 60, 170);
 /// 検査結果の重さごとの、色と印と名前
-const KINDS: [(Severity, Color32, &str, &str); 2] =
-    [(Severity::Error, ERROR, icons::X_CIRCLE, "エラー"), (Severity::Warning, WARNING, icons::WARNING, "警告")];
+fn kinds() -> [(Severity, Color32, &'static str, &'static str); 2] {
+    [
+        (Severity::Error, ERROR, icons::X_CIRCLE, tr!("エラー", "Errors")),
+        (Severity::Warning, WARNING, icons::WARNING, tr!("警告", "Warnings")),
+    ]
+}
 const DONE: Color32 = Color32::from_rgb(30, 120, 60);
 
 /// 一覧の幅の、初めの値と範囲
@@ -344,10 +348,10 @@ impl App {
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                if button(ui, icons::FILE_PLUS, "新規作成…").clicked() {
+                if button(ui, icons::FILE_PLUS, tr!("新規作成…", "New...")).clicked() {
                     self.ask_new();
                 }
-                if button(ui, icons::FOLDER_OPEN, "開く…").clicked() {
+                if button(ui, icons::FOLDER_OPEN, tr!("開く…", "Open...")).clicked() {
                     open = self.ask_folder(window).or(open.take());
                 }
                 if let Some(work) = &mut self.work {
@@ -377,11 +381,21 @@ impl App {
                         ui.add_space((ui.available_height() * 0.3).max(20.0));
                         ui.label(icon(icons::FOLDER_OPEN).size(56.0).color(PICKED));
                         ui.add_space(8.0);
-                        ui.label(RichText::new("作品フォルダをここにドラッグ＆ドロップしてください").size(20.0));
+                        ui.label(
+                            RichText::new(tr!(
+                                "作品フォルダをここにドラッグ＆ドロップしてください",
+                                "Drop a project folder here"
+                            ))
+                            .size(20.0),
+                        );
                         ui.add_space(12.0);
-                        ui.label("初めての場合は新しい作品を作成してください");
+                        ui.label(tr!(
+                            "初めての場合は新しい作品を作成してください",
+                            "New here? Start by creating a project"
+                        ));
                         ui.add_space(4.0);
-                        if ui.add(primary(icons::FILE_PLUS, "新しい作品を作成")).clicked() {
+                        if ui.add(primary(icons::FILE_PLUS, tr!("新しい作品を作成", "Create a new project"))).clicked()
+                        {
                             self.ask_new();
                         }
                     });
@@ -396,14 +410,14 @@ impl App {
         let near = self.work.as_ref().and_then(|w| w.root.parent().map(Path::to_owned));
         self.making = Some(Making {
             title: String::new(),
-            language: Language::Ja,
+            language: if komagumi_core::locale::english() { Language::En } else { Language::Ja },
             place: near.unwrap_or_else(home),
             problem: None,
         });
     }
 
     fn ask_folder(&self, window: Option<&eframe::Frame>) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().set_title("作品フォルダを選択");
+        let mut dialog = rfd::FileDialog::new().set_title(tr!("作品フォルダを選択", "Choose a project folder"));
         if let Some(window) = window {
             dialog = dialog.set_parent(window);
         }
@@ -419,9 +433,9 @@ impl App {
         let (mut create, mut cancel) = (false, false);
         let shown = egui::Modal::new(egui::Id::unique("new work")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(RichText::new("新しい作品を作成").strong().size(18.0));
+            ui.label(RichText::new(tr!("新しい作品を作成", "Create a new project")).strong().size(18.0));
             ui.add_space(8.0);
-            ui.label("作品名");
+            ui.label(tr!("作品名", "Title"));
             let id = title_field();
             let field =
                 egui::TextEdit::singleline(&mut making.title).id(id).desired_width(f32::INFINITY).event_filter(FILTER);
@@ -432,18 +446,19 @@ impl App {
             self.ime.keep_undo(ctx, id);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("言語");
+                ui.label(tr!("言語", "Language"));
                 for language in Language::ALL {
                     let (name, about) = look::language(language);
                     ui.selectable_value(&mut making.language, language, name).on_hover_text(about);
                 }
             });
             ui.add_space(6.0);
-            ui.label("保存先フォルダ");
+            ui.label(tr!("保存先フォルダ", "Save in"));
             ui.horizontal(|ui| {
-                if ui.button("変更…").clicked() {
-                    let mut dialog =
-                        rfd::FileDialog::new().set_title("保存先フォルダを選択").set_directory(&making.place);
+                if ui.button(tr!("変更…", "Change...")).clicked() {
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_title(tr!("保存先フォルダを選択", "Choose where to save"))
+                        .set_directory(&making.place);
                     if let Some(window) = window {
                         dialog = dialog.set_parent(window);
                     }
@@ -453,14 +468,17 @@ impl App {
                 }
                 ui.add(egui::Label::new(making.place.display().to_string()).truncate());
             });
-            ui.weak("このフォルダ内に作品名のサブフォルダが作成されます");
+            ui.weak(tr!(
+                "このフォルダ内に作品名のサブフォルダが作成されます",
+                "A folder named after the title is created here"
+            ));
             if let Some(problem) = &making.problem {
                 ui.colored_label(ERROR, problem);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                create = ui.add(primary(icons::CHECK_CIRCLE, "作成")).clicked();
-                cancel = ui.button("キャンセル").clicked();
+                create = ui.add(primary(icons::CHECK_CIRCLE, tr!("作成", "Create"))).clicked();
+                cancel = ui.button(tr!("キャンセル", "Cancel")).clicked();
             });
         });
         if create {
@@ -988,7 +1006,7 @@ impl Work {
         let done = if state.diagnostics.iter().any(|d| d.fixes.contains(edit)) {
             fixing::apply((&self.root, self.edition), page, &state.version, edit)
         } else {
-            Err(fixing::CHANGED.into())
+            Err(fixing::changed().into())
         };
         self.notice = done.err();
         self.fixing = None;
@@ -1139,9 +1157,18 @@ impl Work {
                         ui.painter().text(badge.center(), center, "AI", font.clone(), Color32::WHITE);
                     }
                     if state.is_some_and(|s| s.unseen) {
-                        let badge = Rect::from_min_size(rect.min, vec2(36.0, 20.0));
+                        let badge = Rect::from_min_size(
+                            rect.min,
+                            vec2(if komagumi_core::locale::english() { 48.0 } else { 36.0 }, 20.0),
+                        );
                         ui.painter().rect_filled(badge, 0.0, CHANGED);
-                        ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, "変更", font, Color32::WHITE);
+                        ui.painter().text(
+                            badge.center(),
+                            egui::Align2::CENTER_CENTER,
+                            tr!("変更", "Edited"),
+                            font,
+                            Color32::WHITE,
+                        );
                     }
                     if (selected || locked) && state.is_some_and(|s| s.placed.is_some()) {
                         bolt = protect::badge(ui, number, rect, locked).then_some((number, !locked)).or(bolt);
@@ -1149,19 +1176,22 @@ impl Work {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(number.to_string()).strong());
                         let Some(state) = state else { return };
-                        for (severity, color, code, name) in KINDS {
+                        for (severity, color, code, name) in kinds() {
                             let count = state.count(severity);
                             if count == 0 {
                                 continue;
                             }
-                            let text = RichText::new(format!("{name} {count}件")).color(color);
+                            let text = RichText::new(trf!("{name} {count}件", "{name}: {count}")).color(color);
                             let label = ui.add(egui::Button::new((icon(code).size(14.0).color(color), text)).small());
                             let found = state.diagnostics.iter().filter(|d| d.severity == severity);
                             let list: Vec<_> = found
-                                .map(|d| format!("・{}　{}", d.target, d.message.lines().next().unwrap_or_default()))
+                                .map(|d| {
+                                    trf!("・{}　{}", "- {}  {}", d.target, d.message.lines().next().unwrap_or_default())
+                                })
                                 .collect();
-                            let about = format!(
+                            let about = trf!(
                                 "このページの{name}です（クリックすると検査結果へ移動します）\n{}",
+                                "{name} on this page (click to see the check results)\n{}",
                                 list.join("\n")
                             );
                             if label.on_hover_text(about).on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -1235,19 +1265,19 @@ impl Work {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let (arrow, about) = if self.folded {
-                (icons::CARET_RIGHT, "検査結果を開く")
+                (icons::CARET_RIGHT, tr!("検査結果を開く", "Show the check results"))
             } else {
-                (icons::CARET_DOWN, "検査結果をたたむ")
+                (icons::CARET_DOWN, tr!("検査結果をたたむ", "Hide the check results"))
             };
-            let name = (icon(arrow), RichText::new("検査結果").strong());
+            let name = (icon(arrow), RichText::new(tr!("検査結果", "Check")).strong());
             if ui.add(egui::Button::new(name).frame(false)).on_hover_text(about).clicked() {
                 self.folded = !self.folded;
             }
             ui.label(icon(code).color(color));
-            ui.label(format!("全ページ：エラー {errors}件、警告 {warnings}件"));
-            let about = "印刷・製本時の問題もチェックします（のど側の断ち切り、余白へのセリフはみ出し、\
-                         ページ数、モノクロ画像の解像度）";
-            if ui.checkbox(&mut self.printing, "印刷用チェックを含める").on_hover_text(about).changed() {
+            ui.label(trf!("全ページ：エラー {errors}件、警告 {warnings}件", "All pages: errors {errors}, warnings {warnings}"));
+            let about = tr!("印刷・製本時の問題もチェックします（のど側の断ち切り、余白へのセリフはみ出し、\
+                         ページ数、モノクロ画像の解像度）", "Also check for problems in print: bleed on the spine side, text in the margins, page count, and the resolution of black-and-white images");
+            if ui.checkbox(&mut self.printing, tr!("印刷用チェックを含める", "Include print checks")).on_hover_text(about).changed() {
                 self.worker.tell(Request::Printing(self.printing));
             }
         });
@@ -1258,7 +1288,7 @@ impl Work {
         let (mut clicked, mut chosen, mut record) = (None, None, false);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             // エラーを先に出す
-            for (severity, color, code, name) in KINDS {
+            for (severity, color, code, name) in kinds() {
                 for (number, state) in &self.pages {
                     for d in state.diagnostics.iter().filter(|d| d.severity == severity) {
                         let picked = self.picked.as_ref().is_some_and(|(n, t)| n == number && *t == d.target);
@@ -1267,9 +1297,10 @@ impl Work {
                             // 選ぶまでは1行にする
                             let message =
                                 if picked { &d.message } else { d.message.lines().next().unwrap_or_default() };
-                            let mut text = format!("{number}ページ {}　{}", d.target, message.trim_end());
+                            let mut text =
+                                trf!("{number}ページ {}　{}", "Page {number}, {}  {}", d.target, message.trim_end());
                             if picked {
-                                text += &format!("\n対処法：{}", d.hint);
+                                text += &trf!("\n対処法：{}", "\nFix: {}", d.hint);
                             }
                             let row = ui.add(egui::Button::selectable(picked, text).wrap());
                             if picked && std::mem::take(&mut self.show_result) {
@@ -1280,9 +1311,17 @@ impl Work {
                             }
                         });
                         if picked && d.rule == Rule::FontChanged {
-                            let about = "現在のフォントを作品の使用フォントとして記録し直します（fonts.lock）";
-                            record |=
-                                button(ui, icons::WRENCH, "現在のフォントで記録を更新").on_hover_text(about).clicked();
+                            let about = tr!(
+                                "現在のフォントを作品の使用フォントとして記録し直します（fonts.lock）",
+                                "Record the current fonts as the ones this project uses (fonts.lock)"
+                            );
+                            record |= button(
+                                ui,
+                                icons::WRENCH,
+                                tr!("現在のフォントで記録を更新", "Record the current fonts"),
+                            )
+                            .on_hover_text(about)
+                            .clicked();
                         }
                         if picked && !d.fixes.is_empty() {
                             ui.horizontal_wrapped(|ui| {
@@ -1293,7 +1332,10 @@ impl Work {
                                     let button =
                                         ui.add_enabled(able, button).on_disabled_hover_text(protect::locked_note());
                                     if button
-                                        .on_hover_text("クリックして自動修正を適用します（「元に戻す」で復元できます）")
+                                        .on_hover_text(tr!(
+                                            "クリックして自動修正を適用します（「元に戻す」で復元できます）",
+                                            "Click to apply this fix (you can undo it)"
+                                        ))
                                         .clicked()
                                     {
                                         chosen = Some((*number, fix.clone()));
@@ -1352,15 +1394,30 @@ impl Work {
         let (edition, named) = (self.edition, self.edition.is_none());
         ui.horizontal(|ui| {
             ui.label(icon(icons::CHAT_CIRCLE_TEXT).color(PICKED));
-            ui.label(RichText::new("セリフ").strong());
-            ui.label(format!("{}ページ {}", editing.page, editing.id));
+            ui.label(RichText::new(tr!("セリフ", "Text")).strong());
+            ui.label(trf!("{}ページ {}", "Page {}, {}", editing.page, editing.id));
             if named {
-                rename = tool(ui, icons::TAG, "IDを変更（AIへの指示や原稿で使われる識別名）", true).clicked();
+                rename = tool(
+                    ui,
+                    icons::TAG,
+                    tr!(
+                        "IDを変更（AIへの指示や原稿で使われる識別名）",
+                        "Change the ID (the name used in the manuscript and when talking to an AI)"
+                    ),
+                    true,
+                )
+                .clicked();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (name, about) = match edition {
-                    Some(_) => ("英語版から削除", "日本語版には残ります（「元に戻す」で復元できます）"),
-                    None => ("削除", "「元に戻す」で復元できます"),
+                    Some(_) => (
+                        tr!("英語版から削除", "Remove"),
+                        tr!(
+                            "日本語版には残ります（「元に戻す」で復元できます）",
+                            "Removes it from the English edition only (Undo brings it back)"
+                        ),
+                    ),
+                    None => (tr!("削除", "Delete"), tr!("「元に戻す」で復元できます", "Undo brings it back")),
                 };
                 remove = button(ui, icons::TRASH, name).on_hover_text(about).clicked();
             });
@@ -1394,20 +1451,40 @@ impl Work {
             None if editing.dirty() => {
                 ui.horizontal_wrapped(|ui| {
                     save |= ui
-                        .add(primary(icons::FLOPPY_DISK, "保存"))
-                        .on_hover_text("入力欄の外をクリックしても自動保存されます")
+                        .add(primary(icons::FLOPPY_DISK, tr!("保存", "Save")))
+                        .on_hover_text(tr!(
+                            "入力欄の外をクリックしても自動保存されます",
+                            "Clicking outside the text field also saves"
+                        ))
                         .clicked();
-                    undo_all = ui.button("変更を破棄").clicked();
+                    undo_all = ui.button(tr!("変更を破棄", "Discard changes")).clicked();
                 });
             }
             None if edition.is_some() && editing.text.trim().is_empty() => {
-                ui.colored_label(WARNING, "未翻訳です。英語を入力すると日本語の代わりに表示されます");
+                ui.colored_label(
+                    WARNING,
+                    tr!(
+                        "未翻訳です。英語を入力すると日本語の代わりに表示されます",
+                        "Not translated yet. Type the English to show it instead of the Japanese"
+                    ),
+                );
             }
-            None if english => _ = ui.weak("保存済み　強調: **word**"),
-            None => _ = ui.weak("保存済み　ルビ: ｜漢字《かんじ》　強調: **語句**"),
+            None if english => _ = ui.weak(tr!("保存済み　強調: **word**", "Saved.  Emphasis: **word**")),
+            None => {
+                _ = ui.weak(tr!(
+                    "保存済み　ルビ: ｜漢字《かんじ》　強調: **語句**",
+                    "Saved.  Ruby: ｜kanji《reading》  Emphasis: **words**"
+                ))
+            }
         }
         if self.closing {
-            ui.colored_label(ERROR, "未保存の変更があります。もう一度閉じると変更を破棄して終了します");
+            ui.colored_label(
+                ERROR,
+                tr!(
+                    "未保存の変更があります。もう一度閉じると変更を破棄して終了します",
+                    "You have unsaved changes. Close again to discard them and quit"
+                ),
+            );
         }
         if undo_all {
             editing.discard();
@@ -1451,16 +1528,24 @@ impl Work {
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => {
-                    "まだページがありません。左上の「ページ」ボタンから作成できます"
+                    tr!(
+                        "まだページがありません。左上の「ページ」ボタンから作成できます",
+                        "No pages yet. Create one with the \"Page\" button at the top left"
+                    )
                 }
                 Some(b) if b.pages.is_empty() => "",
-                _ => "読み込み中…",
+                _ => tr!("読み込み中…", "Loading..."),
             };
             ui.centered_and_justified(|ui| ui.label(message));
             return;
         };
         let Some(thumb) = &state.thumb else {
-            ui.centered_and_justified(|ui| ui.label("このページを読み込めません。下の検査結果を確認してください"));
+            ui.centered_and_justified(|ui| {
+                ui.label(tr!(
+                    "このページを読み込めません。下の検査結果を確認してください",
+                    "This page cannot be read. See the check results below"
+                ))
+            });
             return;
         };
         let [w, h] = state.size;
@@ -1717,12 +1802,17 @@ impl Work {
             ui.ctx().set_cursor_icon(icon(grip));
         }
         if idle && matches!(grip, Some(Grip::Border(_))) {
-            let about = "ドラッグでコマ境界を移動、クリックで傾きと間隔を調整できます";
+            let about = tr!(
+                "ドラッグでコマ境界を移動、クリックで傾きと間隔を調整できます",
+                "Drag to move this border, or click to change its slant and gutter"
+            );
             response = response.on_hover_text_at_pointer(about);
         } else if idle && matches!(grip, Some(Grip::End(..))) {
-            response = response.on_hover_text_at_pointer("ドラッグで境界を傾けられます");
+            response =
+                response.on_hover_text_at_pointer(tr!("ドラッグで境界を傾けられます", "Drag to slant the border"));
         } else if idle && matches!(grip, Some(Grip::Vertex(_, _, true))) {
-            response = response.on_hover_text_at_pointer("ドラッグで新しい頂点を追加します");
+            response =
+                response.on_hover_text_at_pointer(tr!("ドラッグで新しい頂点を追加します", "Drag to add a corner"));
         } else if let Some((page, mark)) = hovered
             .filter(|m| idle && m.target.rsplit('/').next() != id.as_deref())
             .map(|m| (self.selected, m))
@@ -1731,10 +1821,10 @@ impl Work {
             // 選んだものは右に出ているので、重ねて隠さない
             let text = match &mark.text {
                 Some(text) if text.is_empty() && english => {
-                    format!("{page}ページ {}\n（未翻訳）", mark.target)
+                    trf!("{page}ページ {}\n（未翻訳）", "Page {page}, {}\n(not translated)", mark.target)
                 }
-                Some(text) => format!("{page}ページ {}\n{text}", mark.target),
-                None => format!("{page}ページ {}", mark.target),
+                Some(text) => trf!("{page}ページ {}\n{text}", "Page {page}, {}\n{text}", mark.target),
+                None => trf!("{page}ページ {}", "Page {page}, {}", mark.target),
             };
             response = response.on_hover_text_at_pointer(text);
         }
@@ -1798,25 +1888,37 @@ fn trouble(ui: &mut egui::Ui, editing: &mut Editing) -> (bool, bool) {
     let (mut save, mut undo_all) = (false, false);
     match editing.problem.clone() {
         Some(Problem::Changed(file)) => {
-            ui.colored_label(ERROR, "編集中にAIまたは他のアプリが同じセリフを変更しました。どちらを残しますか？");
-            ui.group(|ui| ui.label(if file.is_empty() { "（空）" } else { &file }));
+            ui.colored_label(
+                ERROR,
+                tr!(
+                    "編集中にAIまたは他のアプリが同じセリフを変更しました。どちらを残しますか？",
+                    "An AI or another app changed this text while you were editing it. Which one do you want to keep?"
+                ),
+            );
+            ui.group(|ui| ui.label(if file.is_empty() { tr!("（空）", "(empty)") } else { &file }));
             ui.horizontal_wrapped(|ui| {
-                undo_all = ui.button("外部の変更を採用").clicked();
-                if ui.button("自分の編集で上書き").clicked() {
+                undo_all = ui.button(tr!("外部の変更を採用", "Keep their version")).clicked();
+                if ui.button(tr!("自分の編集で上書き", "Keep mine")).clicked() {
                     editing.insist();
                     save = true;
                 }
             });
         }
         Some(Problem::Gone) => {
-            ui.colored_label(ERROR, "編集中にこのフキダシが削除されました。必要な文章はコピーしてから破棄してください");
-            undo_all = ui.button("変更を破棄").clicked();
+            ui.colored_label(
+                ERROR,
+                tr!(
+                    "編集中にこのフキダシが削除されました。必要な文章はコピーしてから破棄してください",
+                    "This balloon was deleted while you were editing it. Copy any text you need, then discard"
+                ),
+            );
+            undo_all = ui.button(tr!("変更を破棄", "Discard changes")).clicked();
         }
         Some(Problem::Failed(reason)) => {
-            ui.colored_label(ERROR, format!("保存できません：{reason}"));
+            ui.colored_label(ERROR, trf!("保存できません：{reason}", "Cannot save: {reason}"));
             ui.horizontal_wrapped(|ui| {
-                save |= ui.button("再試行").clicked();
-                undo_all = ui.button("変更を破棄").clicked();
+                save |= ui.button(tr!("再試行", "Try again")).clicked();
+                undo_all = ui.button(tr!("変更を破棄", "Discard changes")).clicked();
             });
         }
         None => {}
@@ -3221,7 +3323,7 @@ text = "うう"
         let by_ai = file(&work, 1).replacen("at = [0.5, 0.", "at = [0.4, 0.", 1);
         work.write("pages/001.toml", &by_ai);
         s.button(end, false);
-        assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::CHANGED)));
+        assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::changed())));
         s.reread(1);
         s.drag(s.center("p1/b1"), [0.0, -40.0]);
         assert!(s.work().notice.is_none() && read(&work, 1).balloons[0].at[1] < 0.6);
@@ -3326,7 +3428,7 @@ text = "うう"
         let by_ai = file(&work, 1).replace("slant = 10", "slant = 4");
         work.write("pages/001.toml", &by_ai);
         s.send(vec![]);
-        assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::CHANGED)));
+        assert_eq!((file(&work, 1), s.work().notice.as_deref()), (by_ai, Some(moving::changed())));
         s.reread(1);
         // 押すだけで元に戻せる
         for name in ["水平・垂直に戻す", "既定の間隔（6mm）に戻す"] {

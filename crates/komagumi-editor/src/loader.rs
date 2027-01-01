@@ -15,7 +15,7 @@ use komagumi_core::lock::LOCK_FILE;
 use komagumi_core::manuscript::{BOOK_FILE, Direction, Language};
 use komagumi_core::scene::{Item, Part};
 use komagumi_core::spread::facing;
-use komagumi_core::{Diagnostic, Page, Project, Result, Scene};
+use komagumi_core::{Diagnostic, Page, Project, Result, Scene, tr};
 use komagumi_render::{Area, Cache, Options, Rendered, print, render, render_with};
 
 use crate::setting::Setting;
@@ -492,7 +492,10 @@ fn load(
             read(Some(Drawn { size: scene.size, thumb, picture, marks, sheet, page, changes }), diagnostics)
         }
         Err(e) => {
-            let hint = "画像ファイルが開けるか確認し、再度書き出してください";
+            let hint = tr!(
+                "画像ファイルが開けるか確認し、再度書き出してください",
+                "Check that the image file opens, then export again"
+            );
             diagnostics.insert(0, Diagnostic::new(Rule::ImageUnreadable, "page", e.to_string(), hint));
             read(None, diagnostics)
         }

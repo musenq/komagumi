@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use komagumi_core::manuscript::BOOK_FILE;
+use komagumi_core::{tr, trf};
 use komagumi_render::Rendered;
 
 /// `komagumi-editor [作品フォルダ]`。省略すると、今いるフォルダの作品を開く。`--version` で版を出す
@@ -35,7 +36,7 @@ fn main() -> eframe::Result {
             Some("--pick") => pick = args.next().and_then(|a| a.into_string().ok()),
             // 台本のとおりに操作して閉じる（動作の確認用）。書き方は `play.rs`
             Some("--play") => {
-                let script = args.next().ok_or("台本のファイルを書いてください".to_owned());
+                let script = args.next().ok_or(tr!("台本のファイルを書いてください", "Name a script file").to_owned());
                 let read = script.and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()));
                 match read.and_then(|script| play::Play::read(&script)) {
                     Ok(read) => play = Some(read),
@@ -78,8 +79,9 @@ fn main() -> eframe::Result {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("komagumi")
-            .set_description(format!(
-                "ウィンドウを開けませんでした。グラフィックドライバを更新してみてください。\n\n{e}"
+            .set_description(trf!(
+                "ウィンドウを開けませんでした。グラフィックドライバを更新してみてください。\n\n{e}",
+                "The window could not be opened. Try updating your graphics driver.\n\n{e}"
             ))
             .show();
     }

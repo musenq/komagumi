@@ -49,7 +49,8 @@ impl Work {
             match news.try_recv() {
                 Ok(done) => (spread.saving, spread.saved) = (None, Some(done)),
                 Err(TryRecvError::Disconnected) => {
-                    (spread.saving, spread.saved) = (None, Some(Err("途中で止まりました".into())));
+                    (spread.saving, spread.saved) =
+                        (None, Some(Err(tr!("途中で止まりました", "It stopped before it finished").into())));
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -66,37 +67,51 @@ impl Work {
         let shown = egui::Modal::new(egui::Id::unique("spread")).show(ctx, |ui| {
             ui.set_width(screen.x - 80.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("見開き一覧").strong().size(18.0));
+                ui.label(RichText::new(tr!("見開き一覧", "Spreads")).strong().size(18.0));
                 ui.add_space(8.0);
-                let sides =
-                    [(None, "作品設定に従う"), (Some(Side::Right), "右ページ開始"), (Some(Side::Left), "左ページ開始")];
+                let sides = [
+                    (None, tr!("作品設定に従う", "as in Settings")),
+                    (Some(Side::Right), tr!("右ページ開始", "on the right")),
+                    (Some(Side::Left), tr!("左ページ開始", "on the left")),
+                ];
                 let now = sides.iter().find(|s| s.0 == spread.first).map_or("", |s| s.1);
-                let menu = egui::ComboBox::from_id_salt("first").selected_text(format!("1ページ目：{now}"));
+                let menu =
+                    egui::ComboBox::from_id_salt("first").selected_text(trf!("1ページ目：{now}", "Page 1: {now}"));
                 let menu = menu.show_ui(ui, |ui| {
                     for (side, name) in sides {
                         ui.selectable_value(&mut spread.first, side, name);
                     }
                 });
-                menu.response
-                    .on_hover_text("1ページ目を見開きの左右どちらに配置するかを、このプレビュー内のみ変更します");
-                ui.label("表示ページ");
-                let only = egui::TextEdit::singleline(&mut spread.only).desired_width(110.0).hint_text("すべて");
-                ui.add(only).on_hover_text("1-4, 7 のように指定すると、該当ページのみ表示します");
+                menu.response.on_hover_text(tr!(
+                    "1ページ目を見開きの左右どちらに配置するかを、このプレビュー内のみ変更します",
+                    "Which side of the spread page 1 is on. This changes only this preview"
+                ));
+                ui.label(tr!("表示ページ", "Pages"));
+                let only =
+                    egui::TextEdit::singleline(&mut spread.only).desired_width(110.0).hint_text(tr!("すべて", "all"));
+                ui.add(only).on_hover_text(tr!(
+                    "1-4, 7 のように指定すると、該当ページのみ表示します",
+                    "For example 1-4, 7 shows only those pages"
+                ));
                 let saving = spread.saving.is_some();
-                let about = "この見開き一覧を out/overview.png として保存します";
+                let about =
+                    tr!("この見開き一覧を out/overview.png として保存します", "Save these spreads as out/overview.png");
                 let able = !saving && pages.as_ref().is_ok_and(|p| !p.is_empty());
-                let keep = egui::Button::new((icon(icons::FLOPPY_DISK), "画像として保存"));
+                let keep = egui::Button::new((icon(icons::FLOPPY_DISK), tr!("画像として保存", "Save as image")));
                 save = ui.add_enabled(able, keep).on_hover_text(about).clicked();
                 if saving {
                     ui.spinner();
                 }
-                close = button(ui, icons::X, "閉じる").clicked();
+                close = button(ui, icons::X, tr!("閉じる", "Close")).clicked();
             });
             match &spread.saved {
-                Some(Ok(path)) => _ = ui.colored_label(DONE, format!("{} に保存しました", path.display())),
-                Some(Err(e)) => _ = ui.colored_label(ERROR, format!("保存できませんでした：{e}")),
+                Some(Ok(path)) => _ = ui.colored_label(DONE, trf!("{} に保存しました", "Saved to {}", path.display())),
+                Some(Err(e)) => _ = ui.colored_label(ERROR, trf!("保存できませんでした：{e}", "Could not save: {e}")),
                 None => {
-                    _ = ui.weak("ページ全体の構成やめくりを確認できます。ページをクリックするとそのページへ移動します")
+                    _ = ui.weak(tr!(
+                        "ページ全体の構成やめくりを確認できます。ページをクリックするとそのページへ移動します",
+                        "See the flow of the whole story and its page turns. Click a page to go to it"
+                    ))
                 }
             }
             let pages = match &pages {

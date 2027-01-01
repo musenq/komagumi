@@ -52,46 +52,59 @@ impl Work {
         let place = &border.place;
         let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let usual = sheet.usual_gap(place);
-        let sides = sheet.beside(place).map(|sides| sides.map(|ids| ids.join("、")));
+        let sides = sheet.beside(place).map(|sides| sides.map(|ids| ids.join(tr!("、", ", "))));
         let (name, between) = match sides {
             // ページ全体を分ける段は、番号のほうが分かりやすい
-            _ if place.between.is_none() && place.path.is_empty() => {
-                ("段の境界", format!("{}段目と{}段目の間", place.row + 1, place.row + 2))
+            _ if place.between.is_none() && place.path.is_empty() => (
+                tr!("段の境界", "Row border"),
+                trf!("{}段目と{}段目の間", "between rows {} and {}", place.row + 1, place.row + 2),
+            ),
+            Some([one, other]) => {
+                (tr!("コマの境界", "Panel border"), trf!("{one} と {other} の間", "between {one} and {other}"))
             }
-            Some([one, other]) => ("コマの境界", format!("{one} と {other} の間")),
             None => return,
         };
         ui.horizontal(|ui| {
             ui.label(icon(icons::COLUMNS).color(PICKED));
             ui.label(RichText::new(name).strong());
-            ui.label(format!("{}ページ {between}", self.selected));
+            ui.label(trf!("{}ページ {between}", "Page {}, {between}", self.selected));
         });
         ui.add_space(6.0);
 
         let mut angle = (border.tilt / border.span).atan().to_degrees();
         let most = angle.abs().max(MAX_ANGLE);
-        let turned = ui.add(slider(&mut angle, -most..=most, 0.5, "傾き").suffix("°"));
-        if turned.on_hover_text("右に動かすと「／」、左に動かすと「＼」方向に傾きます").changed()
+        let turned = ui.add(slider(&mut angle, -most..=most, 0.5, tr!("傾き", "Slant")).suffix("°"));
+        if turned
+            .on_hover_text(tr!(
+                "右に動かすと「／」、左に動かすと「＼」方向に傾きます",
+                "Move right to slant like /, left to slant like \\"
+            ))
+            .changed()
         {
             let tilt = angle.to_radians().tan() * border.span;
             self.change_border(|sheet| sheet.tilt_border(place, tilt));
         }
         let mut gap = border.gap;
-        let spaced = ui.add(slider(&mut gap, 0.0..=border.gap.max(MAX_GAP), 0.5, "間隔").suffix("mm"));
-        if spaced.on_hover_text("0mm にするとコマどうしが接します").changed() {
+        let spaced = ui.add(slider(&mut gap, 0.0..=border.gap.max(MAX_GAP), 0.5, tr!("間隔", "Gutter")).suffix("mm"));
+        if spaced.on_hover_text(tr!("0mm にするとコマどうしが接します", "At 0 mm the panels touch")).changed()
+        {
             self.change_border(|sheet| sheet.space_border(place, gap));
         }
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
-            if border.tilt != 0.0 && ui.button("水平・垂直に戻す").clicked() {
+            if border.tilt != 0.0 && ui.button(tr!("水平・垂直に戻す", "Straighten")).clicked() {
                 act = Some(Act::Straighten(place.clone()));
             }
-            if (border.gap - usual).abs() > 0.05 && ui.button(format!("既定の間隔（{usual}mm）に戻す")).clicked()
+            if (border.gap - usual).abs() > 0.05
+                && ui.button(trf!("既定の間隔（{usual}mm）に戻す", "Reset to the default ({usual} mm)")).clicked()
             {
                 act = Some(Act::UsualGap(place.clone()));
             }
         });
-        ui.weak("ページ上で境界線をドラッグすると位置を移動でき、端のハンドルをドラッグすると傾けられます");
+        ui.weak(tr!(
+            "ページ上で境界線をドラッグすると位置を移動でき、端のハンドルをドラッグすると傾けられます",
+            "Drag the border on the page to move it, or drag a handle at its end to slant it"
+        ));
         self.settle_preview(ui);
         if let Some(act) = act {
             self.act(ui.ctx(), act);

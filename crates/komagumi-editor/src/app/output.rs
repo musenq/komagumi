@@ -22,29 +22,79 @@ enum Form {
     Image(Format),
 }
 
-const KINDS: [(Form, &str, &str); 7] = [
-    (Form::Pdf, "PDF", "全ページを1冊のPDFにまとめます"),
-    (Form::Epub, "電子書籍（EPUB）", "電子書籍ストア向けの固定レイアウトEPUBです（作者・表紙・目次付き）"),
-    (Form::Image(Format::Png), "PNG", "1ページごとの可逆圧縮画像です（劣化なし）"),
-    (Form::Image(Format::Jpeg), "JPEG", "1ページごとの画像です（カラー作品のファイルサイズを抑えられます）"),
-    (Form::Image(Format::Webp), "WebP", "1ページごとの可逆圧縮画像です（PNGより軽量）"),
-    (
-        Form::Image(Format::Psd),
-        "PSD（レイヤー分け）",
-        "画像・枠線・フキダシ・文字を別レイヤーで書き出します。CLIP STUDIO PAINT等での仕上げ加筆向け（文字はラスタライズされます）",
-    ),
-    (Form::Image(Format::PsdFlat), "PSD（レイヤー統合）", "全レイヤーを1枚に統合したPSDです（印刷所入稿向け）"),
-];
+fn kinds() -> [(Form, &'static str, &'static str); 7] {
+    [
+        (Form::Pdf, "PDF", tr!("全ページを1冊のPDFにまとめます", "All pages in one PDF")),
+        (
+            Form::Epub,
+            tr!("電子書籍（EPUB）", "E-book (EPUB)"),
+            tr!(
+                "電子書籍ストア向けの固定レイアウトEPUBです（作者・表紙・目次付き）",
+                "Fixed-layout EPUB for e-book stores, with authors, cover, and table of contents"
+            ),
+        ),
+        (
+            Form::Image(Format::Png),
+            "PNG",
+            tr!("1ページごとの可逆圧縮画像です（劣化なし）", "One lossless image per page"),
+        ),
+        (
+            Form::Image(Format::Jpeg),
+            "JPEG",
+            tr!(
+                "1ページごとの画像です（カラー作品のファイルサイズを抑えられます）",
+                "One image per page (smaller files for color work)"
+            ),
+        ),
+        (
+            Form::Image(Format::Webp),
+            "WebP",
+            tr!("1ページごとの可逆圧縮画像です（PNGより軽量）", "One lossless image per page (smaller than PNG)"),
+        ),
+        (
+            Form::Image(Format::Psd),
+            tr!("PSD（レイヤー分け）", "PSD (layered)"),
+            tr!(
+                "画像・枠線・フキダシ・文字を別レイヤーで書き出します。CLIP STUDIO PAINT等での仕上げ加筆向け（文字はラスタライズされます）",
+                "Images, borders, balloons, and text on separate layers, for finishing in CLIP STUDIO PAINT and similar apps (text is rasterized)"
+            ),
+        ),
+        (
+            Form::Image(Format::PsdFlat),
+            tr!("PSD（レイヤー統合）", "PSD (flattened)"),
+            tr!(
+                "全レイヤーを1枚に統合したPSDです（印刷所入稿向け）",
+                "A single flattened layer, for sending to a printer"
+            ),
+        ),
+    ]
+}
 
-const SIZES: [(f32, &str); 4] =
-    [(150.0, "150（画面閲覧用）"), (300.0, "300"), (350.0, "350（カラー印刷用）"), (600.0, "600（モノクロ印刷用）")];
+fn sizes() -> [(f32, &'static str); 4] {
+    [
+        (150.0, tr!("150（画面閲覧用）", "150 (screen)")),
+        (300.0, "300"),
+        (350.0, tr!("350（カラー印刷用）", "350 (color print)")),
+        (600.0, tr!("600（モノクロ印刷用）", "600 (black-and-white print)")),
+    ]
+}
 
 /// 電子書籍の、ページの絵の高さ（px）
-const HEIGHTS: [(u32, &str); 3] =
-    [(1600, "1600（軽量・BOOK☆WALKER推奨）"), (EPUB_HEIGHT, "2560（標準）"), (3200, "3200（高精細）")];
+fn heights() -> [(u32, &'static str); 3] {
+    [
+        (1600, tr!("1600（軽量・BOOK☆WALKER推奨）", "1600 (light, recommended by BOOK WALKER)")),
+        (EPUB_HEIGHT, tr!("2560（標準）", "2560 (standard)")),
+        (3200, tr!("3200（高精細）", "3200 (high resolution)")),
+    ]
+}
 
-const TONES: [(Tone, &str); 3] =
-    [(Tone::Full, "カラーのまま"), (Tone::Gray, "グレースケール"), (Tone::Bw, "モノクロ2値（網点化）")];
+fn all_tones() -> [(Tone, &'static str); 3] {
+    [
+        (Tone::Full, tr!("カラーのまま", "Full color")),
+        (Tone::Gray, tr!("グレースケール", "Grayscale")),
+        (Tone::Bw, tr!("モノクロ2値（網点化）", "Black and white (halftone)")),
+    ]
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Which {
@@ -74,19 +124,22 @@ pub(super) fn pages_in(text: &str, all: &[u32]) -> Result<Vec<u32>, String> {
     for part in plain.split(',').filter(|p| !p.is_empty()) {
         let (from, to) = part.split_once('-').unwrap_or((part, part));
         let (Ok(from), Ok(to)) = (from.parse::<u32>(), to.parse::<u32>()) else {
-            return Err(format!("「{part}」を解釈できません。1-3, 5 の形式で入力してください"));
+            return Err(trf!(
+                "「{part}」を解釈できません。1-3, 5 の形式で入力してください",
+                "Cannot read \"{part}\". Write page numbers like 1-3, 5"
+            ));
         };
         let (from, to) = (from.min(to), from.max(to));
         let before = pages.len();
         pages.extend(all.iter().filter(|n| (from..=to).contains(*n)));
         if pages.len() == before {
-            return Err(format!("{part}ページは存在しません"));
+            return Err(trf!("{part}ページは存在しません", "No such page: {part}"));
         }
     }
     pages.sort_unstable();
     pages.dedup();
     if pages.is_empty() {
-        Err("ページ番号を 1-3, 5 の形式で入力してください".into())
+        Err(tr!("ページ番号を 1-3, 5 の形式で入力してください", "Write page numbers like 1-3, 5").into())
     } else {
         Ok(pages)
     }
@@ -135,18 +188,19 @@ impl Default for Choice {
 
 impl Choice {
     /// この形式で選べる色
-    fn tones(&self) -> &'static [(Tone, &'static str)] {
-        match self.form {
-            Form::Image(Format::Png | Format::PsdFlat) => &TONES,
-            Form::Image(Format::Jpeg | Format::Webp) => &TONES[..2],
-            _ => &TONES[..1],
-        }
+    fn tones(&self) -> Vec<(Tone, &'static str)> {
+        let count = match self.form {
+            Form::Image(Format::Png | Format::PsdFlat) => 3,
+            Form::Image(Format::Jpeg | Format::Webp) => 2,
+            _ => 1,
+        };
+        all_tones().into_iter().take(count).collect()
     }
 
     /// 形式、細かさ、印刷用のものを、自分で決める
     fn details(&mut self, ui: &mut egui::Ui) {
-        ui.label("形式");
-        for (form, name, about) in KINDS {
+        ui.label(tr!("形式", "Format"));
+        for (form, name, about) in kinds() {
             if ui.radio(self.form == form, name).on_hover_text(about).clicked() && self.form != form {
                 self.form = form;
                 // 続きを描くためのものと、印刷所に出すものは、初めから細かくする
@@ -155,15 +209,15 @@ impl Choice {
                 }
             }
         }
-        let about = KINDS.iter().find(|k| k.0 == self.form).map_or("", |k| k.2);
+        let about = kinds().iter().find(|k| k.0 == self.form).map_or("", |k| k.2);
         ui.weak(about);
         ui.add_space(6.0);
         if self.form == Form::Epub {
             ui.horizontal(|ui| {
-                ui.label("画像の高さ（px）");
-                let name = HEIGHTS.iter().find(|s| s.0 == self.height).map_or("カスタム", |s| s.1);
+                ui.label(tr!("画像の高さ（px）", "Image height (px)"));
+                let name = heights().iter().find(|s| s.0 == self.height).map_or(tr!("カスタム", "Custom"), |s| s.1);
                 egui::ComboBox::from_id_salt("height").selected_text(name).show_ui(ui, |ui| {
-                    for (height, name) in HEIGHTS {
+                    for (height, name) in heights() {
                         ui.selectable_value(&mut self.height, height, name);
                     }
                 });
@@ -171,59 +225,77 @@ impl Choice {
         }
         if let Form::Image(_) = self.form {
             ui.horizontal(|ui| {
-                ui.label("解像度（dpi）");
-                let name = SIZES.iter().find(|s| s.0 == self.dpi).map_or("カスタム", |s| s.1);
+                ui.label(tr!("解像度（dpi）", "Resolution (dpi)"));
+                let name = sizes().iter().find(|s| s.0 == self.dpi).map_or(tr!("カスタム", "Custom"), |s| s.1);
                 egui::ComboBox::from_id_salt("dpi").selected_text(name).show_ui(ui, |ui| {
-                    for (dpi, name) in SIZES {
+                    for (dpi, name) in sizes() {
                         ui.selectable_value(&mut self.dpi, dpi, name);
                     }
                 });
                 let dpi = egui::DragValue::new(&mut self.dpi).range(DPI).speed(1.0).max_decimals(0);
-                ui.add(dpi.update_while_editing(false))
-                    .on_hover_text("左右にドラッグするか、クリックして数値を入力します");
+                ui.add(dpi.update_while_editing(false)).on_hover_text(tr!(
+                    "左右にドラッグするか、クリックして数値を入力します",
+                    "Drag left or right, or click to type a number"
+                ));
             });
         } else {
             let about = if self.form == Form::Epub {
-                "ページ画像をPNGで埋め込みます（ファイルサイズが増えます）。Kindle向けはJPEG専用のためオフにしてください"
+                tr!(
+                    "ページ画像をPNGで埋め込みます（ファイルサイズが増えます）。Kindle向けはJPEG専用のためオフにしてください",
+                    "Embed the pages as PNG (larger file). Turn this off for Kindle, which only takes JPEG"
+                )
             } else {
-                "すべての画像を無劣化で埋め込みます（オフの場合はカラー画像を高画質JPEGで圧縮します）"
+                tr!(
+                    "すべての画像を無劣化で埋め込みます（オフの場合はカラー画像を高画質JPEGで圧縮します）",
+                    "Embed every image without loss (when off, color images are saved as high-quality JPEG)"
+                )
             };
-            ui.checkbox(&mut self.lossless, "画像を無劣化で埋め込む").on_hover_text(about);
+            ui.checkbox(&mut self.lossless, tr!("画像を無劣化で埋め込む", "Embed images without loss"))
+                .on_hover_text(about);
         }
         let tones = self.tones();
         if tones.len() > 1 {
             ui.horizontal(|ui| {
-                ui.label("カラーモード");
+                ui.label(tr!("カラーモード", "Color"));
                 let name = tones.iter().find(|t| t.0 == self.tone).unwrap_or(&tones[0]).1;
                 egui::ComboBox::from_id_salt("tone").selected_text(name).show_ui(ui, |ui| {
-                    for (tone, name) in tones {
+                    for (tone, name) in &tones {
                         ui.selectable_value(&mut self.tone, *tone, *name);
                     }
                 });
             });
-            if self.tone == Tone::Bw && tones.len() == TONES.len() && self.dpi < 600.0 {
-                ui.colored_label(WARNING, "モノクロ2値では解像度 600dpi 以上を推奨します（低いと線や網点が荒れます）");
+            if self.tone == Tone::Bw && tones.len() == all_tones().len() && self.dpi < 600.0 {
+                ui.colored_label(
+                    WARNING,
+                    tr!(
+                        "モノクロ2値では解像度 600dpi 以上を推奨します（低いと線や網点が荒れます）",
+                        "Use 600 dpi or more for black and white (below that, lines and dots look rough)"
+                    ),
+                );
             }
         }
         if self.form == Form::Epub {
-            ui.weak("作者・表紙は「作品設定」、目次の話タイトルは各ページの個別設定から指定します");
+            ui.weak(tr!(
+                "作者・表紙は「作品設定」、目次の話タイトルは各ページの個別設定から指定します",
+                "Set the authors and cover in Settings, and the chapter titles for the table of contents on each page"
+            ));
             return;
         }
         ui.horizontal(|ui| {
             // トンボは塗り足しの外に付くので、塗り足しも必ず入る
             let mut bleed = self.bleed || self.marks;
-            let about = "印刷入稿向けに、仕上がりサイズより外側の塗り足し領域まで書き出します";
+            let about = tr!("印刷入稿向けに、仕上がりサイズより外側の塗り足し領域まで書き出します", "For print: include the bleed area outside the trim");
             if ui
-                .add_enabled(!self.marks, egui::Checkbox::new(&mut bleed, "塗り足しを含める"))
+                .add_enabled(!self.marks, egui::Checkbox::new(&mut bleed, tr!("塗り足しを含める", "Include bleed")))
                 .on_hover_text(about)
                 .changed()
             {
                 self.bleed = bleed;
             }
-            ui.checkbox(&mut self.marks, "トンボ")
-                .on_hover_text("断裁位置の目印を付けます（不要な印刷所も多く、Amazon KDPでは付与不可です）");
-            ui.checkbox(&mut self.numbers, "隠しノンブル").on_hover_text(
-                "ページ番号が非表示のページののど側に小さな番号を入れます。出力ファイル名もノンブル基準になります",
+            ui.checkbox(&mut self.marks, tr!("トンボ", "Crop marks"))
+                .on_hover_text(tr!("断裁位置の目印を付けます（不要な印刷所も多く、Amazon KDPでは付与不可です）", "Mark where to trim (many printers don't need this, and Amazon KDP does not accept it)"));
+            ui.checkbox(&mut self.numbers, tr!("隠しノンブル", "Hidden page numbers")).on_hover_text(
+                tr!("ページ番号が非表示のページののど側に小さな番号を入れます。出力ファイル名もノンブル基準になります", "Put a small number on the spine side of pages that show none. Files are also named after the page numbers"),
             );
         });
     }
@@ -256,7 +328,7 @@ impl From<Exported> for Finished {
         let complete = done.complete();
         let notes = done.pages.iter().flat_map(|p| {
             let found = p.diagnostics.iter().filter(|d| d.rule == Rule::LowResolution || d.rule.print_only());
-            found.map(|d| format!("{}ページ {}　{}", p.page, d.target, d.message))
+            found.map(|d| trf!("{}ページ {}　{}", "Page {}, {}  {}", p.page, d.target, d.message))
         });
         // 1冊全体のことを先に見せる
         Self { complete, notes: done.notes.iter().cloned().chain(notes).collect(), files: done.files }
@@ -335,7 +407,9 @@ impl Work {
                 }
                 Err(TryRecvError::Empty) => return,
                 Ok(News::End(end)) => end,
-                Err(TryRecvError::Disconnected) => Err("書き出しが途中で止まりました".into()),
+                Err(TryRecvError::Disconnected) => {
+                    Err(tr!("書き出しが途中で止まりました", "The export stopped before it finished").into())
+                }
             };
             self.exporting = Some(match end {
                 Ok(None) => Progress::Choosing,
@@ -354,18 +428,26 @@ impl Work {
         let (mut start, mut close) = (false, false);
         let shown = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
             ui.set_width(460.0);
-            let name = if self.edition.is_some() { "英語版を書き出す" } else { "作品を書き出す" };
+            let name = if self.edition.is_some() {
+                tr!("英語版を書き出す", "Export the English edition")
+            } else {
+                tr!("作品を書き出す", "Export the project")
+            };
             ui.label(RichText::new(name).strong().size(18.0));
             ui.add_space(8.0);
             match &self.exporting {
                 Some(Progress::Working { done, total, stop, .. }) => {
                     ui.add(
                         egui::ProgressBar::new(*done as f32 / (*total).max(1) as f32)
-                            .text(format!("{total}ページのうち {done}ページ")),
+                            .text(trf!("{total}ページのうち {done}ページ", "Page {done} of {total}")),
                     );
                     ui.add_space(8.0);
                     let stopping = stop.load(Ordering::Relaxed);
-                    let name = if stopping { "現在のページの完了を待っています…" } else { "中止" };
+                    let name = if stopping {
+                        tr!("現在のページの完了を待っています…", "Finishing the current page...")
+                    } else {
+                        tr!("中止", "Stop")
+                    };
                     if ui.add_enabled(!stopping, egui::Button::new(name)).clicked() {
                         stop.store(true, Ordering::Relaxed);
                     }
@@ -386,10 +468,10 @@ impl Work {
         let selected = self.selected;
         let c = &mut self.choice;
         ui.horizontal(|ui| {
-            ui.label("提出先");
-            let name = c.recipient.map_or("カスタム（手動設定）", Recipient::label);
+            ui.label(tr!("提出先", "Send to"));
+            let name = c.recipient.map_or(tr!("カスタム（手動設定）", "Custom (set by hand)"), Recipient::label);
             egui::ComboBox::from_id_salt("recipient").width(240.0).selected_text(name).show_ui(ui, |ui| {
-                ui.selectable_value(&mut c.recipient, None, "カスタム（手動設定）");
+                ui.selectable_value(&mut c.recipient, None, tr!("カスタム（手動設定）", "Custom (set by hand)"));
                 for to in Recipient::ALL {
                     ui.selectable_value(&mut c.recipient, Some(to), to.label());
                 }
@@ -398,20 +480,27 @@ impl Work {
         match c.recipient {
             Some(to) => {
                 ui.weak(to.about());
-                ui.weak("入稿規定は印刷所ごとに異なります。要件が違う場合は「カスタム」から個別に設定してください");
+                ui.weak(tr!(
+                    "入稿規定は印刷所ごとに異なります。要件が違う場合は「カスタム」から個別に設定してください",
+                    "Every printer has its own rules. If yours differ, choose Custom and set each item"
+                ));
             }
             None => c.details(ui),
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("対象ページ");
-            ui.radio_value(&mut c.which, Which::All, "すべて");
-            ui.radio_value(&mut c.which, Which::This, format!("現在のページ（{selected}ページ）"));
-            ui.radio_value(&mut c.which, Which::Some, "範囲を指定");
+            ui.label(tr!("対象ページ", "Pages"));
+            ui.radio_value(&mut c.which, Which::All, tr!("すべて", "All"));
+            ui.radio_value(
+                &mut c.which,
+                Which::This,
+                trf!("現在のページ（{selected}ページ）", "This page ({selected})"),
+            );
+            ui.radio_value(&mut c.which, Which::Some, tr!("範囲を指定", "Range"));
         });
         if c.which == Which::Some {
             ui.horizontal(|ui| {
-                ui.label("ページ範囲");
+                ui.label(tr!("ページ範囲", "Page range"));
                 let id = egui::Id::unique("pages to export");
                 ui.add(egui::TextEdit::singleline(&mut c.some).id(id).desired_width(160.0).hint_text("1-3, 5"));
             });
@@ -419,10 +508,12 @@ impl Work {
         ui.add_space(6.0);
         let (how, pages) = self.export();
         ui.horizontal(|ui| {
-            ui.label("出力先フォルダ");
-            if ui.button("変更…").clicked() {
+            ui.label(tr!("出力先フォルダ", "Save in"));
+            if ui.button(tr!("変更…", "Change...")).clicked() {
                 let near = if how.folder.is_dir() { &how.folder } else { &self.root };
-                let mut dialog = rfd::FileDialog::new().set_title("出力先フォルダを選択").set_directory(near);
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(tr!("出力先フォルダを選択", "Choose where to save"))
+                    .set_directory(near);
                 if let Some(window) = window {
                     dialog = dialog.set_parent(window);
                 }
@@ -440,13 +531,19 @@ impl Work {
         let setup = setting.map_or_else(PageSetup::default, |s| s.book.page.clone());
         let old: Vec<_> = export::files(&setup, &how, &pages).into_iter().filter(|f| f.exists()).collect();
         if let Some(first) = old.first().and_then(|f| f.file_name()) {
-            let rest = if old.len() > 1 { format!(" など{}件", old.len()) } else { String::new() };
-            ui.colored_label(WARNING, format!("既存の {}{rest} を上書きします", first.to_string_lossy()));
+            let rest =
+                if old.len() > 1 { trf!(" など{}件", " and others (files: {})", old.len()) } else { String::new() };
+            ui.colored_label(
+                WARNING,
+                trf!("既存の {}{rest} を上書きします", "Overwrites the existing {}{rest}", first.to_string_lossy()),
+            );
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let start = ui.add_enabled(!pages.is_empty(), look::primary(look::icons::EXPORT, "書き出し")).clicked();
-            (start, ui.button("キャンセル").clicked())
+            let start = ui
+                .add_enabled(!pages.is_empty(), look::primary(look::icons::EXPORT, tr!("書き出し", "Export")))
+                .clicked();
+            (start, ui.button(tr!("キャンセル", "Cancel")).clicked())
         })
         .inner
     }
@@ -455,19 +552,25 @@ impl Work {
     fn finished(&self, ui: &mut egui::Ui, done: &Result<Finished, String>) -> bool {
         match done {
             Err(e) => {
-                ui.colored_label(ERROR, format!("書き出せませんでした：{e}"));
-                ui.weak("出力先ファイルを他のアプリで開いている場合は、閉じてからやり直してください");
+                ui.colored_label(ERROR, trf!("書き出せませんでした：{e}", "Export failed: {e}"));
+                ui.weak(tr!(
+                    "出力先ファイルを他のアプリで開いている場合は、閉じてからやり直してください",
+                    "If the file is open in another app, close it and try again"
+                ));
             }
             Ok(done) => {
                 let name = |f: &PathBuf| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 match &done.files[..] {
-                    [one] => ui.label(format!("{} を書き出しました", name(one))),
-                    files => ui.label(format!("{}件の画像を書き出しました", files.len())),
+                    [one] => ui.label(trf!("{} を書き出しました", "Exported {}", name(one))),
+                    files => ui.label(trf!("{}件の画像を書き出しました", "Images exported: {}", files.len())),
                 };
                 if !done.complete {
                     ui.colored_label(
                         ERROR,
-                        "読み込めない画像があり、欠けた状態で書き出しました。下の検査結果を確認してください",
+                        tr!(
+                            "読み込めない画像があり、欠けた状態で書き出しました。下の検査結果を確認してください",
+                            "Some images could not be read and are missing from the export. See the check results below"
+                        ),
                     );
                 }
                 egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
@@ -478,12 +581,12 @@ impl Work {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let folder = done.as_ref().ok().and_then(|d| d.files.first()?.parent());
-            if let Some(folder) =
-                folder.filter(|_| look::button(ui, look::icons::FOLDER_OPEN, "フォルダを開く").clicked())
+            if let Some(folder) = folder
+                .filter(|_| look::button(ui, look::icons::FOLDER_OPEN, tr!("フォルダを開く", "Open folder")).clicked())
             {
                 open_folder(folder);
             }
-            ui.button("閉じる").clicked()
+            ui.button(tr!("閉じる", "Close")).clicked()
         })
         .inner
     }

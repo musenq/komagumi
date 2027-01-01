@@ -19,6 +19,7 @@ use skrifa::{FontRef, MetadataProvider};
 pub const PICKED: Color32 = Color32::from_rgb(40, 110, 220);
 
 /// 画面の文字に使う書体。漢字が中国語の字形になるのを防ぐため、日本語の書体を先に指定する
+// 訳さない：ファイル名
 const FONTS: &[&str] = &[
     r"C:\Windows\Fonts\YuGothM.ttc",
     r"C:\Windows\Fonts\meiryo.ttc",

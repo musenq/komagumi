@@ -5,10 +5,15 @@ use std::path::Path;
 use komagumi_core::edit::{ApplyError, Request, version};
 use komagumi_core::edit_book::{BookEdit, apply_book_request};
 use komagumi_core::manuscript::{BOOK_FILE, Book, Language, parse_book};
+use komagumi_core::{tr, trf};
 use serde_json::{Map, Value};
 
-pub const CHANGED: &str =
-    "AIまたは他のアプリが同じ設定を先に変更しました。最新の値を表示していますので、確認してから再度変更してください";
+pub fn changed() -> &'static str {
+    tr!(
+        "AIまたは他のアプリが同じ設定を先に変更しました。最新の値を表示していますので、確認してから再度変更してください",
+        "An AI or another app changed this setting first. The latest value is shown now. Check it, then change it again"
+    )
+}
 
 /// 読んだ設定と、ファイルに書いてあるとおりの値
 pub struct Setting {
@@ -122,20 +127,23 @@ pub fn save(root: &Path, change: &Change) -> Result<Setting, String> {
         let edit = match change {
             Change::Set { target, path, was, value } => {
                 if now.value(target, path) != *was {
-                    return Err(CHANGED.into());
+                    return Err(changed().into());
                 }
                 let values = [now.with(target, path, value.clone())].into_iter().collect();
                 BookEdit::Set { target: target.clone(), values }
             }
             Change::AddStyle { name, values } => {
                 if now.book.styles.contains_key(name) {
-                    return Err(format!("「{name}」は既に存在します。別の名前にしてください"));
+                    return Err(trf!(
+                        "「{name}」は既に存在します。別の名前にしてください",
+                        "\"{name}\" already exists. Choose another name"
+                    ));
                 }
                 BookEdit::Set { target: style_target(name, None), values: values.clone() }
             }
             Change::Remove { target, was } => {
                 if now.table(target) != was {
-                    return Err(CHANGED.into());
+                    return Err(changed().into());
                 }
                 BookEdit::Remove { target: target.clone() }
             }
@@ -152,7 +160,7 @@ pub fn save(root: &Path, change: &Change) -> Result<Setting, String> {
             Err(ApplyError::Failed(e)) => return Err(e.to_string()),
         }
     }
-    Err(CHANGED.into())
+    Err(changed().into())
 }
 
 #[cfg(test)]
@@ -189,7 +197,7 @@ mod tests {
         work.write(BOOK_FILE, &file().replace("size = 40", "size = 44"));
         set("styles.sfx", "outline", Value::Null, json!(0.8)).unwrap();
         assert!(file().contains("size = 44") && file().contains("outline = 0.8"));
-        assert_eq!(set("styles.sfx", "size", json!(40), json!(30)).err().unwrap(), CHANGED);
+        assert_eq!(set("styles.sfx", "size", json!(40), json!(30)).err().unwrap(), changed());
         // 読めなくなる値は断る
         let before = file();
         assert!(set("page", "margin.top", json!(20), json!(900)).is_err());
@@ -208,7 +216,7 @@ mod tests {
         assert!(add("大声").err().unwrap().contains("既に存在します"));
         assert!(add("normal").is_err());
         let remove = |was: Value| save(&work.0, &Change::Remove { target: "styles.大声".into(), was });
-        assert_eq!(remove(json!({})).err().unwrap(), CHANGED);
+        assert_eq!(remove(json!({})).err().unwrap(), changed());
         assert!(!remove(now.table("styles.大声").clone()).unwrap().book.styles.contains_key("大声"));
     }
 }

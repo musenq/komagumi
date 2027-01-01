@@ -3,23 +3,16 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// 英語化を終えたファイル。終えたら足す。ここにあるファイルに、日本語だけの文が増えると失敗する
-const FINISHED: [&str; 5] = [
-    "komagumi-editor/src/app/edition.rs",
-    "komagumi-editor/src/app/pages.rs",
-    "komagumi-editor/src/app/protect.rs",
-    "komagumi-editor/src/app/tools.rs",
-    "komagumi-editor/src/look.rs",
-];
-
-/// 日本語のままでよい文字列
-const KEPT: [&str; 1] = ["/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"];
+/// 英語化を終えたファイルかフォルダ。終えたら足す。ここにあるファイルに、日本語だけの文が増えると失敗する
+const FINISHED: [&str; 1] = ["komagumi-editor/src/"];
 
 struct Text {
     line: usize,
     body: String,
     /// `tr!` か `trf!` の、何番目の文か
     spoken: Option<usize>,
+    /// 日本語のままにすると決めた文
+    kept: bool,
 }
 
 fn japanese(text: &str) -> bool {
@@ -28,7 +21,7 @@ fn japanese(text: &str) -> bool {
 
 /// コメントとテストを除いた文字列
 fn texts(source: &str) -> Vec<Text> {
-    let end = source.find("#[cfg(test)]\nmod ").unwrap_or(source.len());
+    let end = source.find("#[cfg(test)]\nmod tests").unwrap_or(source.len());
     let code = &source[..end];
     let (mut at, mut found) = (0, Vec::<Text>::new());
     // 直前の文字列の終わりと、`tr!` の中で何番目か
@@ -37,6 +30,11 @@ fn texts(source: &str) -> Vec<Text> {
         let rest = &code[at..];
         if rest.starts_with("//") {
             at += rest.find('\n').unwrap_or(rest.len());
+        } else if let Some(raw) = rest.strip_prefix("r#\"") {
+            let length = raw.find("\"#").expect("文字列が閉じていない");
+            let line = code[..at].matches('\n').count() + 1;
+            found.push(Text { line, body: raw[..length].to_owned(), spoken: None, kept: kept(&code[..at]) });
+            at += length + 5;
         } else if c == '\'' {
             // 文字リテラルは読み飛ばす。ライフタイムなら、印だけを飛ばす
             let mut inner = rest.chars().skip(1);
@@ -64,6 +62,7 @@ fn texts(source: &str) -> Vec<Text> {
                 line: code[..at].matches('\n').count() + 1,
                 body: code[at + 1..close].to_owned(),
                 spoken,
+                kept: kept(&code[..at]),
             });
             at = close + 1;
             last = (at, spoken);
@@ -74,10 +73,17 @@ fn texts(source: &str) -> Vec<Text> {
     found
 }
 
-/// 埋め込む値の名前。`{name:.1}` なら `name`
-fn values(text: &str) -> BTreeSet<&str> {
-    let plain = text.split("{{").flat_map(|t| t.split("}}"));
-    plain.flat_map(|t| t.split('{').skip(1)).filter_map(|t| t.split(['}', ':']).next()).collect()
+/// 埋め込む値の名前。`{name:.1}` なら `name`、名前がなければ何番目か
+fn values(text: &str) -> BTreeSet<String> {
+    let plain = text.replace("{{", "").replace("}}", "");
+    let names = plain.split('{').skip(1).filter_map(|t| t.split(['}', ':']).next());
+    let mut count = 0..;
+    names.map(|n| if n.is_empty() { count.next().unwrap().to_string() } else { n.to_owned() }).collect()
+}
+
+/// `// 訳さない：理由` と書いた行から、その文が終わるまで
+fn kept(code: &str) -> bool {
+    code.rfind("// 訳さない").is_some_and(|from| !code[from..].contains(";\n"))
 }
 
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
@@ -103,8 +109,8 @@ fn finished_files_have_both_languages() {
     for path in files {
         let name = path.strip_prefix(crates).unwrap().to_str().unwrap().replace('\\', "/");
         let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-        // 言葉を選ぶ仕組みそのもの
-        if name.ends_with("locale.rs") {
+        // 言葉を選ぶ仕組みそのものと、テストだけで使うもの
+        if name.ends_with("locale.rs") || name.ends_with("testing.rs") {
             continue;
         }
         let (mut left, mut before) = (vec![], String::new());
@@ -113,7 +119,8 @@ fn finished_files_have_both_languages() {
             match text.spoken {
                 Some(0) => (finished, before) = (finished + 1, text.body),
                 Some(_) => {
-                    if japanese(&text.body) {
+                    // 《》 や「」は、台本やルビの書き方として出てくる
+                    if text.body.contains(|c| matches!(c, 'ぁ'..='ヿ' | '一'..='鿿') && c != '・') {
                         problems.push(format!("{place}: 英語の文に日本語があります: {}", text.body));
                     }
                     // 画面の書体は日本語用で、これらは全角の幅になる
@@ -124,14 +131,14 @@ fn finished_files_have_both_languages() {
                         problems.push(format!("{place}: 埋め込む値が日本語の文と違います: {}", text.body));
                     }
                 }
-                None if japanese(&text.body) && !KEPT.contains(&text.body.as_str()) => {
+                None if japanese(&text.body) && !text.kept => {
                     left.push(format!("{place}: 英語がありません: {}", text.body));
                 }
                 None => {}
             }
         }
         all += left.len();
-        if FINISHED.contains(&name.as_str()) {
+        if FINISHED.iter().any(|f| name.starts_with(f)) {
             problems.extend(left);
         } else if !left.is_empty() {
             println!("残り {:>4}  {name}", left.len());
@@ -150,5 +157,9 @@ fn missing_english_is_noticed() {
         seen,
         [(2, "一", Some(0)), (2, "one", Some(1)), (2, "二\\\"", None), (2, "{n:.1}件", Some(0)), (2, "{n}", Some(1))]
     );
-    assert_eq!(values("{{a}} {n:.1} {}"), BTreeSet::from(["", "n"]));
+    assert_eq!(values("{1}、{0}"), values("{} {}"));
+    let found = texts("// 訳さない：例\nlet a = [\n\"一\", r#\"二\"三\"#];\nlet b = \"四\";");
+    let seen: Vec<_> = found.iter().map(|t| (t.body.as_str(), t.kept)).collect();
+    assert_eq!(seen, [("一", true), ("二\"三", true), ("四", false)]);
+    assert_eq!(values("{{a}} {n:.1} {}"), BTreeSet::from(["0".into(), "n".into()]));
 }
