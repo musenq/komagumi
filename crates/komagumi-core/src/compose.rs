@@ -162,6 +162,8 @@ pub struct PlacedBalloon {
     pub room: Polygon,
     /// つなぐ相手のID
     pub connect_to: Option<String>,
+    /// この形の中だけに描く。コマの枠から出さないとき
+    pub clip: Option<Polygon>,
 }
 
 impl PlacedBalloon {
@@ -176,6 +178,14 @@ impl PlacedBalloon {
 
     pub(crate) fn spot(&self) -> Spot {
         Spot { form: self.form, center: self.center, radius: self.radius }
+    }
+
+    /// フキダシの一部の形のうち、描く所
+    pub(crate) fn shown(&self, shape: Polygon) -> Polygon {
+        match &self.clip {
+            Some(clip) => shape.within(clip),
+            None => shape,
+        }
     }
 
     /// 文字の範囲 [左, 上, 右, 下]
@@ -228,19 +238,8 @@ impl Arrangement {
 
     /// `index` 番目と1つの形につながるフキダシ。自分も含めて、書いた順
     pub(crate) fn joined(&self, index: usize) -> Vec<usize> {
-        let linked = |a: usize, b: usize| {
-            let (a, b) = (&self.balloons[a], &self.balloons[b]);
-            a.connect_to.as_ref() == Some(&b.id) || b.connect_to.as_ref() == Some(&a.id)
-        };
-        let mut found = vec![index];
-        let mut at = 0;
-        while let Some(&i) = found.get(at) {
-            let new: Vec<_> = (0..self.balloons.len()).filter(|j| !found.contains(j) && linked(i, *j)).collect();
-            found.extend(new);
-            at += 1;
-        }
-        found.sort_unstable();
-        found
+        let links: Vec<_> = self.balloons.iter().map(|b| (b.id.as_str(), b.connect_to.as_deref())).collect();
+        joined(&links, index)
     }
 
     /// `b` と、つなぐ相手の間の帯
@@ -268,6 +267,20 @@ impl Arrangement {
         let [w, h] = self.size;
         Ok([(l - MARGIN).max(0.0), (t - MARGIN).max(0.0), (r + MARGIN).min(w), (b + MARGIN).min(h)])
     }
+}
+
+/// `links` は、フキダシのIDと、つなぐ相手のID
+fn joined(links: &[(&str, Option<&str>)], index: usize) -> Vec<usize> {
+    let linked = |a: usize, b: usize| links[a].1 == Some(links[b].0) || links[b].1 == Some(links[a].0);
+    let mut found = vec![index];
+    let mut at = 0;
+    while let Some(&i) = found.get(at) {
+        let new: Vec<_> = (0..links.len()).filter(|j| !found.contains(j) && linked(i, *j)).collect();
+        found.extend(new);
+        at += 1;
+    }
+    found.sort_unstable();
+    found
 }
 
 /// 配置を決めて検査する
@@ -323,8 +336,9 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
     let header = area([margin.left, 0.0, w - margin.right, margin.top + page.layout.top]);
     let line = setup.balloon_border_color.unwrap_or(setup.border_color);
     let background = page.layout.background_color.unwrap_or(setup.background_color);
+    let links: Vec<_> = page.balloons.iter().map(|b| (b.id.as_str(), b.connect_to.as_deref())).collect();
     let mut balloons = Vec::new();
-    for b in &page.balloons {
+    for (index, b) in page.balloons.iter().enumerate() {
         let panel = panels.iter().find(|p| p.id == b.panel);
         let Some(base) = panel.map(|p| &p.shape).or(match b.panel.as_str() {
             WHOLE_PAGE => Some(&whole),
@@ -369,13 +383,19 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             }
         };
         let center = base.frame.at(b.at);
+        // つないだものは1つの形になるので、先に書いたほうに合わせる
+        let first = &page.balloons[joined(&links, index)[0]];
+        let clip = panels.iter().find(|p| first.clip && p.id == first.panel).map(|p| {
+            // 枠線の内側の半分を、フキダシで隠さない
+            p.shape.clip.inset(if p.border { setup.border / 2.0 } else { 0.0 })
+        });
         let mut room = base.clip.clone();
         let toward = match &b.tail_to {
             Some(TailTo::Keepout(label)) => {
                 let found = panel.and_then(|p| p.keepout.iter().position(|(l, _)| l == label).map(|i| (p, i)));
                 found.map(|(p, i)| {
                     // 飛び出した顔には、枠の外まで伸ばす
-                    if let Some(c) = p.cutout.as_ref().filter(|_| i >= p.behind) {
+                    if let Some(c) = p.cutout.as_ref().filter(|_| i >= p.behind && clip.is_none()) {
                         room = c.clip.clone();
                     }
                     Toward { rect: p.keepout[i].1, gap: b.tail_gap }
@@ -401,6 +421,7 @@ pub fn arrange(project: &Project, page: &Page) -> Result<Arrangement> {
             toward,
             room,
             connect_to: b.connect_to.clone(),
+            clip,
         });
     }
 
@@ -598,6 +619,7 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
             fill: None,
             opacity: 1.0,
             shadow: None,
+            clip: None,
         });
     }
     for p in &a.panels {
@@ -609,11 +631,15 @@ pub fn scene(mut a: Arrangement, guides: Guides) -> Result<Scene> {
     items.extend(marks.under);
     for (i, b) in a.balloons.iter().enumerate() {
         let joined = a.joined(i);
+        let from = items.len();
         // つないだものは、文字が隠れないよう、先に書いたほうの所で形をまとめて描く
         if joined[0] == i {
             bodies(&mut items, &a, &joined);
         }
         items.push(letters(Part::Balloon(b.id.clone()), b.center, &b.text, &b.ink));
+        if let Some(clip) = &b.clip {
+            items[from..].iter_mut().for_each(|item| item.cut_to(clip));
+        }
     }
     items.extend(a.number.as_ref().map(|n| letters(Part::Number, n.center, &n.text, &n.ink)));
     items.extend(marks.over);
@@ -636,6 +662,7 @@ fn bodies(items: &mut Vec<Item>, a: &Arrangement, joined: &[usize]) {
         fill: Some(fill),
         opacity,
         shadow,
+        clip: None,
     };
     let tails: Vec<_> = all.iter().filter_map(tail).flatten().collect();
     if first.shape() == Shape::Flash {
@@ -689,6 +716,7 @@ fn letters(part: Part, [x, y]: Point, text: &Block, ink: &Ink) -> Item {
         gradient,
         outlines: ink.outlines.clone(),
         shadow: ink.shadow,
+        clip: None,
     }
 }
 

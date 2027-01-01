@@ -249,6 +249,17 @@ fn draw_items(
     let (width, height) = (pixmap.width(), pixmap.height());
     let too_large = || Error::TooLarge { width: width as f32, height: height as f32 };
     for item in items {
+        // 図形と文字を、この中だけに描く
+        let within = match item {
+            Item::Shapes { clip: Some(clip), .. } | Item::Glyphs { clip: Some(clip), .. } => {
+                let mut mask = Mask::new(width, height).ok_or_else(too_large)?;
+                let Some(path) = path_of(&outline(&clip.0)) else { continue };
+                mask.fill_path(&path, FillRule::Winding, true, to_px);
+                Some((path, mask))
+            }
+            _ => None,
+        };
+        let inside = within.as_ref().map(|(_, mask)| mask);
         match item {
             Item::Image { panel, path, clip, fit, pick, .. } => {
                 let fail =
@@ -263,6 +274,9 @@ fn draw_items(
                 let mut mask = Mask::new(width, height).ok_or_else(too_large)?;
                 mask.fill_path(&whole, FillRule::Winding, true, to_px);
                 mask.invert();
+                if let Some((path, _)) = &within {
+                    mask.intersect_path(path, FillRule::Winding, true, to_px);
+                }
                 let stroke = stroke.map(|(line, color)| (edge(line), color));
                 if let Some(shadow) = shadow {
                     let whole = std::slice::from_ref(&whole);
@@ -275,7 +289,7 @@ fn draw_items(
                 if *opacity > 0.0 {
                     let mut paint = ink(*fill);
                     paint.shader.apply_opacity(*opacity);
-                    pixmap.fill_path(&whole, &paint, FillRule::Winding, to_px, None);
+                    pixmap.fill_path(&whole, &paint, FillRule::Winding, to_px, inside);
                 }
             }
             Item::Shapes { paths, stroke, fill, shadow, .. } => {
@@ -286,16 +300,17 @@ fn draw_items(
                     None => (Stroke { width: line, line_join: LineJoin::Miter, ..Stroke::default() }, color),
                 });
                 if let Some(shadow) = shadow {
-                    cast(pixmap, &paths, stroke.as_ref().map(|s| &s.0), *shadow, to_px, None).ok_or_else(too_large)?;
+                    cast(pixmap, &paths, stroke.as_ref().map(|s| &s.0), *shadow, to_px, inside)
+                        .ok_or_else(too_large)?;
                 }
                 if let Some((stroke, color)) = stroke {
                     for p in &paths {
-                        pixmap.stroke_path(p, &ink(color), &stroke, to_px, None);
+                        pixmap.stroke_path(p, &ink(color), &stroke, to_px, inside);
                     }
                 }
                 if let Some(color) = fill {
                     for p in &paths {
-                        pixmap.fill_path(p, &ink(*color), FillRule::Winding, to_px, None);
+                        pixmap.fill_path(p, &ink(*color), FillRule::Winding, to_px, inside);
                     }
                 }
             }
@@ -303,11 +318,11 @@ fn draw_items(
                 let paths: Vec<SkPath> = glyph::paths(fonts, glyphs).iter().filter_map(|p| path_of(p)).collect();
                 if let Some(shadow) = shadow {
                     let widest = outlines.first().map(|(width, _)| edge(*width));
-                    cast(pixmap, &paths, widest.as_ref(), *shadow, to_px, None).ok_or_else(too_large)?;
+                    cast(pixmap, &paths, widest.as_ref(), *shadow, to_px, inside).ok_or_else(too_large)?;
                 }
                 for (width, color) in outlines {
                     for p in &paths {
-                        pixmap.stroke_path(p, &ink(*color), &edge(*width), to_px, None);
+                        pixmap.stroke_path(p, &ink(*color), &edge(*width), to_px, inside);
                     }
                 }
                 let paint = match gradient {
@@ -315,7 +330,7 @@ fn draw_items(
                     None => ink(*color),
                 };
                 for p in &paths {
-                    pixmap.fill_path(p, &paint, FillRule::Winding, to_px, None);
+                    pixmap.fill_path(p, &paint, FillRule::Winding, to_px, inside);
                 }
             }
         }

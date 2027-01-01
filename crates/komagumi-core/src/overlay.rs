@@ -67,6 +67,7 @@ pub fn marks(a: &mut Arrangement, guides: Guides) -> Result<Marks> {
                 fill: Some(Color::WHITE),
                 opacity: 1.0,
                 shadow: None,
+                clip: None,
             });
             // 枠のすぐ下に付け、中の絵を隠さない
             tag(&mut out, font, index, label, SIZE, [(rect[0] + rect[2]) / 2.0, rect[3] + BESIDE], a.size);
@@ -195,6 +196,7 @@ pub(crate) fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, si
         fill: Some(Color::WHITE),
         opacity: CLEAR,
         shadow: None,
+        clip: None,
     });
     let mut at = x - width / 2.0;
     let baseline = y + font.cap_height * size / 2.0;
@@ -214,5 +216,6 @@ pub(crate) fn tag(out: &mut Vec<Item>, font: &Font, index: usize, name: &str, si
         gradient: None,
         outlines: vec![],
         shadow: None,
+        clip: None,
     });
 }

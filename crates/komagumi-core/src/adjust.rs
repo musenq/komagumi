@@ -102,6 +102,10 @@ struct BalloonSpot {
     rect: [f32; 4],
     tip: Option<Point>,
     connect_to: Option<String>,
+    /// 1つにつながるもののうち、先に書いたフキダシ。枠で切るかは、これに書く
+    first: String,
+    /// この形の中だけに描いてある
+    clip: Option<Polygon>,
 }
 
 impl Sheet {
@@ -122,7 +126,7 @@ impl Sheet {
             bleed: written(&p.id).map(|p| p.bleed.clone()).unwrap_or_default(),
             keepout: p.keepout.iter().map(|k| k.1).collect(),
         });
-        let balloons = a.balloons.iter().map(|b| BalloonSpot {
+        let balloons = a.balloons.iter().enumerate().map(|(i, b)| BalloonSpot {
             id: b.id.clone(),
             panel: b.panel.clone(),
             shape: b.shape(),
@@ -132,6 +136,8 @@ impl Sheet {
             rect: b.rect(),
             tip: b.tip,
             connect_to: b.connect_to.clone(),
+            first: a.balloons[a.joined(i)[0]].id.clone(),
+            clip: b.clip.clone(),
         });
         let source: Value = toml::from_str(source).unwrap_or_default();
         Self {
@@ -174,6 +180,18 @@ impl Sheet {
         self.balloon(balloon).map(|b| b.rect)
     }
 
+    /// フキダシをコマの枠で切っているか。コマの中にないものには、枠がない
+    pub fn clipped(&self, balloon: &str) -> Option<bool> {
+        let first = self.balloon(&self.balloon(balloon)?.first)?;
+        self.panel(&first.panel).map(|_| first.clip.is_some())
+    }
+
+    /// フキダシをコマの枠で切るか、枠の外へも出す
+    pub fn clip(&self, balloon: &str, clip: bool) -> Option<Edit> {
+        let first = self.balloon(balloon)?.first.as_str();
+        Some(set(first, [("clip", if clip { json!(true) } else { Value::Null })]))
+    }
+
     /// 絵の拡大率。絵のないコマにはない
     pub fn zoom_of(&self, panel: &str) -> Option<f32> {
         self.panel(panel).filter(|p| p.fit.is_some()).map(|p| p.zoom)
@@ -193,7 +211,9 @@ impl Sheet {
         if let Some(b) = selected.and_then(|id| self.balloon(id)).filter(|b| b.tip.is_some_and(near)) {
             return Some(Grip::Tail(b.id.clone()));
         }
-        if let Some(b) = self.balloon_at(p) {
+        // 選んであるフキダシは、枠で切れて見えない所でもつかめる
+        let hidden = selected.and_then(|id| self.balloon(id)).filter(|b| b.covers(p)).map(|b| b.id.as_str());
+        if let Some(b) = self.balloon_at(p).or(hidden) {
             return Some(Grip::Balloon(b.to_owned()));
         }
         let close = |b: &&Border| distance(b.line, p) <= reach;
@@ -211,7 +231,11 @@ impl Sheet {
 
     /// `p` にあるフキダシのID
     pub fn balloon_at(&self, p: Point) -> Option<&str> {
-        self.balloons.iter().rev().find(|b| b.covers(p)).map(|b| b.id.as_str())
+        self.balloons
+            .iter()
+            .rev()
+            .find(|b| b.covers(p) && b.clip.as_ref().is_none_or(|c| c.contains(p)))
+            .map(|b| b.id.as_str())
     }
 
     /// `p` にあるコマのID。飛び出した人物の上なら、その人物のコマ
@@ -462,6 +486,24 @@ text = "やあ"
         close(b.balloons[0].center, [x - 12.5, y + 20.0]);
         close(b.balloons[0].tip.unwrap(), a.balloons[0].tip.unwrap());
         assert!(moved.contains("# 中央") && moved.contains("# 上の段"));
+    }
+
+    #[test]
+    fn a_clipped_balloon_is_grabbed_where_it_is_seen() {
+        let (a, sheet) = placed(SOURCE);
+        assert_eq!(sheet.clipped("b1"), Some(false));
+        let left = a.panel(&a.balloons[0].panel).unwrap().shape.frame.bounds()[0];
+        let [x, y] = a.balloons[0].center;
+        // 左の枠に半分かかる所まで動かす
+        let moved = sheet.drag(&Grip::Balloon("b1".into()), [x, y], [left, y]).unwrap().edit;
+        let source = apply(SOURCE, &[moved, sheet.clip("b1", true).unwrap()]).unwrap();
+        let (_, sheet) = placed(&source);
+        assert_eq!(sheet.clipped("b1"), Some(true));
+        assert_eq!(sheet.balloon_at([left + 2.0, y]), Some("b1"));
+        assert_eq!(sheet.balloon_at([left - 2.0, y]), None);
+        // 選んであれば、切れて見えない所からでも引き戻せる
+        assert_eq!(sheet.grab([left - 2.0, y], 0.5, Some("b1"), None), Some(Grip::Balloon("b1".into())));
+        assert!(!apply(&source, &[sheet.clip("b1", false).unwrap()]).unwrap().contains("clip"));
     }
 
     #[test]

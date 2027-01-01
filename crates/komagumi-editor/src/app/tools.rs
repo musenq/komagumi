@@ -167,6 +167,16 @@ impl Work {
             {
                 act = Some(tail);
             }
+            if let Some(clipped) = self.clipped(&id) {
+                let (code, name) = if clipped {
+                    (icons::ARROWS_OUT_SIMPLE, "コマの枠から出す")
+                } else {
+                    (icons::CROP, "コマの枠から出さない")
+                };
+                if button(ui, code, name).clicked() {
+                    act = Some(Act::Clip(id.clone(), !clipped));
+                }
+            }
             if button(ui, icons::TRASH, "このフキダシを消す").clicked() {
                 act = Some(Act::Remove(id));
             }

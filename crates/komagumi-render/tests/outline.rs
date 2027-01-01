@@ -41,6 +41,7 @@ fn white_pixels(outline: f32) -> usize {
             gradient: None,
             outlines: Some((outline, Color::WHITE)).filter(|o| o.0 > 0.0).into_iter().collect(),
             shadow: None,
+            clip: None,
         },
     ];
     let scene = Scene { size: [40.0, 40.0], bleed: 0.0, background: Color::WHITE, items, fonts, diagnostics: vec![] };

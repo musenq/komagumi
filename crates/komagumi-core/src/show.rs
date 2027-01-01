@@ -98,6 +98,9 @@ pub struct BalloonView {
     /// つなぐ相手
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect_to: Option<String>,
+    /// コマの枠の中だけに描くか
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clip: bool,
     /// 文字の大きさ（級）
     pub font_size: f64,
     /// 折ったあとの行。ルビの読みは含まない
@@ -180,6 +183,7 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
             text_rect: rect(b.text_rect(), 2),
             tail_tip: b.tip.map(point),
             connect_to: b.connect_to.clone(),
+            clip: b.clip.is_some(),
             font_size: round(b.font_size / Q, 1),
             lines: b.text.line_texts.clone(),
         })

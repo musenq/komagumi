@@ -14,6 +14,8 @@ use crate::making;
 pub(super) enum Act {
     /// 項目を1つずつ書き換える
     Set(String, Vec<(&'static str, Value)>),
+    /// フキダシをコマの枠で切るか、枠の外へも出す
+    Clip(String, bool),
     /// 形を変える。つなげない形なら、つないだ相手から離す
     Reshape(String, Shape),
     AddBalloon(String),
@@ -93,6 +95,7 @@ impl Work {
                 edits.push(set(id, values));
                 (Some(edits), None)
             }
+            Act::Clip(id, clip) => (sheet.clip(id, *clip).map(|e| vec![e]), None),
             Act::AddBalloon(panel) => sheet.add_balloon(panel, TEXT).map(|a| (a.edits, a.id)).unzip(),
             Act::AddBalloonAt(panel, at) => {
                 let added = sheet.add_balloon(panel, TEXT).map(|mut a| {
@@ -356,6 +359,21 @@ impl Work {
         if let Some(shape) = shapes(ui, balloon.shape) {
             act = Some(Act::Reshape(id.clone(), shape));
         }
+        if let Some(clipped) = self.clipped(&id) {
+            ui.add_space(4.0);
+            ui.label("コマの枠より外の所").on_hover_text("つないだフキダシは、まとめて変わります");
+            ui.horizontal(|ui| {
+                for (clip, code, name, about) in [
+                    (false, icons::ARROWS_OUT_SIMPLE, "枠から出す", "枠線の上に重ねて、隣のコマや余白にも描きます"),
+                    (true, icons::CROP, "枠から出さない", "枠からはみ出す所は、枠線の内側で切れます"),
+                ] {
+                    let choice = ui.add(egui::Button::selectable(clip == clipped, (icon(code), name)));
+                    if choice.on_hover_text(about).clicked() && clip != clipped {
+                        act = Some(Act::Clip(id.clone(), clip));
+                    }
+                }
+            });
+        }
         section(ui, icons::TEXT_AA, "文字");
         let styles = self.book.as_ref().map(|b| b.styles.as_slice()).unwrap_or_default();
         egui::ComboBox::from_id_salt("style").selected_text(format!("書体：{}", balloon.style)).show_ui(ui, |ui| {
@@ -398,6 +416,11 @@ impl Work {
         if let Some(act) = act {
             self.act(ui.ctx(), act);
         }
+    }
+
+    /// フキダシを、コマの枠で切っているか。コマの中にないものには、枠がない
+    pub(super) fn clipped(&self, id: &str) -> Option<bool> {
+        self.pages.get(&self.selected)?.placed.as_ref()?.0.clipped(id)
     }
 
     /// つなぐ相手を選ぶ。変えたら、`connect_to` の値を返す

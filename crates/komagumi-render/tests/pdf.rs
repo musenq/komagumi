@@ -10,7 +10,7 @@ use komagumi_core::manuscript::{PageNumber, Style, TextColor};
 use komagumi_core::scene::{Color, Item, Shadow};
 use komagumi_core::{Project, Scene, compose};
 use komagumi_render::pdf::{Options as PdfOptions, Pdf};
-use komagumi_render::{Area, Options, render};
+use komagumi_render::{Area, Options, Rendered, render};
 
 fn sample() -> Project {
     Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample")).unwrap()
@@ -132,6 +132,52 @@ fn colored_and_turned_text_looks_the_same() {
         assert!(worst < SAME, "明るさが最大{worst}違います");
         assert!(difference(&pdf, &[scene(angle + 4.0, horizontal)]) > SAME);
     }
+}
+
+/// コマの枠で切った、塗りの透ける形、しっぽ、影とフチのある文字。へこんだコマでも、外には何も出ない
+#[test]
+fn balloons_kept_inside_the_frame_look_the_same() {
+    let mut project = sample();
+    let style = project.book.styles["normal"].clone();
+    let black = Color([0, 0, 0]);
+    let shadow = Some(Shadow { offset: [4.0, 4.0], color: black, opacity: 0.5 });
+    let solid = Style { balloon_shadow: shadow, double_border: 2.0, ..style.clone() };
+    let clear = Style { fill_opacity: 0.5, fill_color: Color([90, 90, 90]), ..solid.clone() };
+    let sfx = Style { outline: 1.0, outline_color: Color([120, 120, 120]), shadow, ..style };
+    project.book.styles.extend([("solid".into(), solid), ("clear".into(), clear), ("sfx".into(), sfx)]);
+    let scene = |clip: bool| {
+        let balloon = |id: &str, style: &str, shape: &str, at: [f32; 2]| {
+            format!(
+                "[[balloon]]\nid = \"{id}\"\npanel = \"p1\"\nat = {at:?}\nstyle = \"{style}\"\nshape = \"{shape}\"\n\
+                 clip = {clip}\nsize = [60, 50]\nfont_scale = 2\ntext = \"ドドン\"\n"
+            )
+        };
+        let source = format!(
+            "schema = 1\n[[panel]]\nid = \"p1\"\npolygon = [[40, 40], [140, 40], [140, 120], [90, 120], [90, 210], [40, 210]]\n{}{}{}{}",
+            balloon("b1", "solid", "ellipse", [0.0, 0.1]) + "tail_to = [-0.3, 0.3]\n",
+            balloon("b2", "clear", "burst", [1.0, 0.1]),
+            balloon("b3", "clear", "flash", [0.0, 0.8]),
+            balloon("s1", "sfx", "none", [0.5, 0.48]),
+        );
+        compose(&project, &project.parse_page(1, &source).unwrap()).unwrap()
+    };
+    let mut pdf = Pdf::new(PdfOptions { bleed: true, ..PdfOptions::default() });
+    pdf.add_page(&scene(true)).unwrap();
+    let pdf = pdf.finish().unwrap();
+    let worst = difference(&pdf, &[scene(true)]);
+    assert!(worst < SAME, "明るさが最大{worst}違います");
+    assert!(difference(&pdf, &[scene(false)]) > SAME);
+
+    // 枠線の外側の縁より外は、紙の色のまま。枠線は、どこも同じ太さで残る
+    let dpi = 127.0;
+    let [cut, free] = [true, false].map(|c| render(&scene(c), Options { dpi, area: Area::Trim }).unwrap());
+    let px = |r: &Rendered, x: f32, y: f32| r.rgb[((y * 5.0) as u32 * r.width + (x * 5.0) as u32) as usize * 3];
+    for at in [[36.0, 60.0], [144.0, 55.0], [36.0, 170.0], [95.0, 125.0]] {
+        assert_eq!(px(&cut, at[0], at[1]), 255, "{at:?}");
+    }
+    assert!(px(&free, 144.0, 55.0) < 255 && px(&free, 95.0, 125.0) < 255);
+    let line = |r: &Rendered, y: f32| (0..25).filter(|i| px(r, 37.5 + *i as f32 * 0.2, y) < 60).count();
+    assert!(line(&cut, 62.0) >= 3, "{}", line(&cut, 62.0));
 }
 
 /// 色の付いた紙、角の丸い透ける箱としっぽ、二重のフチと影、字間、ページ番号

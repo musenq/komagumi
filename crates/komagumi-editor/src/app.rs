@@ -1872,12 +1872,18 @@ mod tests {
         s.added();
         let b = read(&work, 1).balloons.into_iter().find(|b| b.id == "b3").unwrap();
         assert_eq!((b.shape.name(), b.text.as_str(), b.panel.as_str()), ("burst", "ただいま", "p1"));
+        for (name, clip) in [("枠から出さない", true), ("枠から出す", false)] {
+            s.push(name);
+            s.reread(1);
+            s.added();
+            assert_eq!(read(&work, 1).balloons.iter().find(|b| b.id == "b3").unwrap().clip, clip);
+        }
         s.push("フキダシを消す");
         s.reread(1);
         assert!(s.work().editing.is_none());
         assert_eq!(read(&work, 1).balloons.len(), 2);
-        // 3回戻すと、最初の原稿に戻る
-        for _ in 0..4 {
+        // 全部戻すと、最初の原稿に戻る
+        for _ in 0..6 {
             s.key_with(Key::Z, Modifiers::COMMAND);
             s.reread(1);
         }

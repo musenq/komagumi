@@ -27,6 +27,7 @@ pub fn label(edit: &Edit) -> String {
             ("focus", _) => "の絵の見せる位置を動かす".into(),
             ("zoom", _) => format!("の絵の拡大率を {value} にする"),
             ("cutout", _) => figure(value),
+            ("clip", _) if value.is_null() => "を枠の外へも出す".into(),
             ("bleed", _) => "の、断ち切りにできない辺を外す".into(),
             _ => format!("の {key} を {value} にする"),
         })
@@ -79,6 +80,7 @@ mod tests {
             (json!({"op": "set", "target": "b1", "size": [30.5, 42]}), "b1 の大きさを 30.5×42mm にする"),
             (json!({"op": "set", "target": "b1", "font_scale": 0.85}), "b1 の文字の倍率を 0.85 にする"),
             (json!({"op": "set", "target": "b1", "tail_to": null}), "b1 のしっぽを消す"),
+            (json!({"op": "set", "target": "b1", "clip": null}), "b1 を枠の外へも出す"),
             (json!({"op": "set", "target": "b1", "tail_to": [0.1, 0.2]}), "b1 のしっぽの先を動かす"),
             (
                 json!({"op": "set", "target": "p1", "cutout": {"image": "a.png", "edges": ["top", "left"], "height": 1.5}}),

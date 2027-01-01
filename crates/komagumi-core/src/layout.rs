@@ -66,6 +66,29 @@ impl Polygon {
         Self(out)
     }
 
+    /// 全部の辺を `by`（mm）だけ内側へ寄せた形。へこみのある形でもよい。辺より短い幅で使う
+    pub fn inset(&self, by: f32) -> Self {
+        let n = self.0.len();
+        let area: f32 = (0..n).map(|i| (self.0[i], self.0[(i + 1) % n])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+        // 反時計回りに書いてあれば、外と内が逆になる
+        let by = if area < 0.0 { -by } else { by };
+        let normal = |i: usize| outward([self.0[i % n], self.0[(i + 1) % n]]);
+        let moved = (0..n).map(|i| {
+            let (p, a, b) = (self.0[i], normal(i + n - 1), normal(i));
+            // 前後の辺から、どちらも `by` だけ離れた点
+            let k = by / (1.0 + a[0] * b[0] + a[1] * b[1]).max(0.1);
+            [p[0] - (a[0] + b[0]) * k, p[1] - (a[1] + b[1]) * k]
+        });
+        Self(moved.collect())
+    }
+
+    /// `other` の中にある所。`other` のへこみは、埋めて考える
+    pub fn within(&self, other: &Self) -> Self {
+        let corners = hull(&other.0);
+        let lines = (0..corners.len()).map(|i| [corners[i], corners[(i + 1) % corners.len()]]);
+        lines.fold(self.clone(), |shape, line| shape.cut(line, 0.0))
+    }
+
     /// 2つの形が重なっているか
     pub fn overlaps(&self, other: &Self) -> bool {
         let edges = |p: &Self| (0..p.0.len()).map(|i| [p.0[i], p.0[(i + 1) % p.0.len()]]).collect::<Vec<_>>();
@@ -475,6 +498,26 @@ mod tests {
         let turned = PanelShape { clip: turned.clone(), frame: turned };
         let up = turned.opened(&[Edge::Top], 0.0, page);
         assert!(up.contains([50.0, -4.0]) && !up.contains([50.0, 55.0]) && !up.contains([-2.0, 20.0]));
+    }
+
+    #[test]
+    fn shapes_shrink_evenly_and_are_cut_by_others() {
+        let square = Polygon(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        let near = |a: &Polygon, b: &[Point]| {
+            assert_eq!(a.0.len(), b.len(), "{a:?}");
+            assert!(a.0.iter().zip(b).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3), "{a:?} {b:?}");
+        };
+        near(&square.inset(1.0), &[[1.0, 1.0], [9.0, 1.0], [9.0, 9.0], [1.0, 9.0]]);
+        let back = Polygon(square.0.iter().rev().copied().collect());
+        near(&back.inset(1.0), &[[1.0, 9.0], [9.0, 9.0], [9.0, 1.0], [1.0, 1.0]]);
+        // へこんだ角では、外へ広がる
+        let corner = Polygon(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [5.0, 5.0], [5.0, 10.0], [0.0, 10.0]]);
+        near(&corner.inset(1.0), &[[1.0, 1.0], [9.0, 1.0], [9.0, 4.0], [4.0, 4.0], [4.0, 9.0], [1.0, 9.0]]);
+
+        let wide = Polygon(vec![[-5.0, 2.0], [15.0, 2.0], [15.0, 4.0], [-5.0, 4.0]]);
+        assert_eq!(wide.within(&square).bounds(), [0.0, 2.0, 10.0, 4.0]);
+        let far = Polygon(vec![[20.0, 2.0], [25.0, 2.0], [25.0, 4.0]]).within(&square);
+        assert!(far.0.is_empty() && !far.overlaps(&square) && !square.overlaps(&far));
     }
 
     #[test]

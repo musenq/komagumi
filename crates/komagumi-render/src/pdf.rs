@@ -107,6 +107,16 @@ impl Pdf {
             draw(&mut surface, path_of(&rectangle(area)).as_slice(), Some(ink(scene.background)), None);
         }
         for item in &scene.items {
+            let clip = match item {
+                Item::Image { .. } => None,
+                Item::Shapes { clip, .. } | Item::Glyphs { clip, .. } => clip.as_ref().map(|c| path_of(&outline(&c.0))),
+            };
+            match &clip {
+                Some(Some(clip)) => surface.push_clip_path(clip, &FillRule::NonZero),
+                // つぶれたコマの中には、何も見えない
+                Some(None) => continue,
+                None => {}
+            }
             match item {
                 Item::Image { path, clip, fit, pick, .. } => {
                     let image = self.images.get(&drawn(path, *pick));
@@ -127,8 +137,7 @@ impl Pdf {
                 }
                 // 透ける塗りでは、線と影を塗りで隠せないので、図形の外側だけに描く
                 Item::Shapes { paths, stroke, fill: Some(fill), opacity, shadow, .. } if *opacity < 1.0 => {
-                    let Some(whole) = path_of(&paths.concat()) else { continue };
-                    let whole = [whole];
+                    let whole: Vec<_> = path_of(&paths.concat()).into_iter().collect();
                     let edge = stroke.map(|(width, color)| pen(color, width * 2.0, LineJoin::Round));
                     if edge.is_some() || shadow.is_some() {
                         // 紙を覆う四角から図形を抜いた形で、1つずつ切り抜く
@@ -186,6 +195,9 @@ impl Pdf {
                         }
                     }
                 }
+            }
+            if clip.is_some() {
+                surface.pop();
             }
         }
         surface.pop();

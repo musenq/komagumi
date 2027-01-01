@@ -580,6 +580,9 @@ pub struct Balloon {
     pub tail_gap: Option<f32>,
     /// つなぐ相手のフキダシのID。同じ人が続けて話すときに、2つを1つの形にする。塗りと線は、先に書いたほうのスタイルになる
     pub connect_to: Option<String>,
+    /// コマの枠の中だけに描く。枠からはみ出す所は、枠線の内側で切れる。つないだものは、先に書いたほうに合わせる
+    #[serde(default)]
+    pub clip: bool,
     /// 文字の倍率
     #[serde(default = "one")]
     pub font_scale: f32,
@@ -1032,6 +1035,15 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
                 ),
             ));
         }
+        if b.clip && panel.is_none() {
+            return Err(invalid(
+                path,
+                format!(
+                    "フキダシ「{}」: clip は、コマの中のフキダシだけで使えます。clip を消すか、panel にコマのIDを書いてください",
+                    b.id
+                ),
+            ));
+        }
         if !(-180.0..=180.0).contains(&b.angle) {
             return Err(invalid(path, format!("フキダシ「{}」: angle は-180〜180の数（度）にしてください", b.id)));
         }
@@ -1233,6 +1245,7 @@ mod tests {
         assert!(error(&title("tail_to = \"顔\"\n")).contains("keepout"));
         assert!(error(&title("angle = 10\n")).contains("none"));
         assert!(error(&title("shape = \"none\"\nangle = 200\n")).contains("180"));
+        assert!(error(&title("clip = true\n")).contains("clip を消すか"));
         assert!(error(&ONE.replace("[layout]", "[layout]\ntop = 229")).contains("layout.top"));
         assert!(error(&ONE.replace("[layout]", "[layout]\ntop = -1")).contains("layout.top"));
     }

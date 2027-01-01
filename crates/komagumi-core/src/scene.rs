@@ -45,6 +45,8 @@ pub enum Item {
         opacity: f32,
         /// 線まで含めた形の影。透ける塗りの下には敷かない
         shadow: Option<Shadow>,
+        /// この形の中だけに描く
+        clip: Option<Polygon>,
     },
     Glyphs {
         part: Part,
@@ -57,13 +59,23 @@ pub enum Item {
         /// 文字の縁からの太さ（mm）と色。外側のフチから順に、全部の字形のフチを引いてから、文字を塗る
         outlines: Vec<(f32, Color)>,
         shadow: Option<Shadow>,
+        /// この形の中だけに描く
+        clip: Option<Polygon>,
     },
 }
 
 impl Item {
     /// 1色で塗るだけの図形
     pub fn plain(part: Part, paths: Vec<Vec<Segment>>, fill: Color) -> Self {
-        Self::Shapes { part, paths, stroke: None, fill: Some(fill), opacity: 1.0, shadow: None }
+        Self::Shapes { part, paths, stroke: None, fill: Some(fill), opacity: 1.0, shadow: None, clip: None }
+    }
+
+    /// 図形や文字を、`within` の中だけに描く
+    pub fn cut_to(&mut self, within: &Polygon) {
+        match self {
+            Self::Image { .. } => {}
+            Self::Shapes { clip, .. } | Self::Glyphs { clip, .. } => *clip = Some(within.clone()),
+        }
     }
 }
 

@@ -27,6 +27,8 @@ pub enum Rule {
     MissingGlyph,
     /// 文字がほかのフキダシの下に隠れる
     TextHidden,
+    /// 文字がコマの枠で切れる
+    TextCut,
     /// 裁断で文字が切れる
     OutOfPage,
     /// 断ち切りにできない辺
@@ -70,6 +72,7 @@ impl Rule {
             | Self::TextOverflow
             | Self::MissingGlyph
             | Self::TextHidden
+            | Self::TextCut
             | Self::OutOfPage => Severity::Error,
             _ => Severity::Warning,
         }
@@ -84,6 +87,7 @@ impl Rule {
             Self::TextOverflow => "text-overflow",
             Self::MissingGlyph => "missing-glyph",
             Self::TextHidden => "text-hidden",
+            Self::TextCut => "text-cut",
             Self::OutOfPage => "out-of-page",
             Self::BleedInner => "bleed-inner",
             Self::FocusStopped => "focus-stopped",

@@ -67,6 +67,7 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                     (Some(b), "style") => b.style.clone(),
                     (Some(b), "font_scale") => b.font_scale.to_string(),
                     (Some(b), "size" | "wrap") => format!("{:?}", (b.size, b.wrap)),
+                    (Some(b), "clip") => b.clip.to_string(),
                     (Some(b), "horizontal") => b.horizontal.to_string(),
                     (Some(b), "connect_to") => format!("{:?}", b.connect_to),
                     (Some(b), _) => {

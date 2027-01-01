@@ -46,6 +46,7 @@ pub fn run(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnostic> {
         text(a, placed, source, &mut out);
         near_edge(a, placed, &mut out);
         across_panel(a, i, source, &keepouts, &mut out);
+        cut_text(a, i, &keepouts, &mut out);
         let drawn = page.panels.iter().any(|p| p.id == placed.panel && (p.image.is_some() || p.cutout.is_some()));
         tail(a, i, source, drawn, &keepouts, &mut out);
         covers(a, i, source, &keepouts, &mut out);
@@ -366,12 +367,9 @@ fn inward(a: &Arrangement, b: &PlacedBalloon) -> Option<Edit> {
 
 /// 裁断で形が欠けるフキダシ
 fn near_edge(a: &Arrangement, b: &PlacedBalloon, out: &mut Vec<Diagnostic>) {
-    let ([x, y], [rx, ry]) = (b.center, b.radius);
+    let Some(body) = balloon::body(b.form, b.center, b.radius).map(|p| b.shown(flatten(&p))) else { return };
     // 文字まで端に近いときは、そちらのエラーで知らせている
-    if b.shape() == Shape::None
-        || shortage(a, b.text_rect()) > 0.0
-        || shortage(a, [x - rx, y - ry, x + rx, y + ry]) <= 0.0
-    {
+    if shortage(a, b.text_rect()) > 0.0 || shortage(a, body.bounds()) <= 0.0 {
         return;
     }
     out.push(
@@ -428,15 +426,43 @@ fn across_panel(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Kee
     if outside(b, b.center, &panel.shape.clip) <= ACROSS {
         return;
     }
+    let (what, meant) = if b.clip.is_some() {
+        ("枠で切れています", "切る")
+    } else {
+        ("外にはみ出しています", "またがせる")
+    };
     out.push(
         Diagnostic::new(
             Rule::TextAcrossPanel,
             b.target(),
-            format!("文字がコマ「{}」の外にはみ出しています", b.panel),
-            "at を内側に動かすか、font_scale で小さくするか、angle を小さくしてください。わざとまたがせるなら、このままで構いません",
+            format!("文字がコマ「{}」の{what}", b.panel),
+            format!(
+                "at を内側に動かすか、font_scale で小さくするか、angle を小さくしてください。わざと{meant}なら、このままで構いません"
+            ),
         )
         .fix(move_away(a, index, keepouts))
         .fix(shrink(a, index, source, &panel.shape, keepouts)),
+    );
+}
+
+/// コマの枠で切れて、読めないセリフ
+fn cut_text(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
+    let b = &a.balloons[index];
+    let Some(clip) = b.clip.as_ref().filter(|_| b.shape() != Shape::None) else { return };
+    if outside(b, b.center, clip) == 0.0 {
+        return;
+    }
+    // つないだものは、先に書いたほうの clip で決まる
+    let first = &a.balloons[a.joined(index)[0]];
+    out.push(
+        Diagnostic::new(
+            Rule::TextCut,
+            b.target(),
+            format!("文字がコマ「{}」の枠で切れています", first.panel),
+            "at を内側に動かすか、改行や font_scale で小さくするか、clip を消して枠の外へも出してください",
+        )
+        .fix(move_away(a, index, keepouts))
+        .fix(set(&first.id, "clip", Value::Null)),
     );
 }
 
@@ -518,7 +544,8 @@ fn tail(a: &Arrangement, index: usize, source: &Balloon, drawn: bool, keepouts: 
     }
     let Some(base) = a.base(&b.panel) else { return };
     let on_page = (0.0..=a.size[0]).contains(&tip[0]) && (0.0..=a.size[1]).contains(&tip[1]);
-    let on_figure = a.panel(&b.panel).and_then(|p| p.cutout.as_ref()).is_some_and(|c| c.covers(tip));
+    let on_figure =
+        a.panel(&b.panel).and_then(|p| p.cutout.as_ref()).is_some_and(|c| c.covers(tip)) && b.clip.is_none();
     if on_page && (b.room.contains(tip) || on_figure) {
         return;
     }
@@ -563,9 +590,11 @@ fn samples([l, t, r, b]: Rect) -> impl Iterator<Item = Point> {
     (0..SAMPLES * SAMPLES).map(move |i| [step(l, r, i % SAMPLES), step(t, b, i / SAMPLES)])
 }
 
-/// `rect` のうち、`center` に置いた形が隠す割合
-fn covered(shape: &[Polygon], center: Point, rect: Rect) -> f32 {
-    let hits = samples(rect).filter(|p| shape.iter().any(|s| s.contains([p[0] - center[0], p[1] - center[1]]))).count();
+/// `rect` のうち、フキダシ `b` を `center` に置いたときに隠れる割合。`shape` は `cover_shape` の形
+fn covered(b: &PlacedBalloon, shape: &[Polygon], center: Point, rect: Rect) -> f32 {
+    let seen = |p: &Point| b.clip.as_ref().is_none_or(|c| c.contains(*p));
+    let hides = |p: &Point| shape.iter().any(|s| s.contains([p[0] - center[0], p[1] - center[1]]));
+    let hits = samples(rect).filter(|p| seen(p) && hides(p)).count();
     hits as f32 / (SAMPLES * SAMPLES) as f32
 }
 
@@ -580,7 +609,7 @@ fn tip_from(b: &PlacedBalloon, center: Point) -> Option<Point> {
 /// しっぽの形
 fn tail_parts(b: &PlacedBalloon, center: Point, tip: Option<Point>) -> Vec<Polygon> {
     let tail = tip.and_then(|tip| balloon::tail(b.form, center, b.radius, tip)).unwrap_or_default();
-    tail.iter().map(|p| flatten(p)).collect()
+    tail.iter().map(|p| b.shown(flatten(p))).collect()
 }
 
 /// しっぽが中央にかかる `keepout`。端に少しかかるのは、相手を指すために普通のこと
@@ -608,7 +637,7 @@ fn covers(a: &Arrangement, index: usize, source: &Balloon, keepouts: &[Keepout],
     let mut fix = None;
     let mut hidden = Vec::new();
     for k in keepouts {
-        let c = covered(&shape, b.center, k.rect);
+        let c = covered(b, &shape, b.center, k.rect);
         if c <= COVER {
             continue;
         }
@@ -674,9 +703,9 @@ impl Solid {
         /// 文字の枠と字面の差（mm）
         const INSET: f32 = 0.5;
         let [x, y] = center;
-        let moved = |shape: Polygon| Polygon(shape.0.iter().map(|p| [p[0] + x, p[1] + y]).collect());
+        let moved = |shape: Polygon| b.shown(Polygon(shape.0.iter().map(|p| [p[0] + x, p[1] + y]).collect()));
         Self {
-            body: balloon::body(b.form, center, b.radius.map(|r| r + TOUCH)).map(|p| flatten(&p)),
+            body: balloon::body(b.form, center, b.radius.map(|r| r + TOUCH)).map(|p| b.shown(flatten(&p))),
             lines: b.text.shapes(INSET).into_iter().map(moved).collect(),
         }
     }
@@ -825,7 +854,7 @@ fn overlap(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Di
 /// つないだ所の帯が、顔や別のフキダシにかかっていないか
 fn neck(a: &Arrangement, index: usize, keepouts: &[Keepout], out: &mut Vec<Diagnostic>) {
     let b = &a.balloons[index];
-    let (Some(neck), Some(to)) = (a.neck(b, 0.0).map(|n| flatten(&n)), &b.connect_to) else { return };
+    let (Some(neck), Some(to)) = (a.neck(b, 0.0).map(|n| b.shown(flatten(&n))), &b.connect_to) else { return };
     let joined = a.joined(index);
     // 本体に隠れる所は、それぞれの注意で知らせている
     let bodies: Vec<_> =
@@ -901,17 +930,20 @@ fn free_place(
 ) -> Option<Value> {
     let shape = cover_shape(b);
     let [l, t, r, bottom] = base.frame.bounds();
-    let [rx, ry] = b.radius;
+    // 枠で切る形は、紙の外にかかっても見えない
+    let [rx, ry] = if b.clip.is_some() { [b.text.width / 2.0, b.text.height / 2.0] } else { b.radius };
     let others: Vec<_> = a.balloons.iter().map(|o| Solid::new(o, o.center)).collect();
     let joined = a.joined(index);
+    // 文字を、この中に収める
+    let inside = b.clip.as_ref().or((b.shape() == Shape::None).then_some(&base.clip));
     let clear = |p: Point| {
         let tip = tip_from(b, p);
         let solid = Solid::new(b, p);
         shortage(a, [p[0] - rx, p[1] - ry, p[0] + rx, p[1] + ry]) <= 0.0
             && (l..=r).contains(&p[0])
             && (t..=bottom).contains(&p[1])
-            && (b.shape() != Shape::None || outside(b, p, &base.clip) == 0.0)
-            && keepouts.iter().all(|k| covered(&shape, p, k.rect) < COVER / 2.0)
+            && inside.is_none_or(|clip| outside(b, p, clip) == 0.0)
+            && keepouts.iter().all(|k| covered(b, &shape, p, k.rect) < COVER / 2.0)
             && tip.is_none_or(|tip| balloon::tail(b.form, p, b.radius, tip).is_some())
             && tail_hits(b, p, tip, keepouts).len() <= hits
             && others.iter().enumerate().all(|(i, o)| match i.cmp(&index) {

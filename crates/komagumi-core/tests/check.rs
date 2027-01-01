@@ -562,6 +562,73 @@ fn text_across_the_border() {
 }
 
 #[test]
+fn a_balloon_can_be_kept_inside_its_frame() {
+    let work = Work::new("clip").image(3000, 2200);
+    let rows = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }, { height = 1, panels = [\"p2\"] }]\n";
+    let above =
+        "[[panel]]\nid = \"p1\"\nimage = \"a.png\"\nkeepout = [{ label = \"顔\", rect = [0.4, 0.8, 0.2, 0.15] }]\n";
+    let source = |rest: &str| {
+        let b = balloon("b1", [0.5, 0.02], rest).replace("\"p1\"", "\"p2\"");
+        format!("{rows}{above}[[panel]]\nid = \"p2\"\n{b}")
+    };
+    // 枠から出すと隣のコマの顔を隠すが、枠で切れば隠さない
+    let wide = "size = [60, 50]\ntext = \"あ\"";
+    let d = work.only(Rule::CoversKeepout, &source(wide));
+    assert_eq!(d.target, "p2/b1");
+    let low = |rest: &str| source(rest).replace("0.02]", "0.07]");
+    let clipped = low(&format!("clip = true\n{wide}"));
+    assert_eq!(work.check(&clipped), []);
+
+    // 枠線を残して、形もしっぽも文字も同じ所で切る
+    let project = work.project();
+    let a = arrange(&project, &project.parse_page(1, &clipped).unwrap()).unwrap();
+    let (frame, clip) = (a.panel("p2").unwrap().shape.frame.bounds(), a.balloons[0].clip.clone().unwrap());
+    assert!((clip.bounds()[1] - frame[1] - 0.4).abs() < 0.01, "{clip:?} {frame:?}");
+    let drawn = |source: &str| {
+        let scene = compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
+        let cut = |i: &Item| match i {
+            Item::Shapes { clip, .. } | Item::Glyphs { clip, .. } => clip.is_some(),
+            Item::Image { .. } => false,
+        };
+        scene.items.iter().map(cut).collect::<Vec<_>>()
+    };
+    assert_eq!(drawn(&clipped), [false, false, true, true]);
+    assert_eq!(drawn(&low(wide)), [false, false, false, false]);
+    assert!(show(&project, 1, &clipped).unwrap().balloons[0].clip);
+
+    // 文字まで切れたら読めないので、エラーにする
+    let small = "text = \"もうだめ\"";
+    let d = work.fixed(Rule::TextCut, &page("", &balloon("b1", [0.0, 0.5], &format!("clip = true\n{small}"))));
+    assert!(d.severity == Severity::Error && d.fixes.len() == 2, "{d:?}");
+    // 描き文字は、わざと切ることもある
+    let sfx = page("", &balloon("s1", [0.0, 0.5], "clip = true\nshape = \"none\"\ntext = \"ドン\""));
+    let d = work.fixed(Rule::TextAcrossPanel, &sfx);
+    assert!(d.severity == Severity::Warning && d.message.contains("切れて"), "{d:?}");
+}
+
+#[test]
+fn joined_balloons_are_kept_inside_together() {
+    let work = Work::new("clip-joined");
+    let two = |first: &str, second: &str| {
+        let b1 = balloon("b1", [0.6, 0.4], &format!("{first}\ntext = \"ねえ\""));
+        page("", &(b1 + &balloon("b2", [0.4, 0.5], &format!("{second}\nconnect_to = \"b1\"\ntext = \"うん\""))))
+    };
+    let project = work.project();
+    let clips = |source: &str| {
+        let a = arrange(&project, &project.parse_page(1, source).unwrap()).unwrap();
+        a.balloons.iter().map(|b| b.clip.is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(clips(&two("clip = true", "")), [true, true]);
+    assert_eq!(clips(&two("", "clip = true")), [false, false]);
+    // 直し方は、切るかどうかを決めているほうに書く
+    let cut = two("clip = true", "").replace("[0.4, 0.5]", "[0.0, 0.5]");
+    let d = work.only(Rule::TextCut, &cut);
+    let edited = apply_to_page(&project, 1, &cut, &[d.fixes.last().unwrap().clone()]).unwrap();
+    assert!(d.target == "p1/b2" && !edited.contains("clip"), "{edited}");
+    assert_eq!(work.check(&edited), []);
+}
+
+#[test]
 fn reading_order() {
     let two = |a, b| page("", &(balloon("b1", a, "text = \"はい\"") + &balloon("b2", b, "text = \"いいえ\"")));
     let mut work = Work::new("order");
