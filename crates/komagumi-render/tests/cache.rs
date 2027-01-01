@@ -9,7 +9,7 @@ use komagumi_render::{Area, Cache, Options, render, render_with};
 
 #[test]
 fn cached_pictures_are_the_same() {
-    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample");
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample");
     let root = std::env::temp_dir().join(format!("komagumi-cache-{}", std::process::id()));
     fs::create_dir_all(root.join("assets")).unwrap();
     for entry in fs::read_dir(sample.join("assets")).unwrap() {

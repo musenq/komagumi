@@ -73,7 +73,7 @@ komagumi schema page                        # 原稿フォーマットのJSON Sc
 
 レイアウト確認用として、`render 1 --panel p2` で特定コマを拡大描画したり、`render 1 --ids` でコマ・フキダシのIDを重ねて表示したりできます。
 
-付属のサンプルを描画するには `komagumi -p examples/sample render` を実行します。
+付属のサンプル「メロンパンと傘」を描画するには `komagumi -p examples/sample render` を実行します。`--edition en` を付けると英語版を描画します。
 
 作成したページをマウスで編集するには、`komagumi-editor my-manga` でエディタを起動します。操作方法は[マニュアルの「エディタで編集する」](docs/manual.md#5-エディタで編集する)を参照してください。
 
@@ -133,6 +133,8 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
 ## ライセンス
 
 ソースコードは[MIT](LICENSE-MIT)と[Apache-2.0](LICENSE-APACHE)のデュアルライセンスです。
+
+見本「メロンパンと傘」の絵（マニュアルの画像を含みます）は対象外で、見本としての利用に限ります。詳しくは[見本の絵の利用条件](examples/sample/LICENSE.md)を参照してください。
 
 内蔵フォントは[SIL Open Font License 1.1](crates/komagumi-core/fonts)で提供されています。
 

@@ -1,27 +1,28 @@
 schema = 1
-title = "しめきり10分前"
+title = "メロンパンと傘"
+
+[page]
+size = [182, 257]        # B5
+bleed = 3
+direction = "rtl"
 
 [styles.normal]
 font = "antique"
-size = 21
+size = 20
 
-[styles.shout]
+[styles.shout]           # 叫び
 font = "gothic"
-size = 30
+size = 26
 line_height = 1.25
-
-[styles.narration]
-font = "antique"
-size = 17
 
 [styles.sfx]             # 描き文字
 font = "gothic"
 size = 44
 outline = 0.8
 
-[styles.mixed]           # 漢字を太く、かなを少し大きく
+[styles.narration]
 font = "antique"
-size = 18
-line_height = 1.5
-kanji = { font = "gothic", scale = 0.95 }
-kana = { scale = 1.05 }
+size = 17
+
+[en]                     # 英語版（--edition en で書き出す）
+title = "Melon Bread and an Umbrella"

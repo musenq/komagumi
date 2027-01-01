@@ -6,7 +6,7 @@
 
 A comic and manga typesetting tool built for both humans and AI to work on the same manuscript files. Bring your artwork and dialogue to lay out panels, place balloons, and typeset text via CLI or AI, then fine-tune pages in the dedicated GUI editor. Supports both English comics and Japanese vertical-text manga.
 
-![Sample page](examples/sample/preview.png)
+![Sample page](examples/sample/preview-en.png)
 
 Manuscripts are stored as clean [TOML files](examples/sample/pages/001.toml). AI clients like Claude Code, Codex, and Antigravity can edit manuscripts, render previews, and adjust layouts while inspecting the output.
 
@@ -76,7 +76,7 @@ komagumi schema page                         # output the JSON Schema for editor
 
 To inspect layouts, zoom into a single panel with `render 1 --panel p2`, or overlay panel and balloon IDs with `render 1 --ids`.
 
-To render the bundled sample project (a Japanese manga), run `komagumi -p examples/sample render`.
+To render the bundled sample (a Japanese manga with an English edition), run `komagumi -p examples/sample --edition en render`. Leave out `--edition en` for the Japanese original.
 
 To edit pages visually with a mouse, launch the GUI editor with `komagumi-editor my-comic`. See ["Edit in the editor" in the manual](docs/manual.en.md#5-edit-in-the-editor).
 
@@ -136,6 +136,8 @@ Run `cargo test` to run the test suite, which compares rendered sample pages aga
 ## License
 
 Source code is dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+The artwork of the sample "Melon Bread and an Umbrella", including the images in the manual, is not covered by these licenses and may be used only as a sample. See the [terms of use for the sample artwork](examples/sample/LICENSE.md).
 
 Built-in fonts are provided under the [SIL Open Font License 1.1](crates/komagumi-core/fonts):
 

@@ -124,7 +124,7 @@ Run the remaining commands from inside the `my-comic` folder. To run commands fr
 
 ### Lay out the panels and place the images
 
-Copy four images into `assets/`. Use `cut01.png` through `cut04.png` from `sample/assets/` in the archive you extracted during installation (or `examples/sample/assets/` if you built from source).
+Copy the six images `cut01.png` through `cut06.png` into `assets/`. They are in `sample/assets/` in the archive you extracted during installation (or `examples/sample/assets/` if you built from source). This chapter uses four of them.
 
 Open `pages/001.toml` and replace its contents with the following:
 
@@ -134,30 +134,34 @@ schema = 1
 [layout]
 rows = [
   { height = 3, panels = ["p1"] },
-  { height = 3, panels = ["p2", "p3"], widths = [2, 3], lean = [7] },
+  { height = 3, panels = ["p2", "p3"], widths = [3, 2], lean = [7] },
   { height = 3, panels = ["p4"] },
 ]
 
 [[panel]]
 id = "p1"
 image = "assets/cut01.png"
+focus = [0.5, 0.35]
 
 [[panel]]
 id = "p2"
 image = "assets/cut02.png"
+focus = [0.5, 0.3]
+keepout = [{ label = "face", rect = [0.40, 0.165, 0.22, 0.165] }]
 
 [[panel]]
 id = "p3"
 image = "assets/cut03.png"
-keepout = [{ label = "face", rect = [0.34, 0.36, 0.40, 0.50] }]
 
 [[panel]]
 id = "p4"
-image = "assets/cut04.png"
+image = "assets/cut06.png"
+focus = [0.5, 0.27]
 ```
 
 - `rows` defines the rows from top to bottom. `height` sets each row's relative height, so all three rows here are equal
 - `panels` lists panel IDs **in reading order**. Because this project reads left to right, `p2` is placed on the left and `p3` on the right in the second row
+- `focus` sets which point of the image appears at the center of the panel (`[0, 0]` is the image's top-left, `[1, 1]` its bottom-right; the image center if omitted). Here it is set toward the top to keep the faces in view
 - `widths` sets relative panel widths within the row, and `lean` slants the border between them
 - `keepout` marks a protected area that balloons shouldn't cover. `rect` is `[left, top, width, height]` relative to the image's top-left corner, using values from 0 to 1
 
@@ -179,21 +183,21 @@ Append the following to the end of `pages/001.toml`:
 [[balloon]]
 id = "b1"
 panel = "p1"
-at = [0.78, 0.40]
-text = "How many minutes until the deadline?"
+at = [0.18, 0.40]
+text = "I finally got some melon bread!"
 
 [[balloon]]
 id = "b2"
-panel = "p3"
+panel = "p2"
 shape = "burst"
-at = [0.25, 0.45]
-text = "Ten minutes?!"
+at = [0.30, 0.35]
+text = "Wait, rain?!"
 
 [[balloon]]
 id = "b3"
 panel = "p4"
-at = [0.80, 0.45]
-text = "I asked an AI, and it's **already done!**"
+at = [0.82, 0.40]
+text = "Hey, the rain **stopped!**"
 ```
 
 - `panel` specifies which panel the balloon belongs to
@@ -204,19 +208,19 @@ text = "I asked an AI, and it's **already done!**"
 Run `komagumi render` again. You'll see this warning:
 
 ```text
-warning: page 1, p3/b2 [covers-keepout] Covers 11% of protected area (keepout) "face" in panel "p3". Move it with at, or shrink it with font_scale or size
+warning: page 1, p2/b2 [covers-keepout] Covers 26% of protected area (keepout) "face" in panel "p2". Move it with at, or shrink it with font_scale or size
 ```
 
 ![The page with a balloon over the face](images/manual-en-2.png)
 
-Balloon `b2` in panel `p3` overlaps the `face` region defined in `keepout`. Whenever komagumi detects layout issues, it flags them and suggests how to fix them.
+Balloon `b2` in panel `p2` overlaps the `face` region defined in `keepout`. Whenever komagumi detects layout issues, it flags them and suggests how to fix them.
 
 ### Fix the warning
 
 Update `at` on `b2` to move the balloon up and to the left:
 
 ```toml
-at = [0.17, 0.25]
+at = [0.17, 0.20]
 ```
 
 Run `komagumi render` again. Once the warning disappears, you have the finished page shown at the top of this chapter.
@@ -317,7 +321,7 @@ Start a new conversation and approve the `komagumi` tool permissions when prompt
 
 When laying out a page from scratch, give the AI your image filenames, story beats, and dialogue direction:
 
-> Lay out page 1 using cut01.png through cut04.png in assets, in order. It's a quick gag about panicking before a deadline: panel 2 shows a clock, panel 3 is a shout, and panel 4 is a happy ending. Feel free to write the dialogue.
+> Lay out page 1 using cut01.png, cut02.png, cut03.png, and cut06.png in assets, in order. A girl is about to eat melon bread on the school roof when it starts to rain: in panel 2 she is surprised by the rain, in panel 3 a friend arrives with an umbrella, and in panel 4 the rain has stopped. Feel free to write the dialogue.
 
 After reviewing the output, ask for targeted adjustments:
 

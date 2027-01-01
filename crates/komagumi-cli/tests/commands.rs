@@ -170,7 +170,7 @@ fn an_electronic_book_is_written() {
 #[test]
 fn printing_warns_about_rough_line_art() {
     let work = Work::new("print");
-    let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample/assets/cut01.png");
+    let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../komagumi-render/tests/sample/assets/cut01.png");
     std::fs::copy(art, work.0.join("assets/cut01.png")).unwrap();
     replace(&work.page(), "# image", "image");
     for (args, printing) in [
@@ -469,7 +469,7 @@ fn follow(manual: &str, language: &str) {
 
     let work = Work(std::env::temp_dir().join(format!("komagumi-cli-manual-{language}-{}", std::process::id())));
     assert!(work.run_in(language, &["new", work.0.to_str().unwrap(), "--language", language]).status.success());
-    for n in 1..=4 {
+    for n in 1..=6 {
         let name = format!("assets/cut{n:02}.png");
         std::fs::copy(repository.join("examples/sample").join(&name), work.0.join(&name)).unwrap();
     }
@@ -483,8 +483,10 @@ fn follow(manual: &str, language: &str) {
     let page = format!("{panels}\n{balloons}");
     let warning = check(&page);
     assert!(warning.contains("covers-keepout") && manual.contains(warning.trim_end()), "{warning}");
-    assert!(page.contains("at = [0.25, 0.45]\n"));
-    assert_eq!(check(&page.replace("at = [0.25, 0.45]\n", fixed)), "");
+    // 「b2 の at を書き換える」
+    let (before, b2) = page.split_once("id = \"b2\"").unwrap();
+    let at = b2.lines().find(|line| line.starts_with("at = ")).unwrap();
+    assert_eq!(check(&format!("{before}id = \"b2\"{}", b2.replacen(&format!("{at}\n"), fixed, 1))), "");
 }
 
 #[test]

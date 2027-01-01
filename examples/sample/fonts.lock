@@ -1,4 +1,7 @@
-# 使ったフォントの記録。komagumi が書くので、手で直さない
+# 使用フォントの記録（komagumi が自動生成するため手動編集しないでください）
 [fonts]
 antique = "b88fd5138c77c1359406051786d45c88ab34e2040c6dfa385f00a4e17edaab52"
+bangers = "4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824"
+comic = "3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e"
+comic-italic = "5c312c2a2fa64eee82f3b87fcfab8f3b12a5e59b043124401d322eb323cfbf16"
 gothic = "795819a979184981842994d8f4eb9e14ce443d687bd5e731d6ca67ded8f92261"

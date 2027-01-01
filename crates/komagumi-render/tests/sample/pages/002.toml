@@ -1,0 +1,87 @@
+schema = 1
+
+# トゲ、雲、ルビ、自動の改行、書体の使い分けの見本
+[layout]
+rows = [
+  { height = 78, panels = ["p1", "p2"], widths = [3, 2], lean = [-6] },
+  { height = 70, panels = ["p3"], slant = -8 },
+  { height = 74, panels = ["p4", "p5"], widths = [2, 3] },
+]
+
+[[panel]]
+id = "p1"
+image = "assets/cut03.png"
+keepout = [{ label = "顔", rect = [0.34, 0.36, 0.40, 0.50] }]
+
+[[panel]]
+id = "p2"
+
+[[panel]]
+id = "p3"
+image = "assets/cut01.png"
+focus = [0.40, 0.50]
+
+[[panel]]
+id = "p4"
+
+[[panel]]
+id = "p5"
+image = "assets/cut04.png"
+focus = [0.45, 0.55]
+
+# 叫び。トゲのフキダシ
+[[balloon]]
+id = "b1"
+panel = "p1"
+shape = "burst"
+style = "shout"
+at = [0.84, 0.24]
+text = """
+もう
+朝!?"""
+
+# 考えごと。改行のない長い文は自動で折られる
+[[balloon]]
+id = "b2"
+panel = "p2"
+shape = "cloud"
+at = [0.50, 0.42]
+tail_to = [0.14, 0.95]
+text = "あの｜麺《めん》がのびる前に、残りのページも仕上げてしまおう。"
+
+# 黒い絵の上の描き文字
+[[balloon]]
+id = "s1"
+panel = "p3"
+shape = "none"
+style = "sfx"
+at = [0.09, 0.40]
+text = "カタカタ"
+
+[[balloon]]
+id = "b3"
+panel = "p3"
+at = [0.82, 0.46]
+tail_to = [0.62, 0.55]
+text = """
+徹夜《てつや》なら
+慣《な》れてる…"""
+
+# 漢字とかなで書体を分けたナレーション
+[[balloon]]
+id = "n1"
+panel = "p4"
+shape = "box"
+style = "mixed"
+at = [0.55, 0.50]
+text = "そして翌朝、最後の1ページが完成した。"
+
+[[balloon]]
+id = "b4"
+panel = "p5"
+shape = "burst"
+style = "shout"
+at = [0.97, 0.32]
+text = """
+間《ま》に
+合った!!"""

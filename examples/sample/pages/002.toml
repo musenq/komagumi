@@ -1,87 +1,110 @@
 schema = 1
 
-# トゲ、雲、ルビ、自動の改行、書体の使い分けの見本
 [layout]
 rows = [
-  { height = 78, panels = ["p1", "p2"], widths = [3, 2], lean = [-6] },
-  { height = 70, panels = ["p3"], slant = -8 },
-  { height = 74, panels = ["p4", "p5"], widths = [2, 3] },
+  { height = 76, panels = ["p1"] },
+  { height = 84, panels = ["p2"], slant = -6 },
+  { height = 62, panels = ["p3"] },
 ]
 
 [[panel]]
 id = "p1"
-image = "assets/cut03.png"
-keepout = [{ label = "顔", rect = [0.34, 0.36, 0.40, 0.50] }]
+image = "assets/cut04.png"
+focus = [0.5, 0.36]
+keepout = [
+  { label = "顔", rect = [0.235, 0.26, 0.07, 0.125] },
+  { label = "友人の顔", rect = [0.70, 0.21, 0.095, 0.11] },
+]
 
 [[panel]]
 id = "p2"
+image = "assets/cut05.png"
+focus = [0.5, 0.38]
+keepout = [
+  { label = "顔", rect = [0.345, 0.24, 0.10, 0.17] },
+  { label = "友人の顔", rect = [0.55, 0.24, 0.11, 0.155] },
+  { label = "メロンパン", rect = [0.445, 0.435, 0.205, 0.11] },
+]
 
 [[panel]]
 id = "p3"
-image = "assets/cut01.png"
-focus = [0.40, 0.50]
+image = "assets/cut06.png"
+focus = [0.45, 0.25]
+bleed = ["bottom"]
+keepout = [
+  { label = "顔", rect = [0.35, 0.21, 0.19, 0.145] },
+]
 
-[[panel]]
-id = "p4"
-
-[[panel]]
-id = "p5"
-image = "assets/cut04.png"
-focus = [0.45, 0.55]
-
-# 叫び。トゲのフキダシ
 [[balloon]]
 id = "b1"
 panel = "p1"
-shape = "burst"
-style = "shout"
-at = [0.84, 0.24]
-text = """
-もう
-朝!?"""
+at = [0.93, 0.36]
+font_scale = 0.9
+tail_to = "友人の顔"
+text = "雨の日くらい、教室で食べなよ"
+en = { text = "You could eat in the classroom when it rains, you know." }
 
-# 考えごと。改行のない長い文は自動で折られる
 [[balloon]]
 id = "b2"
-panel = "p2"
-shape = "cloud"
-at = [0.50, 0.42]
-tail_to = [0.14, 0.95]
-text = "あの｜麺《めん》がのびる前に、残りのページも仕上げてしまおう。"
-
-# 黒い絵の上の描き文字
-[[balloon]]
-id = "s1"
-panel = "p3"
-shape = "none"
-style = "sfx"
-at = [0.09, 0.40]
-text = "カタカタ"
+panel = "p1"
+at = [0.10, 0.27]
+tail_to = "顔"
+text = "だって、さっきまで晴れてたんだもん!"
+en = { text = "But it was sunny a minute ago!" }
 
 [[balloon]]
 id = "b3"
-panel = "p3"
-at = [0.82, 0.46]
-tail_to = [0.62, 0.55]
-text = """
-徹夜《てつや》なら
-慣《な》れてる…"""
-
-# 漢字とかなで書体を分けたナレーション
-[[balloon]]
-id = "n1"
-panel = "p4"
-shape = "box"
-style = "mixed"
-at = [0.55, 0.50]
-text = "そして翌朝、最後の1ページが完成した。"
+panel = "p1"
+at = [0.55, 0.74]
+tail_to = "友人の顔"
+text = "ほら、入って。パンが濡れるよ"
+en = { text = "Come on, get under. Your bread's getting wet." }
 
 [[balloon]]
 id = "b4"
-panel = "p5"
-shape = "burst"
-style = "shout"
-at = [0.97, 0.32]
-text = """
-間《ま》に
-合った!!"""
+panel = "p1"
+at = [0.10, 0.88]
+tail_to = "顔"
+text = "私の心配は!?"
+en = { text = "What about **me**?!" }
+
+[[balloon]]
+id = "n1"
+panel = "p2"
+shape = "box"
+style = "narration"
+at = [0.96, 0.12]
+text = "放課後。"
+en = { text = "After school." }
+
+[[balloon]]
+id = "b5"
+panel = "p2"
+at = [0.85, 0.46]
+tail_to = "友人の顔"
+text = "私のぶんまで、買ってあったの?"
+en = { text = "You bought one for me, too?" }
+
+[[balloon]]
+id = "b6"
+panel = "p2"
+at = [0.12, 0.36]
+tail_to = "顔"
+text = "傘のお礼! 一緒に食べたほうが、おいしいもん"
+en = { text = "To thank you for the umbrella! It tastes better when we eat together." }
+
+[[balloon]]
+id = "b7"
+panel = "p3"
+at = [0.88, 0.40]
+text = "あっ、雨やんだよ!"
+en = { text = "Hey, the rain stopped!" }
+
+[[balloon]]
+id = "b8"
+panel = "p3"
+shape = "cloud"
+at = [0.15, 0.45]
+tail_to = [0.02, 0.96]
+text = "……もう少し、降っててもよかったのに"
+en = { text = "...I wouldn't have minded if it rained a little longer." }

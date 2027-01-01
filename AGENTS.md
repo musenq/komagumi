@@ -47,4 +47,4 @@ cargo run --release -- -p examples/sample render   # examples/sample/out/ の画
 
 プッシュするたびに、CIが3つのOSで確かめる。時間がかかるので、先に手元で確認を済ませる。配布のタグは、CIが通ったコミットに付ける。
 
-見た目を意図して変えたときは、見本ページを目で確かめてから、環境変数 `UPDATE_GOLDEN=1` を付けて `cargo test` を実行し、基準画像を更新する。PowerShellでは `$env:UPDATE_GOLDEN=1; cargo test; Remove-Item Env:UPDATE_GOLDEN`。
+見た目を意図して変えたときは、テスト用の作品（`crates/komagumi-render/tests/sample`。公開する見本 `examples/sample` とは別）のページを目で確かめてから、環境変数 `UPDATE_GOLDEN=1` を付けて `cargo test` を実行し、基準画像を更新する。PowerShellでは `$env:UPDATE_GOLDEN=1; cargo test; Remove-Item Env:UPDATE_GOLDEN`。

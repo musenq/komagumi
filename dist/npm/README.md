@@ -44,6 +44,8 @@ MITとApache-2.0のデュアルライセンスです。内蔵フォントはSIL 
 
 A comic and manga typesetting tool built for both humans and AI to work on the same manuscript files. Bring your artwork and dialogue to lay out panels, place balloons, typeset text, and export PDF, EPUB, and PSD files via CLI or AI. Supports both English comics and Japanese vertical-text manga. Output defaults to English unless your OS is set to Japanese (override with `KOMAGUMI_LANG=en` or `ja`).
 
+![Sample page](https://raw.githubusercontent.com/musenq/komagumi/main/examples/sample/preview-en.png)
+
 This package includes the `komagumi` CLI and MCP server for Windows (x64), macOS, and Linux (x64). For the GUI editor, download prebuilt binaries from [GitHub Releases](https://github.com/musenq/komagumi/releases).
 
 ### Use with an AI client

@@ -1,0 +1,27 @@
+schema = 1
+title = "しめきり10分前"
+
+[styles.normal]
+font = "antique"
+size = 21
+
+[styles.shout]
+font = "gothic"
+size = 30
+line_height = 1.25
+
+[styles.narration]
+font = "antique"
+size = 17
+
+[styles.sfx]             # 描き文字
+font = "gothic"
+size = 44
+outline = 0.8
+
+[styles.mixed]           # 漢字を太く、かなを少し大きく
+font = "antique"
+size = 18
+line_height = 1.5
+kanji = { font = "gothic", scale = 0.95 }
+kana = { scale = 1.05 }

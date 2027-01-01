@@ -22,6 +22,7 @@
   - [x] npmの4つのパッケージで `npm.yml` を信頼する設定をし、Releasesの公開で承認待ちとして送り、人が承認して公開（この流れを使うのは初めて）
   - 注意点：承認してから本体のファイルが配られるまで、数分かかることがある。今回はLinux用だけ約5分遅れ、その間はLinuxの `npx` が失敗した。次からは、OS別の3つを承認し、3つのファイルをダウンロードできることを確かめてから `komagumi` を承認する
   - 注意点：GitHubのmacOSのマシンが混んでいると、15分待って打ち切られる。失敗したジョブだけをやり直せばよい
+- [x] 見本を「メロンパンと傘」（2ページ、英語版つき）に替え、README・マニュアル3章の画像と手順を作り直す（2027年1月2日）。前の見本は、軽く、出力のずれを見つける基準画像に合うため、テスト用の作品として `crates/komagumi-render/tests/sample` に移した。絵は見本としての利用に限る（`examples/sample/LICENSE.md`）。付属のサンプルとマニュアルを合わせるため、プッシュは次の版を出すときに行う
 - [ ] **（未確認）** 出力PSDをCLIP STUDIO PAINT / Photoshopで、出力EPUBをKindle Previewer / 電子書籍リーダーで開いて実機確認する。確認環境が整い次第実施し、完了後に `manual.md`・`format.md`・`README.md` の「未確認」表記を外す
 - [x] リポジトリとGitHub Releasesを、UI・ドキュメントは日本語のまま公開する（2027年1月1日。ログインなしでREADME・マニュアル・配布ファイルを開けることを確認）
 - [x] npmで配布し、`claude mcp add komagumi -- npx -y komagumi@latest mcp` で導入できるようにする（2027年1月1日に `0.4.0` を公開。Linux・Windowsでnpmから導入し、MCPでページを描けることと、Windows版Claude Codeがつながることを確認）

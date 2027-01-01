@@ -124,7 +124,7 @@ cd my-manga
 
 ### コマ割りをして画像を配置する
 
-`assets/` にイラスト4枚をコピーします。インストール時に展開したフォルダの `sample/assets/` にある `cut01.png`〜`cut04.png` を使ってください（ソースからビルドした場合はリポジトリの `examples/sample/assets/` にあります）。
+`assets/` にイラスト6枚をコピーします。インストール時に展開したフォルダの `sample/assets/` にある `cut01.png`〜`cut06.png` です（ソースからビルドした場合はリポジトリの `examples/sample/assets/` にあります）。この章では、このうち4枚を使います。
 
 `pages/001.toml` を開き、内容をすべて次の内容に置き換えます。
 
@@ -134,30 +134,34 @@ schema = 1
 [layout]
 rows = [
   { height = 3, panels = ["p1"] },
-  { height = 3, panels = ["p2", "p3"], widths = [2, 3], lean = [7] },
+  { height = 3, panels = ["p2", "p3"], widths = [3, 2], lean = [7] },
   { height = 3, panels = ["p4"] },
 ]
 
 [[panel]]
 id = "p1"
 image = "assets/cut01.png"
+focus = [0.5, 0.35]
 
 [[panel]]
 id = "p2"
 image = "assets/cut02.png"
+focus = [0.5, 0.3]
+keepout = [{ label = "顔", rect = [0.40, 0.165, 0.22, 0.165] }]
 
 [[panel]]
 id = "p3"
 image = "assets/cut03.png"
-keepout = [{ label = "顔", rect = [0.34, 0.36, 0.40, 0.50] }]
 
 [[panel]]
 id = "p4"
-image = "assets/cut04.png"
+image = "assets/cut06.png"
+focus = [0.5, 0.27]
 ```
 
 - `rows` は上から順に並ぶ段です。`height` は段の高さの比率を表し、ここでは3段すべて同じ高さになります
 - `panels` にはコマIDを**読む順**に並べます。右開き（右から左）なので、2段目は `p2` が右、`p3` が左に配置されます
+- `focus` は画像のどこをコマの中央に見せるかです（画像の左上が `[0, 0]`、右下が `[1, 1]`。省略すると画像の中央）。ここでは顔が見えるように上寄りにしています
 - `widths` はコマ幅の比率、`lean` はコマ間境界線の傾きです
 - `keepout` はフキダシなどで隠したくない保護領域です。`rect` に画像左上を基準とした `[左, 上, 幅, 高さ]` を0〜1の割合で指定します
 
@@ -179,28 +183,28 @@ komagumi render
 [[balloon]]
 id = "b1"
 panel = "p1"
-at = [0.82, 0.40]
+at = [0.86, 0.45]
 text = """
-しめきりまで、
-あと何分?"""
+メロンパン、
+やっと買えた!"""
 
 [[balloon]]
 id = "b2"
-panel = "p3"
+panel = "p2"
 shape = "burst"
 style = "shout"
-at = [0.25, 0.45]
+at = [0.72, 0.38]
 text = """
-あと
-10分!?"""
+えっ、
+雨!?"""
 
 [[balloon]]
 id = "b3"
 panel = "p4"
-at = [0.82, 0.45]
+at = [0.84, 0.42]
 text = """
-AIに頼んだら、
-もうできた!"""
+あっ、
+雨やんだよ!"""
 ```
 
 - `panel` はフキダシを配置するコマのIDです
@@ -211,19 +215,19 @@ AIに頼んだら、
 再度 `komagumi render` を実行すると、次のような警告が表示されます。
 
 ```text
-警告: 1ページ p3/b2 [covers-keepout] コマ「p3」の保護領域 keepout「顔」を10%隠しています。at を動かすか、font_scale や size で小さくしてください
+警告: 1ページ p2/b2 [covers-keepout] コマ「p2」の保護領域 keepout「顔」を31%隠しています。at を動かすか、font_scale や size で小さくしてください
 ```
 
 ![フキダシが顔にかかったページ](images/manual-2.png)
 
-コマ `p3` のフキダシ `b2` が、`keepout` に指定した顔領域に重なっています。このように komagumi は検出した問題と対処法を自動で通知します。
+コマ `p2` のフキダシ `b2` が、`keepout` に指定した顔領域に重なっています。このように komagumi は検出した問題と対処法を自動で通知します。
 
 ### 警告を修正する
 
-`b2` の `at` を次のように書き換えて左上へずらします。
+`b2` の `at` を次のように書き換えて右上へずらします。
 
 ```toml
-at = [0.12, 0.30]
+at = [0.87, 0.27]
 ```
 
 もう一度 `komagumi render` を実行して警告が消えれば、冒頭の見本ページの完成です。
@@ -324,7 +328,7 @@ codex mcp add komagumi -- komagumi mcp
 
 最初のページを組むときは、使用する画像ファイル名・展開・セリフの方針を伝えます。
 
-> assets の cut01.png から cut04.png を順に使って、1ページ目を組んでください。締め切り前に慌てる話で、2コマ目は時計、3コマ目は叫び、4コマ目は喜ぶ場面です。セリフはお任せします。
+> assets の cut01.png・cut02.png・cut03.png・cut06.png を順に使って、1ページ目を組んでください。屋上でメロンパンを食べようとしたら雨が降ってくる話で、2コマ目は雨に驚く場面、3コマ目は友人が傘を持って来る場面、4コマ目は雨がやんだ場面です。セリフはお任せします。
 
 作成後は見た目を見ながら細かな修正を指示できます。
 

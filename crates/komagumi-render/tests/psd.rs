@@ -10,7 +10,7 @@ use psd::Psd;
 
 #[test]
 fn stacked_layers_look_the_same_as_png() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample");
     let mut project = Project::open(root).unwrap();
     project.book.page.background_color = Color([0xfd, 0xf6, 0xec]);
     project.book.page.page_number = Some(PageNumber::Simple(true));
@@ -82,7 +82,7 @@ fn a_figure_out_of_its_frame_gets_its_own_layer() {
                   cutout = { image = \"c.png\", edges = [\"top\"], at = [0.4, 0.4], pick = [0.8, 0.8], flip = true }\n";
     let project = Project {
         root: root.clone(),
-        ..Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample")).unwrap()
+        ..Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample")).unwrap()
     };
     let scene = compose(&project, &project.parse_page(1, source).unwrap()).unwrap();
     let options = Options { dpi: 60.0, area: Area::Trim };

@@ -1,0 +1,68 @@
+schema = 1
+
+[layout]
+rows = [
+  { height = 82, panels = ["p1"], slant = 8 },
+  { height = 74, panels = ["p2", "p3"], widths = [2, 3], lean = [7] },
+  { height = 72, panels = ["p4"] },
+]
+
+[[panel]]
+id = "p1"
+image = "assets/cut01.png"
+focus = [0.45, 0.55]
+bleed = ["top", "left", "right"]
+
+[[panel]]
+id = "p2"
+image = "assets/cut02.png"
+
+[[panel]]
+id = "p3"
+image = "assets/cut03.png"
+focus = [0.5, 0.5]
+
+[[panel]]
+id = "p4"
+image = "assets/cut04.png"
+focus = [0.45, 0.55]
+
+[[balloon]]
+id = "n1"
+panel = "p1"
+shape = "box"
+style = "narration"
+at = [1.00, 0.14]
+text = "12月28日、深夜。"
+
+[[balloon]]
+id = "b1"
+panel = "p1"
+at = [0.77, 0.32]
+tail_to = [0.54, 0.51]
+text = """
+コマ割りも、
+セリフ入れも、
+まだ何も
+終わってない…"""
+
+[[balloon]]
+id = "b2"
+panel = "p3"
+style = "shout"
+at = [0.15, 0.28]
+tail_to = [0.33, 0.74]
+text = """
+あと
+10分!?"""
+
+[[balloon]]
+id = "b3"
+panel = "p4"
+at = [0.80, 0.45]
+tail_to = [0.48, 0.66]
+text = """
+ぜんぶ
+AIに頼んだら、
+「あっ」という間に
+できたー！"""

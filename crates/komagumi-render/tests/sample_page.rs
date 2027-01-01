@@ -1,4 +1,4 @@
-//! 見本の全ページを描き、基準画像と比べる。
+//! テスト用の作品（`tests/sample`）の全ページを描き、基準画像と比べる。
 //! 見た目を意図して変えたときは `UPDATE_GOLDEN=1 cargo test` で基準画像を更新する。
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use komagumi_render::{Area, Options, render};
 
 fn compare(number: u32, golden: &str) {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let project = Project::open(here.join("../../examples/sample")).unwrap();
+    let project = Project::open(here.join("tests/sample")).unwrap();
     let scene = compose(&project, &project.page(number).unwrap()).unwrap();
     assert!(scene.diagnostics.is_empty(), "{:?}", scene.diagnostics);
     let page = render(&scene, Options { dpi: 72.0, area: Area::Bleed }).unwrap();

@@ -14,7 +14,7 @@ use komagumi_render::pdf::{Options as PdfOptions, Pdf};
 use komagumi_render::{Area, Options, Rendered, render};
 
 fn sample() -> Project {
-    Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample")).unwrap()
+    Project::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample")).unwrap()
 }
 
 fn pdf(project: &Project, pages: &[u32]) -> Vec<u8> {
