@@ -77,16 +77,16 @@ GUIエディタの `komagumi-editor` はUbuntu 22.04・Debian 12以降に対応�
 
 いずれのOSでも、最後に `komagumi 0.4.0` のようにバージョンが表示されればインストール完了です。展開したフォルダ内にはサンプル画像が入っており、次の章で使います。
 
-### npmで導入する場合
+### npmでインストールする場合
 
-[Node.js](https://nodejs.org/)（18以降）があれば、コマンドだけをnpmから導入することもできます。
+[Node.js](https://nodejs.org/)（18以降）があれば、`komagumi` コマンドとMCPサーバーをnpmからインストールできます。
 
 ```sh
 npm install -g komagumi
 komagumi --version
 ```
 
-更新するときは `npm install -g komagumi@latest` を実行します。npmにはGUIエディタとサンプル画像が含まれないため、必要な場合は上のダウンロードページから入手してください。
+更新するときは `npm install -g komagumi@latest` を実行してください。npm版にはGUIエディタとサンプル画像が含まれないため、必要な場合は上のダウンロードページから入手してください。
 
 ### ソースからビルドする場合
 
@@ -203,7 +203,7 @@ AIに頼んだら、
 
 - `panel` はフキダシを配置するコマのIDです
 - `at` はフキダシ中心の相対位置です（コマの左上が `[0, 0]`、右下が `[1, 1]`）
-- `text` は原稿の改行がそのまま反映されます。改行を省略した場合は読みやすい位置で自動折り返しされ、フキダシサイズも文字量から自動算出されます
+- `text` は原稿の改行がそのまま反映されます。改行を省略した場合は読みやすい位置で自動折り返しされ、フキダシサイズも文字量に合わせて自動調整されます
 - `shape = "burst"` は叫びのトゲ、`style = "shout"` は `komagumi.toml` で定義された太ゴシック体のスタイルです
 
 再度 `komagumi render` を実行すると、次のような警告が表示されます。
@@ -242,13 +242,13 @@ at = [0.12, 0.30]
 
 ## 4. AIに依頼して作る
 
-原稿を手書きせず、「このセリフを少し左にずらして」といった自然言語でAIに編集を依頼できます。AIは原稿を書き換え、描画画像を確認しながら検査の警告まで自動で調整します。
+原稿を手動で編集しなくても、「このセリフを少し左にずらして」と伝えるだけでAIに編集を任せられます。AIは原稿を書き換え、描画画像を確認しながら検査の警告まで自動で調整します。
 
 ### MCPサーバーを接続する
 
-MCP（Model Context Protocol）に対応したAIクライアントから利用できます。お使いのクライアントの手順に沿って登録してください。
+MCP（Model Context Protocol）に対応したAIクライアントから利用できます。お使いのクライアントに合わせて登録してください。
 
-[Node.js](https://nodejs.org/)があれば、以下の1行を実行するだけで登録できます。`komagumi` を先にインストールしておく必要はなく、起動するたびに最新版を確認します。
+[Node.js](https://nodejs.org/)（18以降）があれば、次のコマンドを実行するだけで登録できます。事前に `komagumi` をインストールしておく必要はなく、実行時に最新版が使われます。
 
 #### Claude Code
 
@@ -258,29 +258,29 @@ MCP（Model Context Protocol）に対応したAIクライアントから利用�
 claude mcp add komagumi -- npx -y komagumi@latest mcp
 ```
 
-操作の対象は、Claude Codeで開いているフォルダです。登録は作品フォルダごとに行います。
+Claude Codeで開いているフォルダが対象になります。登録は作品フォルダごとに行ってください。
 
 #### Codex
 
-次を1回実行します。
+次のコマンドを実行します。
 
 ```sh
 codex mcp add komagumi -- npx -y komagumi@latest mcp
 ```
 
-操作の対象は、Codexで開いているフォルダです。登録はすべてのフォルダで共通なので、別の作品でもそのまま使えます。Codexを作品フォルダで起動し、`/mcp` と入力して `komagumi` が表示されれば接続できています。
+Codexで開いているフォルダが対象になります。登録はすべてのフォルダで共通のため、一度登録すれば別の作品でもそのまま使えます。作品フォルダでCodexを起動し、`/mcp` と入力して `komagumi` が表示されれば接続完了です。
 
 #### Antigravity
 
-`/path/to/my-manga` を実際の作品フォルダのパスに置き換えて、次を実行します。
+`/path/to/my-manga` を実際の作品フォルダのパスに置き換えて実行します。
 
 ```sh
 agy mcp add komagumi -- npx -y komagumi@latest -p /path/to/my-manga mcp
 ```
 
-Antigravityでは、開いているフォルダが操作の対象になるとは限らないため、必ず `-p` で作品フォルダを指定してください。別の作品に切り替えるときは、パスを変えてもう一度実行すると登録が置き換わります。
+Antigravityでは開いているフォルダが自動で対象にならないため、必ず `-p` で作品フォルダを指定してください。別の作品に切り替えるときは、パスを変えてもう一度実行すると設定が上書きされます。
 
-`agy` コマンドを使わない場合は、設定ファイル `mcp_config.json` に次のように記述します。
+`agy` コマンドを使わずに設定ファイル `mcp_config.json` で登録する場合は、次のように記述します。Windowsのパスは `C:\\Users\\name\\my-manga` のようにバックスラッシュを二重にしてください（コマンドで登録する場合は不要です）。
 
 ```json
 {
@@ -295,29 +295,28 @@ Antigravityでは、開いているフォルダが操作の対象になるとは
 
 設定ファイルは次の手順で開けます。すでに他のサーバーが登録されている場合は、`mcpServers` の中に `komagumi` の項目だけを追加してください。
 
-- **Antigravity（アプリ）**：「MCP Servers」の見出しにある「Copy Config File Path」でファイルの場所をコピーして開きます
-- **Antigravity IDE**：エージェントパネル上部の「…」から「MCP Servers」→「Manage MCP Servers」→「View raw config」を選びます
+- **Antigravity（アプリ）**：「MCP Servers」の見出しにある「Copy Config File Path」でパスをコピーして開きます
+- **Antigravity IDE**：エージェントパネル上部の「…」→「MCP Servers」→「Manage MCP Servers」→「View raw config」を選びます
 
-作品ごとに設定を分けたい場合は、同じ内容を作品フォルダ内の `.agents/mcp_config.json` に保存します。この設定は、Antigravityでそのフォルダを信頼すると有効になります。
+作品ごとに設定を分けたい場合は、同じ内容を作品フォルダ内の `.agents/mcp_config.json` に保存します。この設定はAntigravityでそのフォルダを信頼すると有効になります。
 
 #### その他のクライアント
 
-各クライアントのMCPサーバー設定に、Antigravityの `mcp_config.json` と同じ内容を記述してください。ファイルの場所や書き方は、クライアントの説明を確認してください。
+各クライアントのMCPサーバー設定に、上の `mcp_config.json` と同じ内容を記述してください。設定ファイルの場所や書式は、各クライアントのドキュメントを参照してください。
 
 #### インストール済みの komagumi を使う場合
 
-Node.jsを使わない場合は、上の各コマンドの `npx -y komagumi@latest` を `komagumi` に置き換えます。たとえばCodexでは次のようになります。
+Node.jsを使わない場合は、上の各コマンドの `npx -y komagumi@latest` を `komagumi` に置き換えてください。たとえばCodexでは次のようになります。
 
 ```sh
 codex mcp add komagumi -- komagumi mcp
 ```
 
-設定ファイルに記述する場合は、`command` を `komagumi`、`args` を `["-p", "/path/to/my-manga", "mcp"]` にします。Claude Codeでは、作品フォルダ直下の `.mcp.json` に記述できます。
+設定ファイルに記述する場合は、`command` を `komagumi`、`args` を `["-p", "/path/to/my-manga", "mcp"]` にします。Claude Codeでは作品フォルダ直下の `.mcp.json` に記述できます。
 
-#### 登録したあと
+#### 登録後の手順
 
-- 新しい会話を開始し、`komagumi` ツールの使用許可を求められたら承認します
-- 設定ファイル（JSON）に書くWindowsのパスは、`C:\\Users\\name\\my-manga` のようにバックスラッシュを二重にします。コマンドで登録する場合は二重にする必要はありません
+登録が終わったら新しい会話を開始し、`komagumi` ツールの使用許可を求められたら承認してください。
 
 ### 指示の例
 
@@ -580,7 +579,7 @@ AIに依頼する場合は「英語版を作って」と伝えてください。
 
 ### 未確認の項目
 
-以下の項目は検証環境がないため実機での確認が未完了です。本番の入稿や公開の前に、少数ページで事前テストを行ってください。
+以下の項目は検証環境がないため、実機での確認が済んでいません。本番の入稿や公開の前に、少数ページで事前テストを行ってください。
 
 - **PSD（未確認）**：CLIP STUDIO PAINTおよびPhotoshopでの読み込み、印刷所での入稿受付（※PSD内の合成結果がPNG出力と一致することはプログラム上のテストで確認済み）
 - **EPUB（未確認）**：Kindle Previewer・各ストアの確認ツール・電子書籍リーダーでの表示（※EPUBCheckでの構文検証はエラー・警告0件を確認済み）
@@ -654,4 +653,4 @@ komagumi render 1 --ids --grid
 | 出力PDFのファイルサイズが大きい | `--lossless` を付けている場合は外してください。それでも大きい場合は元イラストの解像度を下げてください |
 | AIクライアントがkomagumiに接続できない | MCP設定の `command` に `komagumi` のフルパスを指定してください（macOS/Linuxは `which komagumi`、Windowsは `where.exe komagumi` で確認） |
 | AIがkomagumiのMCPツールを使ってくれない | 新しい会話を開始して「komagumiのMCPツールを使って」と明示してください。それでも反応しない場合は設定ファイル内の作品フォルダパスを確認してください |
-| AIが別のフォルダを操作している、作品が見つからないと言われる | 登録時の `mcp` の前に `-p <作品フォルダ>` を付けて、対象のフォルダを指定してください。Antigravityでは必ず指定が必要です |
+| AIが別のフォルダを操作している／「作品が見つからない」と言われる | 登録時の `mcp` の前に `-p <作品フォルダ>` を付けて対象フォルダを指定してください（Antigravityでは必須です） |
