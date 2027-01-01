@@ -24,6 +24,8 @@ pub(super) enum Act {
     /// ページに直接置く、題名などの文字
     AddTitle,
     AddPanel(String, Edge),
+    /// コマの何番目かの範囲を消す。最後は、消すものの名前
+    RemoveFace(String, usize, String),
     /// 境界の傾きをなくす
     Straighten(Place),
     /// 境界の空白を、書いていないときの値に戻す
@@ -81,7 +83,17 @@ impl Work {
         };
         let base = base.clone();
         let (edits, added) = match &act {
-            Act::Set(id, values) => (Some(vec![set(id, values.clone())]), None),
+            Act::Set(id, values) => {
+                // 人物を替えると、その顔を指すしっぽの相手がなくなる
+                let gone = values.iter().any(|(key, value)| *key == "cutout" && value.get("keepout").is_none());
+                let mut edits = if gone { sheet.leave_cutout(id) } else { vec![] };
+                edits.push(set(id, values.clone()));
+                (Some(edits), None)
+            }
+            Act::RemoveFace(panel, face, label) => {
+                let same = sheet.faces(panel).get(*face).is_some_and(|f| f.label == *label);
+                (same.then(|| sheet.remove_face(panel, *face)).flatten(), None)
+            }
             Act::Reshape(id, shape) => {
                 let mut values = vec![("shape", json!(shape.name()))];
                 if *shape == Shape::None {
@@ -183,7 +195,7 @@ impl Work {
     }
 
     /// 選んだコマ
-    pub(super) fn panel(&mut self, ui: &mut egui::Ui, id: &str, window: Option<&eframe::Frame>) {
+    pub(super) fn panel(&mut self, ui: &mut egui::Ui, id: &str, ime: &mut Ime, window: Option<&eframe::Frame>) {
         let last = self.written().is_some_and(|p| p.panels.len() < 2);
         let mut act = None;
         ui.horizontal(|ui| {
@@ -228,6 +240,7 @@ impl Work {
 
         let (changed, resized, choose_cutout) = self.cutout(ui, id, panel.cutout.as_ref());
         act = changed.or(act);
+        act = self.face_list(ui, id, ime).or(act);
         let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
 
         section(ui, icons::SQUARE, "枠");
@@ -411,6 +424,7 @@ impl Work {
         }
         section(ui, icons::CHAT_TEARDROP, "しっぽとつなぎ");
         self.tail(ui);
+        act = self.speaker(ui, &id).or(act);
         if let Some(to) = self.partner(ui, &id, balloon.connect_to.as_deref()) {
             act = Some(Act::Set(id.clone(), vec![("connect_to", to)]));
         }

@@ -76,6 +76,10 @@ fn place(page: &Page, edit: &Edit) -> Option<String> {
                         format!("{:?}", (layout, &b.panel, polygon, b.at, &b.tail_to, b.shape, b.angle))
                     }
                     (None, "image") => format!("{:?}", panel(target)?.image),
+                    (None, "keepout") => {
+                        let p = panel(target)?;
+                        format!("{:?}", (&p.image, &p.keepout))
+                    }
                     (None, "cutout") => {
                         let p = panel(target)?;
                         // コマの絵に重ねているときは、コマの絵の置き方でも位置が変わる

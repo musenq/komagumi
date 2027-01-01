@@ -2,6 +2,7 @@
 
 mod borders;
 mod chase;
+mod faces;
 mod output;
 mod pages;
 mod parts;
@@ -144,6 +145,10 @@ struct Work {
     folded: bool,
     /// 右クリックした所（ページ上の位置）
     aim: [f32; 2],
+    /// 隠したくない範囲を、次のドラッグで囲むコマ
+    framing: Option<String>,
+    /// 書きかけの、範囲の名前
+    label: Option<faces::Label>,
 }
 
 #[derive(Default)]
@@ -236,6 +241,8 @@ impl App {
             closing: false,
             folded: false,
             aim: [0.0; 2],
+            framing: None,
+            label: None,
         });
     }
 
@@ -592,6 +599,7 @@ impl Work {
     /// 保存する。保存できず、決めてもらうことが残ったら `false`
     fn save(&mut self, ctx: &egui::Context) -> bool {
         self.save_title();
+        self.save_label();
         let Some(editing) = &mut self.editing else { return true };
         if !editing.dirty() && editing.problem.is_none() {
             return true;
@@ -666,7 +674,11 @@ impl Work {
         }
         let Some((sheet, base)) = &state.placed else { return };
         let from = on_page(self.view, pos);
-        let Some(grip) = sheet.grab(from, REACH / self.view.scaling, self.picked_id(), self.place()) else { return };
+        let grip = match self.framing() {
+            Some(id) => sheet.on_picture(id, from).then(|| Grip::NewFace(id.to_owned())),
+            None => sheet.grab(from, REACH / self.view.scaling, self.picked_id(), self.place()),
+        };
+        let Some(grip) = grip else { return };
         self.grabbed = true;
         self.moving = Some(Moving {
             page: self.selected,
@@ -704,7 +716,7 @@ impl Work {
         let page = self.selected;
         let id = match grip {
             Grip::Balloon(id) | Grip::Tail(id) => id,
-            Grip::Image(_) | Grip::Cutout(_) => return self.save(ctx),
+            Grip::Image(_) | Grip::Cutout(_) | Grip::Face(..) | Grip::NewFace(_) => return self.save(ctx),
             Grip::Border(border) | Grip::End(border, _) => return self.pick_border(ctx, border.place()),
         };
         let marks = self.pages.get(&page).map(|s| s.marks.as_slice()).unwrap_or_default();
@@ -728,6 +740,9 @@ impl Work {
             return;
         };
         moving.saved = true;
+        if matches!(moving.held, Some((Grip::NewFace(_), _))) {
+            self.framing = None;
+        }
         let (page, base) = (moving.page, moving.base.clone());
         if !self.put(page, &base, vec![edit]) {
             self.moving = None;
@@ -741,6 +756,7 @@ impl Work {
             self.editing = None;
             self.picked = None;
             self.edge = None;
+            self.framing = None;
         }
         saved
     }
@@ -811,6 +827,7 @@ impl Work {
         self.moving = None;
         self.edge = None;
         self.pending = None;
+        self.framing = None;
         // 見終わったページの強調は消す
         if let Some(old) = self.pages.get_mut(&self.selected) {
             old.changes.clear();
@@ -846,6 +863,8 @@ impl Work {
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
         if self.moving.as_ref().is_some_and(|m| m.trial().is_some()) && key(Modifiers::NONE, Key::Escape) {
             self.moving = None;
+        } else if self.framing.is_some() && key(Modifiers::NONE, Key::Escape) {
+            self.framing = None;
         }
         if redo && (key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y)) {
             self.travel(ctx, Step::Redo);
@@ -1071,7 +1090,7 @@ impl Work {
         ui.add_space(4.0);
         let Some(editing) = &mut self.editing else {
             if let Some(id) = self.picked_id().map(str::to_owned) {
-                self.panel(ui, &id, window);
+                self.panel(ui, &id, ime, window);
             } else if let Some(border) = self.border() {
                 self.border_form(ui, &border);
             } else {
@@ -1174,6 +1193,7 @@ impl Work {
         }
         let id = self.picked_id().map(str::to_owned);
         let (place, border) = (self.place(), self.border());
+        let (faces, framing) = (self.shown_faces(), self.framing().map(str::to_owned));
         let Some(state) = self.pages.get(&self.selected) else {
             let message = match &self.book {
                 Some(b) if b.pages.is_empty() && b.error.is_none() => {
@@ -1199,6 +1219,7 @@ impl Work {
             _ => thumb,
         };
         let space = ui.available_size();
+        let outer = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         let picked = self.picked.as_ref().filter(|p| p.0 == self.selected).and_then(|p| state.rect_of(&p.1));
         let pan = if self.grabbed { !DragPanButtons::PRIMARY } else { DragPanButtons::all() };
         let scene = egui::Scene::new().zoom_range(0.2..=60.0).max_inner_size([w, h]).drag_pan_buttons(pan);
@@ -1240,6 +1261,14 @@ impl Work {
                     line(border.line, PICKED, 3.0);
                     border.line.into_iter().for_each(handle);
                 }
+                for (_, rect) in &faces {
+                    let stroke = egui::Stroke::new(2.0 * px, faces::FACE);
+                    painter.rect_stroke(on_sheet(*rect), 0.0, stroke, egui::StrokeKind::Middle);
+                    for corner in [[rect[0], rect[1]], [rect[2], rect[1]], [rect[2], rect[3]], [rect[0], rect[3]]] {
+                        let knob = Rect::from_center_size(corner.into(), egui::Vec2::splat(7.0 * px));
+                        painter.rect_filled(knob, 0.0, faces::FACE);
+                    }
+                }
                 // 絵は少し遅れて描き直されるので、枠と印を先に動かす
                 let shifted = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
                 if let Some((sheet, grip, by)) = moving {
@@ -1247,7 +1276,7 @@ impl Work {
                         Grip::Balloon(id) => _ = sheet.rect(id).map(|r| frame(shift(r, by), PICKED, 3.0)),
                         Grip::Tail(id) => _ = sheet.tip(id).map(|tip| handle(shifted(tip, by))),
                         // 上で、動かした先に出してある
-                        Grip::Border(_) | Grip::End(..) => {}
+                        Grip::Border(_) | Grip::End(..) | Grip::Face(..) | Grip::NewFace(_) => {}
                         Grip::Image(_) => _ = picked.map(|r| frame(r, PICKED, 3.0)),
                         Grip::Cutout(id) => _ = sheet.cutout_rect(id).map(|r| frame(shift(r, by), PICKED, 3.0)),
                     }
@@ -1263,6 +1292,11 @@ impl Work {
                 let pointer = ui.ctx().pointer_latest_pos().map(|p| on_page(*view, p));
                 // 窓の外や、ほかの欄、手前の窓の上にあるときは使わない
                 let Some(p) = pointer.filter(|p| !covered && ui.clip_rect().contains((*p).into())) else { return };
+                if let Some(id) = &framing {
+                    // 囲むときは、下にあるものを選ばない
+                    grip = sheet.on_picture(id, p).then(|| Grip::NewFace(id.clone()));
+                    return;
+                }
                 let found = |m: &&Mark| match sheet.balloon_at(p) {
                     Some(id) => m.balloon() == Some(id),
                     None => sheet.panel_at(p) == Some(&m.target),
@@ -1272,16 +1306,29 @@ impl Work {
                 match &grip {
                     _ if !idle => {}
                     Some(Grip::Border(border)) => line(border.line, PICKED, 2.0),
-                    Some(Grip::End(..)) => {}
+                    Some(Grip::End(..) | Grip::Face(..)) => {}
                     _ => _ = hovered.map(|m| frame(m.rect, Color32::from_black_alpha(90), 1.0)),
                 }
             })
             .response;
+        // ページは上の層に描かれるので、名前はさらに上の層に描く
+        let names = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("face_names"));
+        ui.ctx().set_sublayer(ui.layer_id(), names);
+        let painter = ui.ctx().layer_painter(names).with_clip_rect(outer);
+        for (label, [l, t, ..]) in faces.iter().filter(|f| !f.0.is_empty()) {
+            // 絵の上でも読めるよう、地を付けて枠の上に出す
+            let font = egui::FontId::proportional(13.0);
+            let text = painter.layout_no_wrap(label.clone(), font, Color32::WHITE);
+            let size = text.size() + vec2(8.0, 2.0);
+            let place = Rect::from_min_size(self.view * pos2(*l, *t) - vec2(1.0, size.y + 4.0), size);
+            painter.rect_filled(place, 3.0, faces::FACE);
+            painter.galley(place.min + vec2(4.0, 1.0), text, Color32::WHITE);
+        }
         let on_border = match &grip {
             Some(Grip::Border(border) | Grip::End(border, _)) => Some(border.place()),
             _ => None,
         };
-        let clicked = response.clicked().then(|| hovered.map(|m| m.target.clone()));
+        let clicked = (response.clicked() && framing.is_none()).then(|| hovered.map(|m| m.target.clone()));
         // 右クリックでは、そこにあるものを選んでから、メニューを出す
         let aimed = response.secondary_clicked().then(|| hovered.map(|m| m.target.clone()));
         if aimed.is_some()
@@ -1300,6 +1347,8 @@ impl Work {
                 CursorIcon::ResizeVertical
             }
             Grip::Border(_) | Grip::End(..) => CursorIcon::ResizeHorizontal,
+            Grip::Face(_, _, hold) => faces::cursor(*hold),
+            Grip::NewFace(_) => CursorIcon::Crosshair,
             _ => CursorIcon::Move,
         };
         if let Some((_, grip, _)) = moving {
@@ -1426,10 +1475,16 @@ mod tests {
             let input =
                 RawInput { screen_rect, events, max_texture_side: Some(8192), focused: true, ..Default::default() };
             let output = self.ctx.run_ui(input, |ui| self.app.show(ui, None));
-            let texts = output.shapes.iter().filter_map(|s| match &s.shape {
+            // 後から描いた絵に覆われた文字は、見えない
+            let covers = |s: &egui::epaint::ClippedShape, place: Rect| {
+                let picture = s.shape.texture_id() != egui::TextureId::default();
+                picture && s.shape.visual_bounding_rect().intersect(s.clip_rect).contains_rect(place)
+            };
+            let texts = output.shapes.iter().enumerate().filter_map(|(i, s)| match &s.shape {
                 egui::Shape::Text(t) => {
                     let place = Rect::from_min_size(t.pos, t.galley.size()).intersect(s.clip_rect);
-                    place.is_positive().then(|| (t.galley.text().to_owned(), place))
+                    let hidden = output.shapes[i + 1..].iter().any(|s| covers(s, place));
+                    (place.is_positive() && !hidden).then(|| (t.galley.text().to_owned(), place))
                 }
                 _ => None,
             });
@@ -2601,5 +2656,79 @@ mod tests {
         s.click(pencil.center());
         s.send(vec![]);
         assert!(s.find("文字のフチと影").is_some(), "{:?}", s.texts);
+    }
+
+    #[test]
+    fn faces_are_framed_named_and_pointed_at() {
+        let work = testing::Work::new("faces");
+        image::RgbImage::new(400, 600).save(work.0.join("a.png")).unwrap();
+        let first = PAGE.replacen("id = \"p1\"", "id = \"p1\"\nimage = \"a.png\"", 1);
+        work.write("pages/001.toml", &first);
+        let mut s = Screen::new(&work);
+        let [l, t, r, _] = page(&s.app, 1).rect_of("p1").unwrap();
+        let pick = |s: &mut Screen| {
+            s.click(s.at([l + 5.0, t + 5.0]));
+            s.send(vec![]);
+            assert_eq!(s.work().picked, Some((1, "p1".into())));
+        };
+        pick(&mut s);
+        s.push("囲んで足す");
+        // 押しただけでは、選んだものも、囲む用意も変わらない
+        s.click(s.at([l + 30.0, t + 30.0]));
+        assert!(s.work().framing().is_some() && s.work().picked_id() == Some("p1"));
+        s.drag([l + 20.0, t + 20.0], [25.0, 30.0]);
+        s.reread(1);
+        assert!(s.work().framing().is_none());
+        let faces = |s: &Screen| page(&s.app, 1).placed.as_ref().unwrap().0.faces("p1");
+        let rect = faces(&s)[0].rect;
+        for (a, b) in rect.iter().zip([l + 20.0, t + 20.0, l + 45.0, t + 50.0]) {
+            assert!((a - b).abs() < 0.5, "{rect:?}");
+        }
+        // 角で広げる。やり直すときのために、Escでやめられる
+        s.pull([rect[2], rect[3]], [10.0, 5.0]);
+        s.key(Key::Escape);
+        s.button(s.at([rect[2] + 10.0, rect[3] + 5.0]), false);
+        s.reread(1);
+        assert_eq!(faces(&s)[0].rect, rect);
+        s.drag([rect[2], rect[3]], [10.0, 5.0]);
+        s.reread(1);
+        assert!((faces(&s)[0].rect[2] - rect[2] - 10.0).abs() < 0.5 && faces(&s)[0].rect[0] == rect[0]);
+
+        // 名前を変えると、しっぽの相手に選べる
+        let field = |s: &Screen| {
+            let found = s.texts.iter().filter(|t| t.0 == "顔").map(|t| t.1);
+            found.max_by(|a, b| a.left().total_cmp(&b.left())).unwrap().center()
+        };
+        s.send(vec![]);
+        s.click(field(&s));
+        s.key_with(Key::A, Modifiers::COMMAND);
+        s.write("少女");
+        s.click(s.at([r - 3.0, t + 3.0]));
+        s.reread(1);
+        assert_eq!(faces(&s)[0].label, "少女");
+        // 名前は、ページの上の、枠の左上にも出る
+        s.send(vec![]);
+        let corner = s.at([rect[0], rect[1]]);
+        let shown = |t: &&(String, Rect)| t.0 == "少女" && t.1.expand(12.0).contains(corner);
+        assert!(s.texts.iter().any(|t| shown(&t)), "{corner:?} {:?}", s.texts);
+        s.edit(1, "p1/b1");
+        s.push("しっぽの相手：なし");
+        s.push("少女");
+        s.added();
+        assert!(file(&work, 1).contains("tail_to = \"少女\""), "{}", file(&work, 1));
+        // 消しても、しっぽは残る
+        pick(&mut s);
+        let found = s.texts.iter().filter(|t| t.0 == icons::TRASH && t.1.top() > 100.0).map(|t| t.1);
+        let trash = found.max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+        s.click(trash.center());
+        s.added();
+        let page = read(&work, 1);
+        assert!(page.panels[0].keepout.is_empty(), "{}", file(&work, 1));
+        assert!(matches!(page.balloons[0].tail_to, Some(komagumi_core::manuscript::TailTo::At(_))));
+        for _ in 0..5 {
+            s.key_with(Key::Z, Modifiers::COMMAND);
+            s.reread(1);
+        }
+        assert_eq!(file(&work, 1), first);
     }
 }

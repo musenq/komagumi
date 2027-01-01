@@ -1,6 +1,7 @@
 //! 画面でつかんで動かした結果を、原稿の編集命令に変える。
 
 mod borders;
+mod faces;
 mod parts;
 
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use crate::fit::Fit;
 use crate::layout::{Border, Line, Place, Point, Polygon, borders};
 use crate::manuscript::{Cutout, Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
 
+pub use faces::{Face, Hold};
 pub use parts::Added;
 
 /// 割合で書く値の桁。B5の幅で0.2mmほど
@@ -32,6 +34,10 @@ pub enum Grip {
     Image(String),
     /// 枠線より手前に描く絵
     Cutout(String),
+    /// 見せたい範囲の縁か角。コマと、`faces` の何番目か
+    Face(String, usize, Hold),
+    /// 新しく囲む、見せたい範囲
+    NewFace(String),
     Border(Border),
     /// コマの境界の端。傾きを変える。`line` の何番目の点か
     End(Border, usize),
@@ -211,6 +217,11 @@ impl Sheet {
         if let Some(b) = selected.and_then(|id| self.balloon(id)).filter(|b| b.tip.is_some_and(near)) {
             return Some(Grip::Tail(b.id.clone()));
         }
+        let face = selected.and_then(|id| Some((id, self.hold_face(id, p, reach)?)));
+        // 角は小さいので、フキダシより先につかむ
+        if let Some((panel, (face, hold @ Hold::Corner(_)))) = face {
+            return Some(Grip::Face(panel.to_owned(), face, hold));
+        }
         // 選んであるフキダシは、枠で切れて見えない所でもつかめる
         let hidden = selected.and_then(|id| self.balloon(id)).filter(|b| b.covers(p)).map(|b| b.id.as_str());
         if let Some(b) = self.balloon_at(p).or(hidden) {
@@ -221,6 +232,9 @@ impl Sheet {
             self.borders.iter().filter(close).min_by(|a, b| distance(a.line, p).total_cmp(&distance(b.line, p)))
         {
             return Some(Grip::Border(b.clone()));
+        }
+        if let Some((panel, (face, hold))) = face {
+            return Some(Grip::Face(panel.to_owned(), face, hold));
         }
         let panel = selected.and_then(|id| self.panel(id))?;
         if panel.cutout.as_ref().is_some_and(|c| c.covers(p)) {
@@ -303,6 +317,8 @@ impl Sheet {
                 let [l, t, r, b] = c.rect;
                 Some(c.place(id, s.frame.ratio([(l + r) / 2.0 + by[0], (t + b) / 2.0 + by[1]]), c.height))
             }
+            Grip::Face(id, face, hold) => self.move_face(id, *face, *hold, by),
+            Grip::NewFace(id) => self.add_face(id, from, to),
             Grip::Border(border) => return self.move_border(border, by),
             Grip::End(border, end) => Some(self.turn_border(border, *end, by)?),
         };
@@ -456,14 +472,17 @@ at = [0.2, 0.3]
 text = "やあ"
 "#;
 
-    fn project() -> Project {
-        Project { root: ".".into(), book: parse_book("schema = 1", "b").unwrap() }
+    pub(super) fn project_in(root: &std::path::Path) -> Project {
+        Project { root: root.into(), book: parse_book("schema = 1", "b").unwrap() }
     }
 
     fn placed(source: &str) -> (Arrangement, Sheet) {
-        let project = project();
+        placed_in(&project_in(".".as_ref()), source)
+    }
+
+    pub(super) fn placed_in(project: &Project, source: &str) -> (Arrangement, Sheet) {
         let page = parse_page(source, "p", &project.book).unwrap();
-        let a = arrange(&project, &page).unwrap();
+        let a = arrange(project, &page).unwrap();
         let sheet = Sheet::new(&a, &page, &project.book.page, source);
         (a, sheet)
     }
@@ -615,7 +634,7 @@ text = "やあ"
         let solid = |x, y| (200..500).contains(&x) && (100..900).contains(&y);
         let draw = |x, y| image::Rgba([9, 9, 9, if solid(x, y) { 255 } else { 0 }]);
         image::RgbaImage::from_fn(1000, 1000, draw).save(root.join("c.png")).unwrap();
-        let project = Project { root: root.clone(), ..project() };
+        let project = project_in(&root);
         let source = SOURCE.replace(
             "id = \"p3\"\n\n[[balloon]]",
             "id = \"p3\"\ncutout = { image = \"c.png\", edges = [\"top\"] }  # 手前\n\n[[balloon]]",
