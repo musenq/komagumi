@@ -3,6 +3,7 @@
 use komagumi_core::figure::Piece;
 use komagumi_core::fit::image_size;
 use komagumi_core::manuscript::{Cutout, Edge, Shape};
+use komagumi_core::templates;
 use serde_json::{Value, json};
 
 use super::*;
@@ -49,6 +50,10 @@ pub(super) enum Act {
     Stack(String, bool),
     /// 隣のコマと入れ替える
     Swap(String, Edge),
+    /// 引いた線で、コマを2つに切る
+    Cut(String, Line),
+    /// 何番目かのひな形で、コマ割りを決め直す
+    Template(usize),
 }
 
 /// 足したフキダシの、初めのセリフ
@@ -158,8 +163,8 @@ impl Work {
             }
             Act::AddTitle => sheet.add_title(TITLE).map(|a| (a.edits, a.id)).unzip(),
             Act::AddPanel(panel, side) => sheet.add_panel(panel, *side).map(|a| (a.edits, a.id)).unzip(),
-            Act::Straighten(place) => (sheet.tilt_border(*place, 0.0).map(|e| vec![e]), None),
-            Act::UsualGap(place) => (sheet.space_border(*place, sheet.usual_gap(*place)).map(|e| vec![e]), None),
+            Act::Straighten(place) => (sheet.tilt_border(place, 0.0).map(|e| vec![e]), None),
+            Act::UsualGap(place) => (sheet.space_border(place, sheet.usual_gap(place)).map(|e| vec![e]), None),
             Act::Remove(id) if base.balloons.iter().any(|b| b.id == *id) => (Some(sheet.remove_balloon(id)), None),
             Act::Remove(id) => (sheet.remove_panel(id), None),
             Act::Order(id, to) => (sheet.reorder(id, *to).map(|e| vec![e]), None),
@@ -184,10 +189,15 @@ impl Work {
             }
             Act::Stack(id, front) => (sheet.stack(id, *front).map(|e| vec![e]), None),
             Act::Swap(id, side) => (sheet.swap(id, *side), None),
+            // 続けて切れるように、新しいコマは選ばない
+            Act::Cut(id, line) => (sheet.cut_panel(id, *line).map(|c| c.edits), None),
+            Act::Template(at) => (templates::all().get(*at).and_then(|t| sheet.use_template(t)), None),
         };
         let Some(edits) = edits else {
             self.notice = Some(match act {
                 Act::AddPanel(..) => "コマが小さくなりすぎるので、ここには足せません".into(),
+                Act::Cut(..) => "細くなりすぎるので、ここでは切れません".into(),
+                Act::Template(_) => "絵やフキダシの入ったコマが、このひな形より多くあります".into(),
                 Act::Shape(..) => "角を消すと、コマがつぶれるか、辺が交わります".into(),
                 _ => moving::CHANGED.into(),
             });

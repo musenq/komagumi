@@ -11,7 +11,7 @@ const MAX_GAP: f32 = 30.0;
 impl Work {
     /// 選んでいる境界。見ているページのものだけ
     pub(super) fn place(&self) -> Option<Place> {
-        self.edge.filter(|e| e.0 == self.selected).map(|e| e.1)
+        self.edge.as_ref().filter(|e| e.0 == self.selected).map(|e| e.1.clone())
     }
 
     pub(super) fn pick_border(&mut self, ctx: &egui::Context, place: Place) -> bool {
@@ -27,8 +27,8 @@ impl Work {
         let place = self.place()?;
         let moving = self.moving.as_ref().filter(|m| m.page == self.selected);
         moving
-            .and_then(|m| m.sheet.border_after(&m.drag.as_ref()?.edit, place))
-            .or_else(|| self.pages.get(&self.selected)?.placed.as_ref()?.0.border(place).cloned())
+            .and_then(|m| m.sheet.border_after(&m.drag.as_ref()?.edit, &place))
+            .or_else(|| self.pages.get(&self.selected)?.placed.as_ref()?.0.border(&place).cloned())
     }
 
     /// つまみを動かしている間、絵で確かめる。段の並びをまとめて書き換えるので、古い配置からは作らない
@@ -46,12 +46,17 @@ impl Work {
     }
 
     pub(super) fn border_form(&mut self, ui: &mut egui::Ui, border: &Border) {
-        let place = border.place();
+        let place = &border.place;
         let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let usual = sheet.usual_gap(place);
-        let (name, between) = match sheet.beside(place) {
-            Some([left, right]) => ("コマの境界", format!("{left} と {right} の間")),
-            None => ("段の境界", format!("{}段目と{}段目の間", place.0 + 1, place.0 + 2)),
+        let sides = sheet.beside(place).map(|sides| sides.map(|ids| ids.join("、")));
+        let (name, between) = match sides {
+            // ページ全体を分ける段は、番号のほうが分かりやすい
+            _ if place.between.is_none() && place.path.is_empty() => {
+                ("段の境界", format!("{}段目と{}段目の間", place.row + 1, place.row + 2))
+            }
+            Some([one, other]) => ("コマの境界", format!("{one} と {other} の間")),
+            None => return,
         };
         ui.horizontal(|ui| {
             ui.label(icon(icons::COLUMNS).color(PICKED));
@@ -76,11 +81,11 @@ impl Work {
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
             if border.tilt != 0.0 && ui.button("まっすぐにする").clicked() {
-                act = Some(Act::Straighten(place));
+                act = Some(Act::Straighten(place.clone()));
             }
             if (border.gap - usual).abs() > 0.05 && ui.button(format!("いつもの空白（{usual}mm）に戻す")).clicked()
             {
-                act = Some(Act::UsualGap(place));
+                act = Some(Act::UsualGap(place.clone()));
             }
         });
         ui.weak("ページの上で、線をドラッグすると位置を動かせ、端の丸い印をドラッグすると傾けられます");

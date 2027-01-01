@@ -309,9 +309,9 @@ pub(crate) fn set(table: &mut dyn TableLike, values: &Map<String, Json>) -> Resu
             continue;
         }
         match table.get_mut(key).and_then(Item::as_value_mut) {
-            Some(old) => merge(old, new).map_err(|e| error(format!("{key}: {e}")))?,
+            Some(old) => merge(old, new, 0).map_err(|e| error(format!("{key}: {e}")))?,
             None => {
-                let value = to_toml(new).map_err(|e| error(format!("{key}: {e}")))?;
+                let value = to_toml(new, 0).map_err(|e| error(format!("{key}: {e}")))?;
                 table.insert(key, Item::Value(value));
             }
         }
@@ -319,11 +319,11 @@ pub(crate) fn set(table: &mut dyn TableLike, values: &Map<String, Json>) -> Resu
     Ok(())
 }
 
-/// 値を書き換える。配列と表は、変わらない部分のコメントや改行を残す
-fn merge(old: &mut Value, new: &Json) -> std::result::Result<(), String> {
+/// 値を書き換える。配列と表は、変わらない部分のコメントや改行を残す。`depth` は、表の並びの入れ子の深さ
+fn merge(old: &mut Value, new: &Json, depth: usize) -> std::result::Result<(), String> {
     match (&mut *old, new) {
         (Value::Array(a), Json::Array(b)) if a.len() == b.len() => {
-            return a.iter_mut().zip(b).try_for_each(|(a, b)| merge(a, b));
+            return a.iter_mut().zip(b).try_for_each(|(a, b)| merge(a, b, depth + usize::from(listed(new))));
         }
         (Value::InlineTable(a), Json::Object(b)) => {
             // 閉じるかっこの前の空白は、最後の値に付いている。最後の項目が変わったら移す
@@ -332,9 +332,9 @@ fn merge(old: &mut Value, new: &Json) -> std::result::Result<(), String> {
             a.retain(|k, _| b.get(k).is_some_and(|v| !v.is_null()));
             for (key, value) in b.iter().filter(|(_, v)| !v.is_null()) {
                 match a.get_mut(key) {
-                    Some(old) => merge(old, value)?,
+                    Some(old) => merge(old, value, depth)?,
                     None => {
-                        a.insert(key, to_toml(value)?);
+                        a.insert(key, to_toml(value, depth)?);
                     }
                 }
             }
@@ -352,7 +352,7 @@ fn merge(old: &mut Value, new: &Json) -> std::result::Result<(), String> {
         }
         _ => {}
     }
-    let value = to_toml(new)?;
+    let value = to_toml(new, depth)?;
     // 同じ値なら、書き方（桁や引用符）もそのまま残す
     if same(old, &value) {
         return Ok(());
@@ -374,7 +374,12 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn to_toml(v: &Json) -> std::result::Result<Value, String> {
+/// 段のような、表の並びか
+fn listed(v: &Json) -> bool {
+    v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(Json::is_object))
+}
+
+fn to_toml(v: &Json, depth: usize) -> std::result::Result<Value, String> {
     Ok(match v {
         Json::Null => return Err("null は項目そのものを消すときだけ使えます".into()),
         Json::Bool(b) => (*b).into(),
@@ -385,19 +390,21 @@ fn to_toml(v: &Json) -> std::result::Result<Value, String> {
         },
         Json::String(s) => string(s),
         Json::Array(a) => {
-            let mut out = a.iter().map(to_toml).collect::<std::result::Result<Array, _>>()?;
-            // 段のような表の並びは、1行に1つずつ書く
-            if a.iter().any(Json::is_object) {
-                out.iter_mut().for_each(|v| v.decor_mut().set_prefix("\n  "));
+            let inner = depth + usize::from(listed(v));
+            let mut out = a.iter().map(|v| to_toml(v, inner)).collect::<std::result::Result<Array, _>>()?;
+            // 表の並びは、1行に1つずつ書く
+            if listed(v) {
+                let indent = |depth| format!("\n{}", "  ".repeat(depth));
+                out.iter_mut().for_each(|v| v.decor_mut().set_prefix(indent(inner)));
                 out.set_trailing_comma(true);
-                out.set_trailing("\n");
+                out.set_trailing(indent(depth));
             }
             Value::Array(out)
         }
         Json::Object(o) => {
             let mut out = InlineTable::new();
             for (key, value) in o.iter().filter(|(_, v)| !v.is_null()) {
-                out.insert(key, to_toml(value)?);
+                out.insert(key, to_toml(value, depth)?);
             }
             Value::InlineTable(out)
         }

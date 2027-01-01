@@ -6,6 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{MapAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::edit::round;
@@ -399,6 +401,14 @@ impl Layout {
             panels: self.gutter.panels.unwrap_or(setup.gutter.panels),
         }
     }
+
+    /// 入れ子をたどった所の段。`path` は [何段目, その段の何番目] の並びで、空ならページの段
+    pub fn rows_at(&self, path: &[[usize; 2]]) -> Option<&[Row]> {
+        path.iter().try_fold(self.rows.as_slice(), |rows, [row, at]| match rows.get(*row)?.panels.get(*at)? {
+            Cell::Rows(stack) => Some(stack.rows.as_slice()),
+            Cell::Panel(_) => None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
@@ -415,8 +425,8 @@ pub struct PageGutter {
 pub struct Row {
     /// 段の高さの比
     pub height: f32,
-    /// コマのID。読む順に書く
-    pub panels: Vec<String>,
+    /// コマのID。読む順に書く。IDの代わりに `{ rows = [...] }` と書くと、その場所をさらに段に分ける
+    pub panels: Vec<Cell>,
     /// コマの幅の比。省略すると等分
     pub widths: Option<Vec<f32>>,
     /// この段の下の境界の傾き（mm）。正の値で左端が下がり、右端が上がる
@@ -430,6 +440,60 @@ pub struct Row {
     /// コマの間の空白（mm）。境界ごとに、読む順に書く。0でくっつく。書かなかった境界は `gutter` の `panels`
     #[serde(default)]
     pub gap_between: Vec<f32>,
+}
+
+impl Row {
+    /// この段にある全部のコマのID。読む順
+    pub fn ids(&self) -> Vec<&str> {
+        self.panels.iter().flat_map(Cell::ids).collect()
+    }
+}
+
+/// 段の中の1つの場所
+#[derive(Debug, Clone, JsonSchema)]
+#[schemars(untagged)]
+pub enum Cell {
+    /// コマのID
+    Panel(String),
+    /// この場所だけの段。段をまたぐ縦長のコマの横に、コマを積むときに使う
+    Rows(Stack),
+}
+
+impl Cell {
+    /// ここにある全部のコマのID。読む順
+    pub fn ids(&self) -> Vec<&str> {
+        match self {
+            Self::Panel(id) => vec![id],
+            Self::Rows(stack) => stack.rows.iter().flat_map(Row::ids).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Stack {
+    /// 段。書き方は `layout` の `rows` と同じ。`height` は、この中での比
+    pub rows: Vec<Row>,
+}
+
+/// 中の書き間違いを、そのままの言葉で伝えるため、自分で読み分ける
+impl<'de> Deserialize<'de> for Cell {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Either;
+        impl<'de> Visitor<'de> for Either {
+            type Value = Cell;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("コマのID（\"p1\" など）か、縦に積むときの { rows = [...] }")
+            }
+            fn visit_str<E>(self, id: &str) -> std::result::Result<Cell, E> {
+                Ok(Cell::Panel(id.into()))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Cell, A::Error> {
+                Stack::deserialize(MapAccessDeserializer::new(map)).map(Cell::Rows)
+            }
+        }
+        d.deserialize_any(Either)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -544,6 +608,8 @@ pub enum Edge {
 }
 
 impl Edge {
+    pub const ALL: [Self; 4] = [Self::Top, Self::Bottom, Self::Left, Self::Right];
+
     /// 原稿に書く名前
     pub fn name(self) -> &'static str {
         match self {
@@ -917,6 +983,48 @@ fn unjoinable(balloons: &[Balloon], b: &Balloon, to: &str) -> Option<String> {
     None
 }
 
+/// 段の書き間違い。`within` は、どこの段かを表す言葉
+fn check_rows<'a>(
+    page: &Page,
+    rows: &'a [Row],
+    within: &str,
+    placed: &mut HashSet<&'a str>,
+) -> std::result::Result<(), String> {
+    let positive = |v: &f32| v.is_finite() && *v > 0.0;
+    for (i, row) in rows.iter().enumerate() {
+        let at = format!("{within}{}段目", i + 1);
+        let count = row.panels.len();
+        if !positive(&row.height) || count == 0 {
+            return Err(format!("{at}: height は正の数、panels は1つ以上にしてください"));
+        }
+        if row.widths.as_ref().is_some_and(|w| w.len() != count || !w.iter().all(positive)) {
+            return Err(format!("{at}: widths はコマと同じ数（{count}個）の正の数にしてください"));
+        }
+        for (key, list) in [("lean", &row.lean), ("gap_between", &row.gap_between)] {
+            if list.len() >= count {
+                return Err(format!("{at}: {key} はコマの境界の数（{}個）までです", count - 1));
+            }
+        }
+        if !row.gap_below.iter().chain(&row.gap_between).all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(format!("{at}: gap_below と gap_between は0以上の数（mm）にしてください"));
+        }
+        for (k, cell) in row.panels.iter().enumerate() {
+            match cell {
+                Cell::Panel(id) if !page.panels.iter().any(|p| p.id == *id) => {
+                    return Err(format!("{at}: コマ「{id}」の [[panel]] がありません"));
+                }
+                Cell::Panel(id) if !placed.insert(id) => return Err(format!("{at}: コマ「{id}」が2回出てきます")),
+                Cell::Panel(_) => {}
+                Cell::Rows(stack) if stack.rows.is_empty() => {
+                    return Err(format!("{at}の{}番目: 中の rows に、段を1つ以上書いてください", k + 1));
+                }
+                Cell::Rows(stack) => check_rows(page, &stack.rows, &format!("{at}の{}番目の中の", k + 1), placed)?,
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
     let page: Page = parse(source, path).map_err(|e| match e {
         Error::Syntax { path, message } => match misplaced(&message) {
@@ -945,47 +1053,16 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         return Err(invalid(path, "layout.gutter の rows と panels は、0以上の数（mm）にしてください"));
     }
     let mut placed = HashSet::new();
-    for (i, row) in page.layout.rows.iter().enumerate() {
-        let at = format!("layout.rows の{}段目", i + 1);
-        if !positive(&row.height) || row.panels.is_empty() {
-            return Err(invalid(path, format!("{at}: height は正の数、panels は1つ以上にしてください")));
-        }
-        if let Some(w) = &row.widths
-            && (w.len() != row.panels.len() || !w.iter().all(positive))
-        {
-            return Err(invalid(
-                path,
-                format!("{at}: widths はコマと同じ数（{}個）の正の数にしてください", row.panels.len()),
-            ));
-        }
-        if row.lean.len() >= row.panels.len() {
-            return Err(invalid(path, format!("{at}: lean はコマの境界の数（{}個）までです", row.panels.len() - 1)));
-        }
-        if row.gap_between.len() >= row.panels.len() {
-            let borders = row.panels.len() - 1;
-            return Err(invalid(path, format!("{at}: gap_between はコマの境界の数（{borders}個）までです")));
-        }
-        if !row.gap_below.iter().chain(&row.gap_between).all(|v| v.is_finite() && *v >= 0.0) {
-            return Err(invalid(path, format!("{at}: gap_below と gap_between は0以上の数（mm）にしてください")));
-        }
-        for id in &row.panels {
-            if !page.panels.iter().any(|p| &p.id == id) {
-                return Err(invalid(path, format!("{at}: コマ「{id}」の [[panel]] がありません")));
-            }
-            if !placed.insert(id) {
-                return Err(invalid(path, format!("{at}: コマ「{id}」が2回出てきます")));
-            }
-        }
-    }
+    check_rows(&page, &page.layout.rows, "layout.rows の", &mut placed).map_err(|e| invalid(path, e))?;
     for p in &page.panels {
         match &p.polygon {
-            Some(_) if placed.contains(&p.id) => {
+            Some(_) if placed.contains(p.id.as_str()) => {
                 return Err(invalid(path, format!("コマ「{}」: polygon を使うコマは layout から外してください", p.id)));
             }
             Some(points) if points.len() < 3 => {
                 return Err(invalid(path, format!("コマ「{}」: polygon には3つ以上の頂点が必要です", p.id)));
             }
-            None if !placed.contains(&p.id) => {
+            None if !placed.contains(p.id.as_str()) => {
                 return Err(invalid(path, format!("コマ「{}」が layout.rows にありません", p.id)));
             }
             _ => {}
@@ -1122,6 +1199,24 @@ mod tests {
         );
         assert!(error(&format!("{ONE}[[panel]]\nid = \"p2\"\n")).contains("p2"));
         assert!(error(&format!("{ONE}[[panel]]\nid = \"p1\"\n")).contains("重複"));
+    }
+
+    #[test]
+    fn mistakes_in_stacked_rows_are_pointed_out() {
+        let nested = |inner: &str| ONE.replace("[\"p1\"]", &format!("[\"p1\", {inner}]"));
+        for (inner, expected) in [
+            ("{ rows = [{ height = 1, panels = [\"p9\"] }] }", "1段目の2番目の中の1段目: コマ「p9」"),
+            ("{ rows = [{ height = 1, panels = [\"p1\"] }] }", "「p1」が2回"),
+            ("{ rows = [] }", "段を1つ以上"),
+            ("{ rows = [{ height = 0, panels = [\"p1\"] }] }", "height は正の数"),
+            ("{ rows = [{ panels = [\"p1\"] }] }", "height"),
+            ("{ row = [] }", "unknown field `row`"),
+            ("[\"p2\", \"p3\"]", "{ rows = [...] }"),
+            ("2", "{ rows = [...] }"),
+        ] {
+            let e = error(&nested(inner));
+            assert!(e.contains(expected), "{inner}: {e}");
+        }
     }
 
     #[test]

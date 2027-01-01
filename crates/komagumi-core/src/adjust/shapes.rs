@@ -5,10 +5,10 @@ use serde_json::{Map, Value, json};
 use super::balloons::corners;
 use super::borders::number;
 use super::parts::Added;
-use super::{PanelSpot, Sheet, pair, set};
+use super::{PanelSpot, Sheet, each_id, pair, set};
 use crate::edit::{Edit, round};
 use crate::layout::{Point, Polygon};
-use crate::manuscript::{Edge, TailTo};
+use crate::manuscript::{Cell, Edge, Row, TailTo};
 
 /// 角を、隣の角と縦か横にそろえる近さ（mm）
 const ALIGN: f32 = 1.0;
@@ -105,7 +105,7 @@ impl Sheet {
     }
 
     /// コマの形の基準が `frame` に変わっても、中のものが動かないようにする編集
-    fn rebased(&self, p: &PanelSpot, frame: &Polygon) -> Vec<Edit> {
+    pub(super) fn rebased(&self, p: &PanelSpot, frame: &Polygon) -> Vec<Edit> {
         let mut edits = vec![];
         for b in self.balloons.iter().filter(|b| b.panel == p.id) {
             let mut values = vec![("at", pair(frame.ratio(b.center)))];
@@ -131,16 +131,11 @@ impl Sheet {
         let height = if heights.is_empty() { 1.0 } else { heights.iter().sum::<f32>() / heights.len() as f32 };
         rows.push(json!({ "height": number(height, 2), "panels": [panel] }));
         let mut edits = vec![set(panel, [("polygon", Value::Null)])];
+        let rows = rows.into();
         // 一番下でなくなる段の、下の断ち切りを外す
-        let last = self.page.layout.rows.last().map(|r| r.panels.as_slice()).unwrap_or_default();
-        edits.extend(self.without_bleed(last, Edge::Bottom));
-        edits.push(set("layout", [("rows", rows.into())]));
+        edits.extend(self.inner_bleeds(&rows));
+        edits.push(set("layout", [("rows", rows)]));
         Some(edits)
-    }
-
-    fn without_bleed(&self, panels: &[String], side: Edge) -> Vec<Edit> {
-        let bleeding = self.panels.iter().filter(|p| panels.contains(&p.id) && p.bleed.contains(&side));
-        bleeding.map(|p| bleed(p, |e| e != side)).collect()
     }
 
     /// ほかのコマの上に、四角いコマを重ねる。`at` は中心
@@ -171,57 +166,65 @@ impl Sheet {
         Some(Edit::Move { target: panel.into(), before, after })
     }
 
-    /// 段組みの中で、`side` にある隣のコマ。上下は、隣の段の近いコマ
+    /// 段組みの中で、`side` にある隣のコマ。いくつかに分かれていれば、長く接している、近いコマ
     pub fn neighbor(&self, panel: &str, side: Edge) -> Option<&str> {
-        let (i, at) = self.place(panel)?;
-        let rows = &self.page.layout.rows;
-        let (i, at) = match side {
-            Edge::Top => (i.checked_sub(1)?, at),
-            Edge::Bottom => (i + 1, at),
-            // 読む順で次か
-            _ if (side == Edge::Left) == self.rtl => (i, at + 1),
-            _ => (i, at.checked_sub(1)?),
+        let slot = self.place(panel)?;
+        // その向きに隣がなければ、入れ子の外へ出て探す
+        let (mut path, mut row, mut at) = (slot.path.as_slice(), slot.row, slot.at);
+        let ids = loop {
+            let rows = self.page.layout.rows_at(path)?;
+            let found = match side {
+                Edge::Top => row.checked_sub(1).and_then(|i| rows.get(i)).map(Row::ids),
+                Edge::Bottom => rows.get(row + 1).map(Row::ids),
+                // 読む順で次か
+                _ if (side == Edge::Left) == self.rtl => rows[row].panels.get(at + 1).map(Cell::ids),
+                _ => at.checked_sub(1).map(|i| rows[row].panels[i].ids()),
+            };
+            match found {
+                Some(ids) => break ids,
+                None => {
+                    let ([outer, cell], above) = path.split_last()?;
+                    (path, row, at) = (above, *outer, *cell);
+                }
+            }
         };
-        let row = &rows.get(i)?.panels;
-        let at = if matches!(side, Edge::Top | Edge::Bottom) { at.min(row.len() - 1) } else { at };
-        row.get(at).map(String::as_str)
+        let from = self.panel(panel)?.frame.bounds();
+        let (along, apart) = if matches!(side, Edge::Top | Edge::Bottom) { (0, 1) } else { (1, 0) };
+        let score = |id: &str| {
+            let to = self.panel(id)?.frame.bounds();
+            let shared = from[along + 2].min(to[along + 2]) - from[along].max(to[along]);
+            let away = (from[apart].max(to[apart]) - from[apart + 2].min(to[apart + 2])).max(0.0);
+            Some(shared - away)
+        };
+        let scored = ids.into_iter().filter_map(|id| Some((score(id)?, id)));
+        // 同じなら、先に読むほう
+        scored.reduce(|best, next| if next.0 > best.0 + 0.1 { next } else { best }).map(|(_, id)| id)
     }
 
     /// 隣のコマと、場所を入れ替える。段や幅の大きさは、場所のほうに残す
     pub fn swap(&self, panel: &str, side: Edge) -> Option<Vec<Edit>> {
         let other = self.neighbor(panel, side)?;
         let mut rows = self.rows.clone();
-        let places = rows.as_array_mut()?.iter_mut().filter_map(|row| row.get_mut("panels")?.as_array_mut()).flatten();
-        for place in places {
-            if *place == panel {
-                *place = json!(other);
-            } else if *place == other {
-                *place = json!(panel);
+        each_id(&mut rows, &mut |id| {
+            if *id == panel {
+                *id = json!(other);
+            } else if *id == other {
+                *id = json!(panel);
             }
-        }
+        });
+        let bleeds = self.inner_bleeds(&rows);
         let mut edits = vec![set("layout", [("rows", rows)])];
-        for (id, to) in [(panel, other), (other, panel)] {
-            let (p, outer) = (self.panel(id)?, self.outer_edges(to));
-            if p.bleed.iter().any(|e| !outer.contains(e)) {
-                edits.push(bleed(p, |e| outer.contains(&e)));
-            }
-        }
+        edits.extend(bleeds);
         Some(edits)
     }
 }
 
-/// 断ち切りの辺のうち、`keep` のものだけを残す
-fn bleed(p: &PanelSpot, keep: impl Fn(Edge) -> bool) -> Edit {
-    let kept: Vec<_> = p.bleed.iter().filter(|e| keep(**e)).map(|e| e.name()).collect();
-    set(&p.id, [("bleed", if kept.is_empty() { Value::Null } else { json!(kept) })])
-}
-
-fn written(points: &[Point]) -> Value {
+pub(super) fn written(points: &[Point]) -> Value {
     points.iter().map(|p| json!(p.map(|v| number(v, 1)))).collect()
 }
 
 /// コマにできる形か。辺が短すぎたり、交わったりしていない
-fn sound(points: &[Point]) -> bool {
+pub(super) fn sound(points: &[Point]) -> bool {
     let n = points.len();
     let line = |i: usize| [points[i], points[(i + 1) % n]];
     let side = |[a, b]: [Point; 2], p: Point| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0.0;

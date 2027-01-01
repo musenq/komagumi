@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::borders::number;
-use super::{BalloonSpot, Sheet, pair, set};
+use super::{BalloonSpot, Sheet, each_id, pair, set};
 use crate::edit::Edit;
 use crate::layout::Point;
 use crate::manuscript::{HEADER, Shape, TailTo, WHOLE_PAGE};
@@ -132,11 +132,11 @@ impl Sheet {
             let inside = self.balloons.iter().filter(|b| b.panel == id);
             edits.extend(inside.map(|b| set(&b.id, [("panel", json!(name))])));
             let mut rows = self.rows.clone();
-            let places = rows.as_array_mut().into_iter().flatten();
-            let places = places.filter_map(|row| row.get_mut("panels")?.as_array_mut()).flatten();
-            for place in places.filter(|p| *p == id) {
-                *place = json!(name);
-            }
+            each_id(&mut rows, &mut |place| {
+                if *place == id {
+                    *place = json!(name);
+                }
+            });
             if rows != self.rows {
                 edits.push(set("layout", [("rows", rows)]));
             }

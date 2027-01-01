@@ -25,6 +25,7 @@ pub mod scene;
 pub mod schema;
 pub mod show;
 pub mod starter;
+pub mod templates;
 pub mod text;
 
 pub use compose::{arrange, compose};

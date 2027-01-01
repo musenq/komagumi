@@ -100,6 +100,10 @@ impl Work {
             let value = if shown { Value::Null } else { json!(false) };
             act = Some(Act::Set(LAYOUT.into(), vec![("page_number", value)]));
         }
+        let about = "段や縦長のコマの並べ方を、見本から選びます。入れた絵とフキダシは、そのまま残ります";
+        if button(ui, icons::SQUARES_FOUR, "コマ割りのひな形…").on_hover_text(about).clicked() {
+            self.choosing = true;
+        }
         let about = "原稿（TOML）の全文を、そのまま書き換えます。写して、次のページにすることもできます";
         let write = button(ui, icons::FILE_CODE, "原稿を直接書く…").on_hover_text(about).clicked();
         act = self.order_list(ui, None).or(act);

@@ -3,6 +3,7 @@
 mod balloons;
 mod borders;
 mod chase;
+mod cutting;
 mod faces;
 mod nudge;
 mod output;
@@ -164,6 +165,10 @@ struct Work {
     aim: [f32; 2],
     /// 隠したくない範囲を、次のドラッグで囲むコマ
     framing: Option<String>,
+    /// 線を引いて、コマを切っている
+    cutting: Option<cutting::Cutting>,
+    /// コマ割りのひな形の窓を開いている
+    choosing: bool,
     /// 書きかけの、範囲の名前
     label: Option<faces::Label>,
     /// 書きかけの、新しい名前（ID）
@@ -274,6 +279,8 @@ impl App {
             printing: false,
             aim: [0.0; 2],
             framing: None,
+            cutting: None,
+            choosing: false,
             label: None,
             renaming: None,
             guides: Guides::default(),
@@ -319,6 +326,7 @@ impl App {
                 work.show_export(ui.ctx(), window);
                 work.show_past(ui.ctx());
                 work.show_spread(ui.ctx());
+                work.show_templates(ui.ctx());
                 work.show_source(ui.ctx(), &mut self.ime, window);
                 work.close(ui.ctx());
             }
@@ -422,6 +430,7 @@ impl App {
         match name {
             "history" => work.open_past(),
             "spread" => work.open_spread(ctx),
+            "templates" => work.choosing = true,
             "source" => work.open_source(ctx),
             "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true }, true),
             _ => work.open_settings(ctx, name.strip_prefix("styles.")),
@@ -464,7 +473,7 @@ fn root_of(path: &Path) -> PathBuf {
 impl Work {
     /// 手前に窓が出ていて、後ろのページに触れないか
     fn covered(&self) -> bool {
-        self.exporting.is_some() || self.spread.is_some() || self.source.is_some()
+        self.exporting.is_some() || self.spread.is_some() || self.source.is_some() || self.choosing
     }
 
     /// `covered` は、手前に別の窓が出ていて、触れないとき
@@ -730,20 +739,19 @@ impl Work {
         }
         let Some((sheet, base)) = &state.placed else { return };
         let from = on_page(self.view, pos);
+        let (sheet, base) = (sheet.clone(), base.clone());
+        if self.press_blade(from) {
+            self.grabbed = true;
+            return;
+        }
         let grip = match self.framing() {
             Some(id) => sheet.on_picture(id, from).then(|| Grip::NewFace(id.to_owned())),
-            None => sheet.grab(from, REACH / self.view.scaling, self.picked_id(), self.place()),
+            None => sheet.grab(from, REACH / self.view.scaling, self.picked_id(), self.place().as_ref()),
         };
         let Some(grip) = grip else { return };
         self.grabbed = true;
-        self.moving = Some(Moving {
-            page: self.selected,
-            sheet: sheet.clone(),
-            base: base.clone(),
-            held: Some((grip, from)),
-            drag: None,
-            saved: false,
-        });
+        self.moving =
+            Some(Moving { page: self.selected, sheet, base, held: Some((grip, from)), drag: None, saved: false });
     }
 
     /// つかんだものを、ポインターに合わせて動かす。離したら保存する
@@ -778,7 +786,7 @@ impl Work {
             | Grip::NewFace(_)
             | Grip::Vertex(..)
             | Grip::Outline(_) => return self.save(ctx),
-            Grip::Border(border) | Grip::End(border, _) => return self.pick_border(ctx, border.place()),
+            Grip::Border(border) | Grip::End(border, _) => return self.pick_border(ctx, border.place.clone()),
         };
         let marks = self.pages.get(&page).map(|s| s.marks.as_slice()).unwrap_or_default();
         let Some(target) = marks.iter().find(|m| m.balloon() == Some(id)).map(|m| m.target.clone()) else {
@@ -818,6 +826,7 @@ impl Work {
             self.picked = None;
             self.edge = None;
             self.framing = None;
+            self.cutting = None;
             self.renaming = None;
         }
         saved
@@ -927,6 +936,8 @@ impl Work {
             (self.moving, self.nudge) = (None, None);
         } else if self.framing.is_some() && key(Modifiers::NONE, Key::Escape) {
             self.framing = None;
+        } else if self.cutting.is_some() && key(Modifiers::NONE, Key::Escape) {
+            self.cutting = None;
         }
         if redo && (key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y)) {
             self.travel(ctx, Step::Redo);
@@ -1285,6 +1296,7 @@ impl Work {
         let id = self.picked_id().map(str::to_owned);
         let (place, border) = (self.place(), self.border());
         let (faces, framing) = (self.shown_faces(), self.framing().map(str::to_owned));
+        let (stroke, cutting) = (self.follow_blade(ui), self.cutting.is_some());
         let (outline, knobs) = (self.outline(), self.size_knobs());
         let numbers = if self.numbered { self.order_marks() } else { vec![] };
         let Some(state) = self.pages.get(&self.selected) else {
@@ -1374,6 +1386,14 @@ impl Work {
                     }
                     points.iter().for_each(|p| handle(*p));
                 }
+                // 切る線と、切ったあとの形。切れないときは線だけを赤くする
+                if let Some(stroke) = &stroke {
+                    for shape in stroke.cut.iter().flat_map(|c| &c.shapes) {
+                        let points = shape.0.iter().map(|p| Pos2::from(*p)).collect();
+                        painter.add(egui::Shape::closed_line(points, egui::Stroke::new(3.0 * px, PICKED)));
+                    }
+                    line(stroke.line, if stroke.cut.is_some() { PICKED } else { ERROR }, 1.5);
+                }
                 // 絵は少し遅れて描き直されるので、枠と印を先に動かす
                 let shifted = |p: [f32; 2], by: [f32; 2]| [p[0] + by[0], p[1] + by[1]];
                 if let Some((sheet, grip, by)) = moving {
@@ -1416,6 +1436,9 @@ impl Work {
                 let pointer = ui.ctx().pointer_latest_pos().filter(|p| !above(*p)).map(|p| on_page(*view, p));
                 // 窓の外や、ほかの欄、手前の窓の上にあるときは使わない
                 let Some(p) = pointer.filter(|p| !covered && ui.clip_rect().contains((*p).into())) else { return };
+                if cutting {
+                    return;
+                }
                 if let Some(id) = &framing {
                     // 囲むときは、下にあるものを選ばない
                     grip = sheet.on_picture(id, p).then(|| Grip::NewFace(id.clone()));
@@ -1426,7 +1449,7 @@ impl Work {
                     None => sheet.panel_at(p) == Some(&m.target),
                 };
                 hovered = state.marks.iter().find(found);
-                grip = sheet.grab(p, REACH * px, id.as_deref(), place).filter(|_| !state.stale);
+                grip = sheet.grab(p, REACH * px, id.as_deref(), place.as_ref()).filter(|_| !state.stale);
                 match &grip {
                     _ if !idle => {}
                     Some(Grip::Border(border)) => line(border.line, PICKED, 2.0),
@@ -1453,10 +1476,10 @@ impl Work {
         }
         numbers.iter().for_each(|(number, at)| tag(number, *at, NUMBER, false));
         let on_border = match &grip {
-            Some(Grip::Border(border) | Grip::End(border, _)) => Some(border.place()),
+            Some(Grip::Border(border) | Grip::End(border, _)) => Some(border.place.clone()),
             _ => None,
         };
-        let clicked = (response.clicked() && framing.is_none()).then(|| hovered.map(|m| m.target.clone()));
+        let clicked = (response.clicked() && framing.is_none() && !cutting).then(|| hovered.map(|m| m.target.clone()));
         // 右クリックでは、そこにあるものを選んでから、メニューを出す
         let aimed = response.secondary_clicked().then(|| hovered.map(|m| m.target.clone()));
         if aimed.is_some()
@@ -1471,9 +1494,7 @@ impl Work {
             self.fit = false;
         }
         let icon = |grip: &Grip| match grip {
-            Grip::Border(Border { between: None, .. }) | Grip::End(Border { between: None, .. }, _) => {
-                CursorIcon::ResizeVertical
-            }
+            Grip::Border(border) | Grip::End(border, _) if border.place.between.is_none() => CursorIcon::ResizeVertical,
             Grip::Border(_) | Grip::End(..) => CursorIcon::ResizeHorizontal,
             Grip::Face(_, _, hold) => faces::cursor(*hold),
             Grip::NewFace(_) => CursorIcon::Crosshair,
@@ -1481,7 +1502,9 @@ impl Work {
             Grip::Vertex(_, _, true) => CursorIcon::Copy,
             _ => CursorIcon::Move,
         };
-        if let Some((_, grip, _)) = moving {
+        if cutting && response.contains_pointer() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        } else if let Some((_, grip, _)) = moving {
             ui.ctx().set_cursor_icon(icon(grip));
         } else if let Some(grip) = grip.as_ref().filter(|_| response.contains_pointer()) {
             ui.ctx().set_cursor_icon(icon(grip));
@@ -2222,7 +2245,7 @@ mod tests {
         s.click(below.center());
         s.added();
         let now = read(&work, 1);
-        assert_eq!(now.layout.rows.iter().map(|r| r.panels.join(",")).collect::<Vec<_>>(), ["p1,p2", "p3"]);
+        assert_eq!(now.layout.rows.iter().map(|r| r.ids().join(",")).collect::<Vec<_>>(), ["p1,p2", "p3"]);
         assert!(now.panels[0].bleed.is_empty());
         assert_eq!(s.work().picked, Some((1, "p3".into())));
         s.push("コマを消す");
@@ -2652,7 +2675,7 @@ mod tests {
         s.app.work.as_mut().unwrap().picked = Some((1, "p1".into()));
         (0..3).for_each(|_| s.send(vec![]));
         assert!(s.find("拡大率").is_some());
-        assert!(s.app.work.as_mut().unwrap().pick_border(&ctx, (0, Some([1, 0]))));
+        assert!(s.app.work.as_mut().unwrap().pick_border(&ctx, Place { between: Some([1, 0]), ..Place::default() }));
         (0..3).for_each(|_| s.send(vec![]));
         assert!(s.find("コマの境界").is_some() && s.work().moving.is_none());
         assert_eq!(file(&work, 1), source);
@@ -2665,14 +2688,14 @@ mod tests {
         let source = PAGE.replace("rows = [{ height = 1, panels = [\"p1\", \"p2\"] }]", rows);
         work.write("pages/001.toml", &source);
         let mut s = Screen::new(&work);
-        let place = (0, None);
+        let place = Place::default();
         let border = |s: &Screen| s.work().border().unwrap();
         // 境界を押すと選ばれ、角度と空白の欄が出る
         let middle = [s.center("p1")[0], page(&s.app, 1).rect_of("p1").unwrap()[3] + 3.0];
         let pos = s.at(middle);
         s.click(pos);
         s.send(vec![]);
-        assert_eq!((s.work().place(), border(&s).gap), (Some(place), 6.0));
+        assert_eq!((s.work().place(), border(&s).gap), (Some(place.clone()), 6.0));
         assert!(s.find("段の境界").is_some() && s.find("角度").is_some() && s.find("空白").is_some());
         // 端をつかむと傾く
         s.drag(border(&s).line[0], [0.0, 5.0]);
@@ -2680,7 +2703,7 @@ mod tests {
         assert_eq!((read(&work, 1).layout.rows[0].slant, border(&s).tilt), (10.0, 10.0));
         // つまみで空白を変えても、傾きは残る。動かしている間は保存しない
         let slide =
-            |s: &mut Screen, gap| s.app.work.as_mut().unwrap().change_border(|sheet| sheet.space_border(place, gap));
+            |s: &mut Screen, gap| s.app.work.as_mut().unwrap().change_border(|sheet| sheet.space_border(&place, gap));
         slide(&mut s, 20.0);
         assert_eq!((border(&s).gap, read(&work, 1).layout.rows[0].gap_below), (20.0, None));
         s.send(vec![]);
@@ -2914,7 +2937,8 @@ mod tests {
         assert_eq!(faces(&s)[0].rect, rect);
         s.drag([rect[2], rect[3]], [10.0, 5.0]);
         s.reread(1);
-        assert!((faces(&s)[0].rect[2] - rect[2] - 10.0).abs() < 0.5 && faces(&s)[0].rect[0] == rect[0]);
+        let wide = faces(&s)[0].rect;
+        assert!((wide[2] - rect[2] - 10.0).abs() < 0.5 && wide[0] == rect[0], "{rect:?} {wide:?} {:?}", s.texts);
 
         // 名前を変えると、しっぽの相手に選べる
         let field = |s: &Screen| {
@@ -3232,5 +3256,67 @@ mod tests {
         s.push("3ページの位置へ");
         s.reread_all();
         assert!(s.work().selected == 3 && file(&work, 2).contains("三") && file(&work, 3) == PAGE);
+    }
+
+    #[test]
+    fn panels_are_cut_by_drawing_a_line() {
+        let work = testing::Work::new("cut");
+        let mut s = Screen::new(&work);
+        let rows = || read(&work, 1).layout.rows.iter().map(|r| r.ids().join(",")).collect::<Vec<_>>().join(" ");
+        let before = rows();
+        let [l, t, r, b] = page(&s.app, 1).rect_of("p1").unwrap();
+        let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
+        s.push("切る");
+        s.send(vec![]);
+        assert!(s.work().cutting.is_some());
+        // 引いている間は、保存しない
+        let end = s.pull([l + 3.0, y], [r - l - 6.0, 0.0]);
+        assert_eq!(rows(), before);
+        s.button(end, false);
+        s.reread(1);
+        assert_eq!((rows().as_str(), read(&work, 1).panels.len()), ("p1,p3,p2", 3));
+        let moved = page(&s.app, 1).rect_of("p1").unwrap();
+        assert!((moved[1] - t).abs() < 0.1 && moved[3] < y && s.work().picked.is_none());
+        // 続けて切れる。押しただけでは切れない
+        s.click(s.at([x, t + 10.0]));
+        assert!(s.work().cutting.is_some() && read(&work, 1).panels.len() == 3);
+        s.drag([x, t + 5.0], [0.0, 40.0]);
+        s.reread(1);
+        assert_eq!(rows(), "p1,p4,p3,p2");
+        // 細すぎる所では切れず、理由が出る
+        s.drag([l + 4.0, y + 20.0], [0.0, 40.0]);
+        s.send(vec![]);
+        assert!(s.work().notice.as_ref().is_some_and(|n| n.contains("細く")) && read(&work, 1).panels.len() == 4);
+        s.key(Key::Escape);
+        assert!(s.work().cutting.is_none());
+        // 積んだコマの境界も、ドラッグで動く
+        let [.., bottom] = page(&s.app, 1).rect_of("p1").unwrap();
+        s.drag([r - 20.0, bottom + 3.0], [0.0, 20.0]);
+        s.reread(1);
+        assert!((page(&s.app, 1).rect_of("p1").unwrap()[3] - bottom - 20.0).abs() < 0.5, "{}", file(&work, 1));
+        // 切ったのは、1つずつ元に戻せる
+        for _ in 0..3 {
+            s.push(icons::ARROW_U_UP_LEFT);
+            s.reread(1);
+        }
+        assert_eq!(file(&work, 1), PAGE);
+    }
+
+    #[test]
+    fn a_template_keeps_what_is_in_the_panels() {
+        let work = testing::Work::new("template");
+        let mut s = Screen::new(&work);
+        s.push("コマ割りのひな形…");
+        (0..3).for_each(|_| s.send(vec![]));
+        // 2つのコマにセリフがあるので、1コマにはできない。2コマの最初のものを選ぶ
+        let heading = s.find("2コマ").unwrap();
+        let one = s.find("1コマ").unwrap();
+        s.click(one.left_bottom() + vec2(30.0, 50.0));
+        assert!(s.work().choosing);
+        s.click(heading.left_bottom() + vec2(30.0, 50.0));
+        s.reread(1);
+        let page = read(&work, 1);
+        assert_eq!(page.layout.rows.iter().map(|r| r.ids().join(",")).collect::<Vec<_>>(), ["p1", "p2"]);
+        assert_eq!((page.balloons.len(), s.work().choosing), (2, false));
     }
 }

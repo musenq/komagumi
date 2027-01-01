@@ -6,8 +6,8 @@ use crate::balloon::Toward;
 use crate::compose::{Arrangement, PlacedBalloon, PlacedCutout, PlacedPanel, Q, reach};
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::{Edit, round};
-use crate::layout::{PanelShape, Point, Polygon, beyond, borders};
-use crate::manuscript::{Balloon, Cutout, Direction, Edge, PageGutter, PageSetup, Panel, Shape, Side, TailTo};
+use crate::layout::{PanelShape, Place, Point, Polygon, beyond, borders};
+use crate::manuscript::{Balloon, Cutout, Direction, Edge, PageGutter, PageSetup, Panel, Row, Shape, Side, TailTo};
 use crate::scene::flatten;
 use crate::{Page, Project, balloon, lock};
 
@@ -1003,21 +1003,31 @@ fn many_panels(page: &Page, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// 段の間より広い、横のコマの間。何段目かと、段の間、コマの間（mm）
-fn wide_gap(page: &Page, setup: &PageSetup) -> Option<(usize, [f32; 2])> {
+/// 段の間より広い、横のコマの間。どこかと、段の間、コマの間（mm）
+fn wide_gap(page: &Page, setup: &PageSetup) -> Option<(Place, [f32; 2])> {
     let borders = borders(page, setup);
-    let rows = borders.iter().filter(|b| b.between.is_none());
+    let rows = borders.iter().filter(|b| b.place.between.is_none());
     // 空白のない段は、わざとくっつけている
     rows.filter(|b| b.gap > 0.0).find_map(|row| {
-        let beside = borders.iter().filter(|b| b.between.is_some() && (b.row == row.row || b.row == row.row + 1));
+        let beside = borders.iter().filter(|b| {
+            let (at, row) = (&b.place, &row.place);
+            at.between.is_some() && at.path == row.path && (at.row == row.row || at.row == row.row + 1)
+        });
         let wide = beside.filter(|b| b.gap > row.gap + TOLERANCE).max_by(|a, b| a.gap.total_cmp(&b.gap))?;
-        Some((wide.row + 1, [row.gap, wide.gap]))
+        Some((wide.place.clone(), [row.gap, wide.gap]))
     })
 }
 
 /// 横のコマの間が段の間より広いと、先に下のコマへ目が進む
 fn gap_order(page: &Page, setup: &PageSetup, out: &mut Vec<Diagnostic>) {
-    let Some((row, [rows, panels])) = wide_gap(page, setup) else { return };
+    let Some((place, [rows, panels])) = wide_gap(page, setup) else { return };
+    let row = match place.path.as_slice() {
+        [] => format!("{}段目", place.row + 1),
+        path => {
+            let ids = page.layout.rows_at(path).and_then(|r| r.get(place.row)).map(Row::ids).unwrap_or_default();
+            format!("「{}」の並び", ids.join("、"))
+        }
+    };
     // 段ごとに決めていない空白なら、入れ替えれば直る
     let now = page.layout.gutter(setup);
     let mut swapped = page.clone();
@@ -1028,7 +1038,7 @@ fn gap_order(page: &Page, setup: &PageSetup, out: &mut Vec<Diagnostic>) {
         Diagnostic::new(
             Rule::GapOrder,
             "layout",
-            format!("{row}段目は、コマの間（{panels}mm）が段の間（{rows}mm）より広く、隣より先に下のコマを読まれるおそれがあります"),
+            format!("{row}は、コマの間（{panels}mm）が段の間（{rows}mm）より広く、隣より先に下のコマを読まれるおそれがあります"),
             "gutter の rows か gap_below を広げるか、panels か gap_between を狭めてください。わざと間を空けるなら、このままで構いません",
         )
         .fix(fix),

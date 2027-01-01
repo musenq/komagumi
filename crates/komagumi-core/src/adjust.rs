@@ -2,10 +2,12 @@
 
 mod balloons;
 mod borders;
+mod cut;
 mod faces;
 mod parts;
 mod shapes;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -15,9 +17,10 @@ use crate::compose::{Arrangement, SAME_RATIO};
 use crate::edit::{Edit, round};
 use crate::figure::{Figure, Piece};
 use crate::fit::Fit;
-use crate::layout::{Border, Line, Place, Point, Polygon, borders};
+use crate::layout::{Border, Line, Place, Point, Polygon, Slot, plan};
 use crate::manuscript::{Cutout, Direction, Edge, HEADER, PageSetup, Shape, WHOLE_PAGE};
 
+pub use cut::Cut;
 pub use faces::{Face, Hold};
 pub use parts::Added;
 
@@ -66,6 +69,8 @@ pub struct Sheet {
     /// 下から描く順
     balloons: Vec<BalloonSpot>,
     borders: Vec<Border>,
+    /// 段の中の、コマのある所
+    slots: BTreeMap<String, Slot>,
     page: Page,
     setup: PageSetup,
     /// 原稿に書いてある `layout.rows`
@@ -153,11 +158,13 @@ impl Sheet {
             first: a.balloons[a.joined(i)[0]].id.clone(),
             clip: b.clip.clone(),
         });
+        let plan = plan(page, setup);
         let source: Value = toml::from_str(source).unwrap_or_default();
         Self {
             panels: panels.collect(),
             balloons: balloons.collect(),
-            borders: borders(page, setup),
+            borders: plan.borders,
+            slots: plan.slots,
             page: page.clone(),
             setup: setup.clone(),
             rows: source["layout"]["rows"].clone(),
@@ -222,7 +229,7 @@ impl Sheet {
     /// 境界の端は `border` のものだけをつかめる
     ///
     /// `reach` は、点や線をつかめる近さ（mm）
-    pub fn grab(&self, p: Point, reach: f32, selected: Option<&str>, border: Option<Place>) -> Option<Grip> {
+    pub fn grab(&self, p: Point, reach: f32, selected: Option<&str>, border: Option<&Place>) -> Option<Grip> {
         let near = |a: Point| (a[0] - p[0]).hypot(a[1] - p[1]) <= reach * 1.5;
         if let Some(b) = border.and_then(|b| self.border(b))
             && let Some(end) = b.line.iter().position(|a| near(*a))
@@ -378,19 +385,21 @@ impl Sheet {
     }
 
     fn move_border(&self, border: &Border, by: Point) -> Option<Drag> {
-        let mut rows = self.rows.clone();
+        let mut all = self.rows.clone();
+        let rows = rows_at(&mut all, &border.place.path)?;
         let heights: Vec<f32> =
             rows.as_array()?.iter().map(|r| r["height"].as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
-        let moved = match border.between {
+        let at = border.place.row;
+        let moved = match border.place.between {
             None => {
-                let pair = [*heights.get(border.row)?, *heights.get(border.row + 1)?];
+                let pair = [*heights.get(at)?, *heights.get(at + 1)?];
                 let ([upper, lower], moved) = share(pair, by[1], border.per_mm)?;
-                rows[border.row]["height"] = upper;
-                rows[border.row + 1]["height"] = lower;
+                rows[at]["height"] = upper;
+                rows[at + 1]["height"] = lower;
                 [0.0, moved]
             }
             Some([left, right]) => {
-                let row = rows.get_mut(border.row)?;
+                let row = rows.get_mut(at)?;
                 let count = row["panels"].as_array()?.len();
                 let widths = match row.get("widths").and_then(Value::as_array) {
                     Some(w) => w.clone(),
@@ -405,7 +414,7 @@ impl Sheet {
                 [moved, 0.0]
             }
         };
-        Some(Drag { edit: set("layout", [("rows", rows)]), by: moved })
+        Some(Drag { edit: set("layout", [("rows", all)]), by: moved })
     }
 }
 
@@ -444,6 +453,22 @@ fn share([a, b]: [f32; 2], by: f32, per_mm: f32) -> Option<([Value; 2], f32)> {
     let first = round((a + by * per_mm).clamp(low, high), digits);
     let second = round(total - first as f32, digits);
     (first > 0.0 && second > 0.0).then(|| ([json!(first), json!(second)], (first as f32 - a) / per_mm))
+}
+
+/// 入れ子をたどった所の段。`rows` はページの段
+fn rows_at<'a>(rows: &'a mut Value, path: &[[usize; 2]]) -> Option<&'a mut Value> {
+    path.iter().try_fold(rows, |rows, [row, at]| rows.get_mut(row)?.get_mut("panels")?.get_mut(at)?.get_mut("rows"))
+}
+
+/// 段にある全部のコマのID
+pub(crate) fn each_id(rows: &mut Value, change: &mut impl FnMut(&mut Value)) {
+    let rows = rows.as_array_mut().into_iter().flatten();
+    for cell in rows.filter_map(|row| row.get_mut("panels")?.as_array_mut()).flatten() {
+        match cell.get_mut("rows") {
+            Some(rows) => each_id(rows, change),
+            None => change(cell),
+        }
+    }
 }
 
 /// 線分と点の距離
@@ -581,7 +606,7 @@ text = "やあ"
     #[test]
     fn row_border_keeps_the_total_and_the_other_items() {
         let (a, sheet) = placed(SOURCE);
-        let line = sheet.borders.iter().find(|b| b.between.is_none()).unwrap().line;
+        let line = sheet.borders.iter().find(|b| b.place.between.is_none()).unwrap().line;
         let from = [(line[0][0] + line[1][0]) / 2.0, (line[0][1] + line[1][1]) / 2.0];
         let grip = sheet.grab(from, 1.0, None, None).unwrap();
         let moved = apply(SOURCE, &[sheet.drag(&grip, from, [from[0] + 9.0, from[1] - 15.0]).unwrap().edit]).unwrap();
@@ -604,7 +629,7 @@ text = "やあ"
         // rtlなので、p1が右にある。widthsを省いていても動かせる
         for source in [SOURCE.to_owned(), SOURCE.replace(", widths = [2, 1]", "")] {
             let (a, sheet) = placed(&source);
-            let line = sheet.borders.iter().find(|b| b.between.is_some()).unwrap().line;
+            let line = sheet.borders.iter().find(|b| b.place.between.is_some()).unwrap().line;
             let from = [line[0][0], (line[0][1] + line[1][1]) / 2.0];
             let grip = sheet.grab(from, 1.0, None, None).unwrap();
             let (b, _) =

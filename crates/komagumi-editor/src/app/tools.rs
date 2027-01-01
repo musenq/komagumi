@@ -103,7 +103,7 @@ impl Work {
     pub(super) fn tools(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
         let pages = self.book.as_ref().map(|b| b.pages.as_slice()).unwrap_or_default();
         let (at, count) = (pages.iter().position(|n| *n == self.selected), pages.len());
-        let (mut turn, mut act, mut images) = (None, None, false);
+        let (mut turn, mut act, mut images, mut cut) = (None, None, false, false);
         let panel = self.chosen_panel();
         let ready = self.written().is_some_and(|p| !p.panels.is_empty());
         let middle: [f32; 2] = self.visible.center().into();
@@ -143,17 +143,25 @@ impl Work {
                         ui.weak("隣に足すときは、先に、相手のコマをクリックして選びます");
                     }
                     ui.separator();
+                    let about = "段や縦長のコマの並べ方を、見本から選びます。入れた絵とフキダシは、そのまま残ります";
+                    if button(ui, icons::SQUARES_FOUR, "コマ割りのひな形…").on_hover_text(about).clicked() {
+                        self.choosing = true;
+                        ui.close();
+                    }
                     let about = "ほかのコマの上に、四角いコマを重ねます。角をドラッグして、好きな形にできます";
                     if button(ui, icons::POLYGON, "コマを重ねる").on_hover_text(about).clicked() {
                         act = Some(Act::AddFreePanel(middle));
                         ui.close();
                     }
                 });
-                menu.response.on_hover_text("コマを足します");
+                menu.response.on_hover_text("コマを足すか、コマ割りを決め直します");
             });
             let about = "絵のファイルを、作品の assets フォルダにコピーします。コマを選んでいれば、そのコマに入れます";
             images = button(ui, icons::IMAGE, "絵…").on_hover_text(about).clicked();
             ui.separator();
+            let knife = egui::Button::new((icon(icons::KNIFE), "切る")).selected(self.cutting.is_some());
+            let about = "ページの上で線を引いて、コマを2つに切ります。縦にも横にも、斜めにも切れます";
+            cut = ui.add_enabled(ready, knife).on_hover_text(about).clicked();
             let any = self.guides != Guides::default() || self.numbered;
             let look = egui::Button::new((icon(icons::EYE), "重ねて見る")).selected(any);
             let stay = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -170,6 +178,12 @@ impl Work {
         }
         if let Some(act) = act {
             self.act(ui.ctx(), act);
+        }
+        if cut {
+            match self.cutting.take() {
+                Some(_) => {}
+                None => self.start_cutting(ui.ctx()),
+            }
         }
         if images && let Some(files) = self.image_dialog(window).pick_files() {
             self.take_images(ui.ctx(), &files);
@@ -221,6 +235,14 @@ impl Work {
             let id = panel.id.clone();
             if button(ui, icons::CHAT_CIRCLE, "ここにフキダシを足す").clicked() {
                 act = Some(Act::AddBalloonAt(id.clone(), at));
+            }
+            for (code, name, upright) in [
+                (icons::SQUARE_SPLIT_HORIZONTAL, "ここで左右に切る", true),
+                (icons::SQUARE_SPLIT_VERTICAL, "ここで上下に切る", false),
+            ] {
+                if button(ui, code, name).clicked() {
+                    act = Some(Act::Cut(id.clone(), cutting::straight(at, upright)));
+                }
             }
             if button(ui, icons::POLYGON, "ここにコマを重ねる").clicked() {
                 act = Some(Act::AddFreePanel(at));
@@ -286,6 +308,7 @@ impl Work {
             };
             format!("変わった場所：{}", s.changes.iter().map(name).collect::<Vec<_>>().join("、"))
         });
+        self.cutting_guide(ctx, space);
         if self.notice.is_none() && self.told.is_none() && !stale && changes.is_none() {
             return;
         }
@@ -318,7 +341,7 @@ impl Work {
 }
 
 /// お知らせ1つ。右の印を押したら `true`
-fn message(ui: &mut egui::Ui, code: &str, color: Color32, text: &str, close: Option<&str>) -> bool {
+pub(super) fn message(ui: &mut egui::Ui, code: &str, color: Color32, text: &str, close: Option<&str>) -> bool {
     let frame = egui::Frame::popup(ui.style()).stroke(egui::Stroke::new(1.5, color));
     let inside = |ui: &mut egui::Ui| {
         ui.label(icon(code).color(color));

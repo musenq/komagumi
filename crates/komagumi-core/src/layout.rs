@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::diagnostic::{Diagnostic, Rule};
 use crate::edit::Edit;
-use crate::manuscript::{Direction, Edge, Page, PageSetup, Row};
+use crate::manuscript::{Cell, Direction, Edge, Gutter, Page, PageSetup, Row};
 
 pub type Point = [f32; 2];
 
@@ -49,7 +49,7 @@ impl Polygon {
     }
 
     /// 辺の直線を `inset` だけ内側へ寄せ、その外側を切り落とす。へこみのない形で使う
-    fn cut(&self, line: Line, inset: f32) -> Self {
+    pub(crate) fn cut(&self, line: Line, inset: f32) -> Self {
         let far = |p: Point| beyond(line, p) + inset;
         let mut out = Vec::new();
         for (i, a) in self.0.iter().enumerate() {
@@ -188,13 +188,23 @@ fn hull(points: &[Point]) -> Vec<Point> {
     out
 }
 
-/// 動かせるコマの境界
-#[derive(Debug, Clone, PartialEq)]
-pub struct Border {
+/// 段の入れ子をたどる道。[何段目, その段の何番目] の並びで、空ならページの段
+pub type Path = Vec<[usize; 2]>;
+
+/// どの境界か
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Place {
+    pub path: Path,
     /// 何段目か（0から）。段の境界なら、この段と次の段の間
     pub row: usize,
     /// コマの境界なら、左と右のコマが `panels` の何番目か
     pub between: Option<[usize; 2]>,
+}
+
+/// 動かせるコマの境界
+#[derive(Debug, Clone, PartialEq)]
+pub struct Border {
+    pub place: Place,
     /// すき間の中央の線
     pub line: Line,
     /// 1mmぶんの、`height` か `widths` の値
@@ -209,15 +219,22 @@ pub struct Border {
     pub gap: f32,
 }
 
-impl Border {
-    /// どの境界か
-    pub fn place(&self) -> Place {
-        (self.row, self.between)
-    }
+/// 段の中のコマの場所。コマを切るときに使う
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub path: Path,
+    pub row: usize,
+    /// 読む順で何番目か
+    pub at: usize,
+    /// 上、下、左、右の辺を延ばした線
+    pub lines: [Line; 4],
+    /// この段の上の端と下の端。コマの境界の傾きは、この間で測る
+    pub down: [f32; 2],
+    /// 段の並ぶ範囲の、左の端と右の端。段の境界の傾きは、この間で測る
+    pub across: [f32; 2],
+    /// 1mmぶんの、`widths` と `height` の値
+    pub per_mm: [f32; 2],
 }
-
-/// 境界の `row` と `between`
-pub type Place = (usize, Option<[usize; 2]>);
 
 fn cross(a: Line, b: Line) -> Point {
     let (d1, d2) = ([a[1][0] - a[0][0], a[1][1] - a[0][1]], [b[1][0] - b[0][0], b[1][1] - b[0][1]]);
@@ -231,7 +248,7 @@ fn shift(l: Line, dx: f32, dy: f32) -> Line {
 }
 
 /// 上下左右の辺から、左上から時計回りの4つの頂点を求める
-fn quad(t: Line, b: Line, l: Line, r: Line) -> [Point; 4] {
+pub(crate) fn quad(t: Line, b: Line, l: Line, r: Line) -> [Point; 4] {
     [cross(t, l), cross(t, r), cross(b, r), cross(b, l)]
 }
 
@@ -243,103 +260,183 @@ pub fn sides([tl, tr, br, bl]: [Point; 4]) -> [f32; 4] {
 /// 断ち切りの辺は、枠線が塗り足しの内側に残らないよう少し外まで延ばす
 const OVERSHOOT: f32 = 2.0;
 
+/// ページのコマ割りを計算した結果
+#[derive(Debug, Default)]
+pub struct Plan {
+    pub shapes: BTreeMap<String, PanelShape>,
+    pub borders: Vec<Border>,
+    /// 段にあるコマの場所
+    pub slots: BTreeMap<String, Slot>,
+    pub found: Vec<Diagnostic>,
+}
+
 pub fn panels(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> BTreeMap<String, PanelShape> {
-    build(page, setup, found).0
+    let plan = plan(page, setup);
+    found.extend(plan.found);
+    plan.shapes
 }
 
 pub fn borders(page: &Page, setup: &PageSetup) -> Vec<Border> {
-    build(page, setup, &mut vec![]).1
+    plan(page, setup).borders
 }
 
-fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeMap<String, PanelShape>, Vec<Border>) {
-    let mut out = BTreeMap::new();
-    let mut borders = Vec::new();
+pub fn plan(page: &Page, setup: &PageSetup) -> Plan {
     let (m, [w, h]) = (setup.margin, setup.size);
     let (left, top, right, bottom) = (m.left, m.top + page.layout.top, w - m.right, h - m.bottom);
-    let rows = &page.layout.rows;
-    let last = rows.len().saturating_sub(1);
+    let whole = Area {
+        upper: [[left, top], [right, top]],
+        lower: [[left, bottom], [right, bottom]],
+        left: [[left, top], [left, bottom]],
+        right: [[right, top], [right, bottom]],
+        outer: Edge::ALL.to_vec(),
+    };
+    let mut builder = Builder { page, setup, gutter: page.layout.gutter(setup), plan: Plan::default() };
+    builder.rows(&page.layout.rows, &vec![], &whole);
+    let mut plan = builder.plan;
+    for p in &page.panels {
+        if let Some(points) = &p.polygon {
+            let shape = Polygon(points.clone());
+            plan.shapes.insert(p.id.clone(), PanelShape { clip: shape.clone(), frame: shape });
+        }
+    }
+    plan
+}
 
-    let gutter = page.layout.gutter(setup);
-    let below = |row: &Row| row.gap_below.unwrap_or(gutter.rows);
-    let usable = bottom - top - rows.iter().take(last).map(below).sum::<f32>();
-    let total: f32 = rows.iter().map(|r| r.height).sum();
-    let outer = setup.bleed + OVERSHOOT;
+/// 段を並べる範囲。辺は、傾いていることもある
+struct Area {
+    upper: Line,
+    lower: Line,
+    left: Line,
+    right: Line,
+    /// ページの外側に面した辺
+    outer: Vec<Edge>,
+}
 
-    let mut upper: Line = [[left, top], [right, top]];
-    let mut y = top;
-    for (i, row) in rows.iter().enumerate() {
-        y += usable * row.height / total;
-        // 段の下の辺。最後の段は枠に沿わせる
-        let slant = if i == last { 0.0 } else { row.slant };
-        let lower: Line = [[left, y + slant / 2.0], [right, y - slant / 2.0]];
+/// 線の上で、横の位置が `x` の点の高さ
+pub(crate) fn height_at([a, b]: Line, x: f32) -> f32 {
+    a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0]))
+}
 
+/// 線の上で、高さが `y` の点の横の位置
+pub(crate) fn across_at([a, b]: Line, y: f32) -> f32 {
+    a[0] + (b[0] - a[0]) * ((y - a[1]) / (b[1] - a[1]))
+}
+
+struct Builder<'a> {
+    page: &'a Page,
+    setup: &'a PageSetup,
+    gutter: Gutter,
+    plan: Plan,
+}
+
+impl Builder<'_> {
+    fn rows(&mut self, rows: &[Row], path: &Path, area: &Area) {
+        let last = rows.len().saturating_sub(1);
+        let [left, _, right, _] = Polygon(quad(area.upper, area.lower, area.left, area.right).into()).bounds();
+        let center = (left + right) / 2.0;
+        let usual = self.gutter;
+        let below = |row: &Row| row.gap_below.unwrap_or(usual.rows);
+        let (top, bottom) = (height_at(area.upper, center), height_at(area.lower, center));
+        let usable = bottom - top - rows.iter().take(last).map(below).sum::<f32>();
+        let total: f32 = rows.iter().map(|r| r.height).sum();
+
+        let mut upper = area.upper;
+        let mut y = top;
+        for (i, row) in rows.iter().enumerate() {
+            y += usable * row.height / total;
+            // 段の下の辺。最後の段は枠に沿わせる
+            let slant = if i == last { 0.0 } else { row.slant };
+            let lower = if i == last { area.lower } else { [[left, y + slant / 2.0], [right, y - slant / 2.0]] };
+            let outer = |e: &Edge| match e {
+                Edge::Top => i == 0,
+                Edge::Bottom => i == last,
+                _ => true,
+            };
+            let band = Area {
+                upper,
+                lower,
+                left: area.left,
+                right: area.right,
+                outer: area.outer.iter().copied().filter(outer).collect(),
+            };
+            self.row(row, path, i, &band, [left, right], total / usable);
+            if i != last {
+                let gap = below(row);
+                let middle = shift(lower, 0.0, gap / 2.0);
+                self.plan.borders.push(Border {
+                    place: Place { path: path.clone(), row: i, between: None },
+                    line: [cross(area.left, middle), cross(area.right, middle)],
+                    per_mm: total / usable,
+                    tilt: slant,
+                    span: right - left,
+                    pivot: [center, y + gap / 2.0],
+                    gap,
+                });
+                upper = shift(lower, 0.0, gap);
+                y += gap;
+            }
+        }
+    }
+
+    /// 1つの段のコマを、左から並べる
+    fn row(&mut self, row: &Row, path: &Path, i: usize, area: &Area, across: [f32; 2], row_per_mm: f32) {
         let n = row.panels.len();
+        let (upper, lower) = (area.upper, area.lower);
         let widths = row.widths.clone().unwrap_or_else(|| vec![1.0; n]);
+        let usual = self.gutter.panels;
         // 境界の番号も読む順で数える
-        let between = |i: usize| row.gap_between.get(i).copied().unwrap_or(gutter.panels);
+        let between = |i: usize| row.gap_between.get(i).copied().unwrap_or(usual);
+        let ends = |line: Line| across.map(|x| height_at(line, x));
+        let (top, bottom) = (ends(upper), ends(lower));
+        let (row_top, row_bottom) = (top[0].min(top[1]), bottom[0].max(bottom[1]));
+        let middle = (row_top + row_bottom) / 2.0;
+        let (left, right) = (across_at(area.left, middle), across_at(area.right, middle));
         let free = right - left - (0..n - 1).map(between).sum::<f32>();
         let sum: f32 = widths.iter().sum();
-        let (row_top, row_bottom) = (upper[0][1].min(upper[1][1]), lower[0][1].max(lower[1][1]));
 
-        // 左から並べる。rtlでは読む順と逆になる
-        let order: Vec<usize> = match setup.direction {
-            Direction::Rtl => (0..n).rev().collect(),
-            Direction::Ltr => (0..n).collect(),
-        };
+        // rtlでは読む順と逆になる
+        let rtl = self.setup.direction == Direction::Rtl;
+        let order: Vec<usize> = if rtl { (0..n).rev().collect() } else { (0..n).collect() };
         let mut x = left;
-        let mut side: Line = [[left, row_top], [left, row_bottom]];
+        let mut side = area.left;
         for (k, &j) in order.iter().enumerate() {
             x += free * widths[j] / sum;
             let end = k + 1 == n;
-            let border = match setup.direction {
-                Direction::Rtl => j.wrapping_sub(1),
-                Direction::Ltr => j,
-            };
+            let border = if rtl { j.wrapping_sub(1) } else { j };
             let lean = if end { 0.0 } else { row.lean.get(border).copied().unwrap_or(0.0) };
-            let edge: Line = [[x + lean / 2.0, row_top], [x - lean / 2.0, row_bottom]];
-
-            let id = &row.panels[j];
-            let frame = quad(upper, lower, side, edge);
-            let (mut t, mut b, mut l, mut r) = (upper, lower, side, edge);
-            let bleeds = page.panels.iter().find(|p| &p.id == id).map(|p| p.bleed.as_slice()).unwrap_or_default();
-            for e in bleeds {
-                match e {
-                    Edge::Top if i == 0 => t = [[left, -outer], [right, -outer]],
-                    Edge::Bottom if i == last => b = [[left, h + outer], [right, h + outer]],
-                    Edge::Left if k == 0 => l = [[-outer, row_top], [-outer, row_bottom]],
-                    Edge::Right if end => r = [[w + outer, row_top], [w + outer, row_bottom]],
-                    _ => {
-                        let kept: Vec<_> = bleeds.iter().filter(|b| *b != e).map(|b| b.name()).collect();
-                        let values = [("bleed".to_string(), json!(kept))].into_iter().collect();
-                        found.push(
-                            Diagnostic::new(
-                                Rule::BleedInner,
-                                id,
-                                format!("「{}」はページの外側に面していないので、断ち切りにできません", e.name()),
-                                "bleed からこの辺を外してください",
-                            )
-                            .fix(Edit::Set { target: id.clone(), values }),
-                        );
-                    }
+            let edge = if end { area.right } else { [[x + lean / 2.0, row_top], [x - lean / 2.0, row_bottom]] };
+            let outer = |e: &Edge| match e {
+                Edge::Left => k == 0,
+                Edge::Right => end,
+                _ => true,
+            };
+            let outer = area.outer.iter().copied().filter(outer).collect();
+            let cell = Area { upper, lower, left: side, right: edge, outer };
+            match &row.panels[j] {
+                Cell::Panel(id) => {
+                    self.panel(id, &cell);
+                    let slot = Slot {
+                        path: path.clone(),
+                        row: i,
+                        at: j,
+                        lines: [upper, lower, side, edge],
+                        down: [row_top, row_bottom],
+                        across,
+                        per_mm: [sum / free, row_per_mm],
+                    };
+                    self.plan.slots.insert(id.clone(), slot);
+                }
+                Cell::Rows(stack) => {
+                    let inner = path.iter().copied().chain([[i, j]]).collect();
+                    self.rows(&stack.rows, &inner, &cell);
                 }
             }
-            let clip = quad(t, b, l, r);
-            if !sides(clip).iter().all(|len| *len > 1.0) {
-                found.push(Diagnostic::new(
-                    Rule::PanelCollapsed,
-                    id,
-                    "コマがつぶれています",
-                    "段の高さ、傾き（slant、lean）、空白（gutter、gap_below、gap_between）を見直してください",
-                ));
-            }
-            out.insert(id.clone(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });
 
-            if let (false, Some(&right)) = (end, order.get(k + 1)) {
+            if let (false, Some(&next)) = (end, order.get(k + 1)) {
                 let gap = between(border);
                 let middle = shift(edge, gap / 2.0, 0.0);
-                borders.push(Border {
-                    row: i,
-                    between: Some([j, right]),
+                self.plan.borders.push(Border {
+                    place: Place { path: path.clone(), row: i, between: Some([j, next]) },
                     // 段の傾きに合わせて、コマのある所だけにする
                     line: [cross(upper, middle), cross(lower, middle)],
                     per_mm: sum / free,
@@ -352,29 +449,47 @@ fn build(page: &Page, setup: &PageSetup, found: &mut Vec<Diagnostic>) -> (BTreeM
                 x += gap;
             }
         }
-        if i != last {
-            let gap = below(row);
-            borders.push(Border {
-                row: i,
-                between: None,
-                line: shift(lower, 0.0, gap / 2.0),
-                per_mm: total / usable,
-                tilt: slant,
-                span: right - left,
-                pivot: [(left + right) / 2.0, y + gap / 2.0],
-                gap,
-            });
-            upper = shift(lower, 0.0, gap);
-            y += gap;
-        }
     }
-    for p in &page.panels {
-        if let Some(points) = &p.polygon {
-            let shape = Polygon(points.clone());
-            out.insert(p.id.clone(), PanelShape { clip: shape.clone(), frame: shape });
+
+    fn panel(&mut self, id: &str, area: &Area) {
+        let out = self.setup.bleed + OVERSHOOT;
+        let [w, h] = self.setup.size;
+        let Area { upper, lower, left, right, .. } = *area;
+        let frame = quad(upper, lower, left, right);
+        let (mut t, mut b, mut l, mut r) = (upper, lower, left, right);
+        let bleeds = self.page.panels.iter().find(|p| p.id == id).map(|p| p.bleed.as_slice()).unwrap_or_default();
+        for e in bleeds {
+            match e {
+                _ if !area.outer.contains(e) => {
+                    let kept: Vec<_> = bleeds.iter().filter(|b| *b != e).map(|b| b.name()).collect();
+                    let values = [("bleed".to_string(), json!(kept))].into_iter().collect();
+                    self.plan.found.push(
+                        Diagnostic::new(
+                            Rule::BleedInner,
+                            id,
+                            format!("「{}」はページの外側に面していないので、断ち切りにできません", e.name()),
+                            "bleed からこの辺を外してください",
+                        )
+                        .fix(Edit::Set { target: id.into(), values }),
+                    );
+                }
+                Edge::Top => t = [[0.0, -out], [w, -out]],
+                Edge::Bottom => b = [[0.0, h + out], [w, h + out]],
+                Edge::Left => l = [[-out, 0.0], [-out, h]],
+                Edge::Right => r = [[w + out, 0.0], [w + out, h]],
+            }
         }
+        let clip = quad(t, b, l, r);
+        if !sides(clip).iter().all(|len| *len > 1.0) {
+            self.plan.found.push(Diagnostic::new(
+                Rule::PanelCollapsed,
+                id,
+                "コマがつぶれています",
+                "段の高さ、幅、傾き（slant、lean）、空白（gutter、gap_below、gap_between）を見直してください",
+            ));
+        }
+        self.plan.shapes.insert(id.into(), PanelShape { clip: Polygon(clip.into()), frame: Polygon(frame.into()) });
     }
-    (out, borders)
 }
 
 #[cfg(test)]
@@ -524,5 +639,60 @@ mod tests {
     fn collapsed_panels_are_reported() {
         let (_, w) = build("", "{ height = 1, panels = [\"p1\"], slant = 400 }, { height = 1, panels = [\"p2\"] }", "");
         assert!(!w.is_empty());
+    }
+
+    const NESTED: &str = "{ height = 1, panels = [\"p1\", { rows = [{ height = 1, panels = [\"p2\"] }, { height = 2, panels = [\"p3\"] }] }] }";
+
+    #[test]
+    fn a_tall_panel_stands_beside_stacked_ones() {
+        let (p, w) = build("", NESTED, "");
+        assert!(w.is_empty(), "{w:?}");
+        // 右の縦長のコマの横に、2つを積む。高さは 229 - 6 = 223 を 1:2 に分ける
+        close(p["p1"].frame.bounds(), [92.5, 14.0, 169.0, 243.0]);
+        close(p["p2"].frame.bounds(), [13.0, 14.0, 89.5, 14.0 + 223.0 / 3.0]);
+        close(p["p3"].frame.bounds(), [13.0, 20.0 + 223.0 / 3.0, 89.5, 243.0]);
+        // 断ち切りにできるのは、外側の辺だけ
+        let bled = |id: &str, edges: &str| {
+            let book = parse_book("schema = 1", "b").unwrap();
+            let panels = ["p1", "p2", "p3"].map(|p| {
+                format!(
+                    "[[panel]]\nid = \"{p}\"\n{}",
+                    if p == id { format!("bleed = [{edges}]\n") } else { String::new() }
+                )
+            });
+            let source = format!("schema = 1\n[layout]\nrows = [{NESTED}]\n{}", panels.concat());
+            panels_of(&parse_page(&source, "p", &book).unwrap(), &book.page, &mut vec![]).remove(id).unwrap()
+        };
+        let [l, t, r, b] = bled("p2", "\"top\", \"left\", \"right\", \"bottom\"").clip.bounds();
+        assert!(l < -3.0 && t < -3.0 && (r - 89.5).abs() < 0.01 && (b - 14.0 - 223.0 / 3.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn stacked_panels_follow_leaning_sides() {
+        let layout = r#"{ height = 1, panels = ["p4"], slant = 20 },
+            { height = 1, panels = ["p1", { rows = [
+                { height = 1, panels = ["p2"], slant = 6 },
+                { height = 2, panels = ["p3"] },
+            ] }], lean = [30] }"#;
+        let book = parse_book("schema = 1", "b").unwrap();
+        let panels: String = (1..5).map(|i| format!("[[panel]]\nid = \"p{i}\"\n")).collect();
+        let source = format!("schema = 1\n[layout]\nrows = [{layout}]\n{panels}");
+        let plan = plan(&parse_page(&source, "p", &book).unwrap(), &book.page);
+        assert!(plan.found.is_empty(), "{:?}\n{source}", plan.found);
+        let corners = |id: &str| plan.shapes[id].frame.0.clone();
+        let (upper, lower, tall) = (corners("p2"), corners("p3"), corners("p1"));
+        // 積んだコマの右の辺は、縦長のコマの左の辺と平行で、どこでも3mm空く
+        for p in [upper[1], upper[2], lower[1], lower[2]] {
+            assert!((across_at([tall[0], tall[3]], p[1]) - p[0] - 3.0).abs() < 0.01, "{p:?} {tall:?}");
+        }
+        // 上の辺は、段の傾きのまま。間の空白は、どこでも6mm
+        assert!((upper[0][1] - upper[1][1]) > 5.0);
+        let gap = |x: f32| height_at([lower[0], lower[1]], x) - height_at([upper[3], upper[2]], x);
+        assert!([20.0, 50.0, 80.0].iter().all(|x| (gap(*x) - 6.0).abs() < 0.01));
+        assert!(
+            plan.borders
+                .iter()
+                .any(|b| b.place == Place { path: vec![[1, 1]], row: 0, between: None } && b.tilt == 6.0)
+        );
     }
 }
