@@ -16,12 +16,12 @@
 
 - [ ] **（未確認）** 出力PSDをCLIP STUDIO PAINT / Photoshopで、出力EPUBをKindle Previewer / 電子書籍リーダーで開いて実機確認する。確認環境が整い次第実施し、完了後に `manual.md`・`format.md`・`README.md` の「未確認」表記を外す
 - [x] リポジトリとGitHub Releasesを、UI・ドキュメントは日本語のまま公開する（2027年1月1日。ログインなしでREADME・マニュアル・配布ファイルを開けることを確認）
-- [ ] npmで配布し、`claude mcp add komagumi -- npx -y komagumi@latest mcp` で導入できるようにする（整備中。公開はこれから）
+- [x] npmで配布し、`claude mcp add komagumi -- npx -y komagumi@latest mcp` で導入できるようにする（2027年1月1日に `0.4.0` を公開。Linux・Windowsでnpmから導入し、MCPでページを描けることと、Windows版Claude Codeがつながることを確認）
   - [x] Releasesの配布ファイルをそのまま包む仕組み（`dist/npm/`、`npm.yml`）。OS別の本体3つ（`@musenq/komagumi-…`。`@musenq/` のない名前は、npmの迷惑対策に断られた）と、OSに合うものを選ぶ `komagumi` の4パッケージ。GUIエディタは含めず、Releasesで配る（Node.jsを使わない人向けのzip/tar.gzも続ける）
   - [x] 事前確認：`komagumi` の名前が空いていること、LinuxとWindowsで `npx` からMCPでページを描けること、Windows版Claude Codeが `cmd /c` なしでつながること、`-p` を省くと開いているフォルダを使うこと
-  - [ ] 初回（`0.4.0`）は、人がnpmにログインして公開する
-  - [ ] npmでGitHubの `npm.yml` を信頼する設定をする。次の版からは、Releasesで公開すると承認待ちとして届き、人が承認して公開する
-  - [ ] 公開できたら、`README.md` と `manual.md` にnpmでの導入方法を書く
+  - [x] 初回（`0.4.0`）は、人がnpmにログインして公開した。`npm publish` のあと、npm側の処理が終わって公開されるまで数分かかる
+  - [ ] 次の版を出す直前に、npmの4つのパッケージでGitHubの `npm.yml` を信頼する設定をする（設定から2日以内に使わないと無効になる）。以後は、Releasesで公開すると承認待ちとして届き、人が承認して公開する
+  - [x] `README.md` と `manual.md` にnpmでの導入方法を書く
   - 注意点：npmでは同一バージョン番号を再発行できない
 
 ### 今後の予定：多言語対応（まずは英語）

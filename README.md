@@ -10,7 +10,15 @@ AIと人が同じ原稿ファイルを扱えるマンガ組版ツールです。
 
 ## インストール
 
-[Releases](https://github.com/musenq/komagumi/releases)から、Windows・macOS・Linux向けのバイナリをダウンロードできます。導入手順は[マニュアルのインストール手順](docs/manual.md#2-インストール)を参照してください。
+[Node.js](https://nodejs.org/)があれば、Claude Codeへの導入は作品フォルダで次の1行を実行するだけです。
+
+```sh
+claude mcp add komagumi -- npx -y komagumi@latest mcp
+```
+
+`komagumi` コマンドは `npm install -g komagumi` で導入できます。npmで入るのはコマンドとMCPサーバーです（Windows x64・macOS・Linux x64）。
+
+GUIエディタも使う場合や、Node.jsを使わない場合は、[Releases](https://github.com/musenq/komagumi/releases)から、Windows・macOS・Linux向けのバイナリをダウンロードできます。導入手順は[マニュアルのインストール手順](docs/manual.md#2-インストール)を参照してください。
 
 ソースからビルドする場合は[Rust](https://rustup.rs/)が必要です。WindowsではVisual StudioのC++ビルドツールも必要になります（rustupの案内に従って導入できます）。
 
@@ -66,6 +74,8 @@ claude mcp add komagumi -- komagumi -p /path/to/my-manga mcp
   }
 }
 ```
+
+インストールせずにnpmから使う場合は、`komagumi` の代わりに `npx -y komagumi@latest` を指定します。`-p` を省くと、Claude Codeで開いているフォルダが対象になります。
 
 登録すると、「1ページ目の3コマ目をもっと大きくして」といった自然言語で指示を出せます。komagumiが読み書きするのは指定した作品フォルダ内のみです（フォントファイルに限り、`komagumi.toml` に直接記述すれば外部パスも利用できます）。
 

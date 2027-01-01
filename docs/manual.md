@@ -77,6 +77,17 @@ GUIエディタの `komagumi-editor` はUbuntu 22.04・Debian 12以降に対応�
 
 いずれのOSでも、最後に `komagumi 0.4.0` のようにバージョンが表示されればインストール完了です。展開したフォルダ内にはサンプル画像が入っており、次の章で使います。
 
+### npmで導入する場合
+
+[Node.js](https://nodejs.org/)（18以降）があれば、コマンドだけをnpmから導入することもできます。
+
+```sh
+npm install -g komagumi
+komagumi --version
+```
+
+更新するときは `npm install -g komagumi@latest` を実行します。npmにはGUIエディタとサンプル画像が含まれないため、必要な場合は上のダウンロードページから入手してください。
+
 ### ソースからビルドする場合
 
 [Rust](https://rustup.rs/)がインストールされていれば、リポジトリのルートで `cargo install --path crates/komagumi-cli` を実行して導入できます。GUIエディタは `cargo install --path crates/komagumi-editor` で導入できます。
@@ -237,7 +248,15 @@ at = [0.12, 0.30]
 
 MCP（Model Context Protocol）に対応したAIクライアントから利用できます。
 
-**Claude Code の場合**、作品フォルダ直下に `.mcp.json` を作成して次のように記述します（`/path/to/my-manga` は実際の作品フォルダのパスに置き換えてください）。
+**Claude Code の場合**、[Node.js](https://nodejs.org/)があれば、作品フォルダで次の1行を実行するだけで接続できます。`komagumi` を先にインストールしておく必要はありません。
+
+```sh
+claude mcp add komagumi -- npx -y komagumi@latest mcp
+```
+
+操作の対象は、Claude Codeで開いているフォルダです。起動するたびに最新版を確認します。
+
+インストール済みの `komagumi` を使う場合は、作品フォルダ直下に `.mcp.json` を作成して次のように記述します（`/path/to/my-manga` は実際の作品フォルダのパスに置き換えてください）。
 
 ```json
 {
