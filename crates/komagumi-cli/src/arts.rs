@@ -44,6 +44,12 @@ pub fn markdown(title: &str, arts: &Arts) -> String {
                 "Draw each picture at the given aspect ratio, all the way to its edges. Positions in % run from the top-left (0%) to the bottom-right (100%) of the picture. Breakout images (art layered in front of the panel frame) are not listed."
             )
             .into(),
+            String::new(),
+            tr!(
+                "おすすめの大きさは、あとでコマを少し直しても足りるように、最低限の大きさより1割大きくしてあります。顔や指先など、切れると困るものは、絵の端や切れて見えなくなる所から、絵の幅や高さの5%ほど離してください。",
+                "The suggested size is 10% larger than the minimum, so the picture still works if the panel later changes slightly. Keep anything that must not be cut off, such as faces and fingertips, about 5% of the picture's width or height away from the edges and any area that will be cut off."
+            )
+            .into(),
         ]);
     }
     for a in arts.arts.iter().filter(todo) {
@@ -134,10 +140,15 @@ fn details(a: &Art) -> Vec<String> {
         "縦横比：{way}（横:縦 = {ratio}）、仕上がりで{w}×{h}mm",
         "Aspect ratio: {way} (width:height = {ratio}), {w} x {h} mm in print"
     ));
+    let ([cw, ch], [mw, mh]) = (a.pixels.color_suggested, a.pixels.mono_suggested);
+    out.push(trf!(
+        "おすすめの大きさ：カラー {cw}×{ch}px、モノクロ線画 {mw}×{mh}px",
+        "Suggested size: color {cw} x {ch} px, black-and-white line art {mw} x {mh} px"
+    ));
     let ([cw, ch], [mw, mh]) = (a.pixels.color_350dpi, a.pixels.mono_600dpi);
     out.push(trf!(
-        "必要な大きさ：カラー {cw}×{ch}px（350dpi）、モノクロ線画 {mw}×{mh}px（600dpi）",
-        "Required size: color {cw} x {ch} px (350 dpi), black-and-white line art {mw} x {mh} px (600 dpi)"
+        "最低限の大きさ：カラー {cw}×{ch}px（350dpi）、モノクロ線画 {mw}×{mh}px（600dpi）",
+        "Minimum size: color {cw} x {ch} px (350 dpi), black-and-white line art {mw} x {mh} px (600 dpi)"
     ));
     if !a.balloons.is_empty() {
         let all: Vec<_> = a.balloons.iter().map(|Covered { rect, .. }| area(*rect)).collect();

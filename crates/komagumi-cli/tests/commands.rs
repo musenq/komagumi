@@ -199,12 +199,15 @@ fn the_art_list_can_be_handed_to_an_artist() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success() && text.starts_with("# 必要な絵の一覧"), "{text}");
     assert!(text.contains("1ページ p1：絵待ち") && text.contains("屋上。 笑う顔"), "{text}");
-    assert!(text.contains(&format!("{w}×{h}px（350dpi）")), "{text}");
+    assert!(text.contains(&format!("最低限の大きさ：カラー {w}×{h}px（350dpi）")), "{text}");
+    let [w, h] = [0, 1].map(|i| list["arts"][0]["pixels"]["color_suggested"][i].as_u64().unwrap());
+    assert!(text.contains(&format!("おすすめの大きさ：カラー {w}×{h}px")) && text.contains("5%"), "{text}");
     let file = work.0.join("out/art.md");
     assert!(work.run(&["art", "1", "-o", file.to_str().unwrap()]).status.success());
     assert_eq!(read(&file), text);
     let english = String::from_utf8(work.run_in("en", &["art"]).stdout).unwrap();
     assert!(english.starts_with("# Artwork list") && english.contains("Awaiting art"), "{english}");
+    assert!(english.contains("Suggested size:") && english.contains("fingertips"), "{english}");
 
     // 合わない絵は、そろっていても、今の大きさと直し方が分かる
     let fitting = read(&work.page());

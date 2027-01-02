@@ -20,6 +20,10 @@ pub const MONO_DPI: f32 = 600.0;
 const WHOLE: f32 = 0.005;
 /// 形の違いで、絵の幅か高さがこれより残らなければ知らせる。完成した作品でも半分近く切ることは珍しくない
 const KEPT: f32 = 0.5;
+/// すすめる大きさは、必要な大きさのこの倍。絵を入れたあとにコマを少し直しても、足りるようにする
+const ROOM: f32 = 1.1;
+/// カラー印刷の目安に、この割合まで届いていれば知らせない。見た目では分からない差
+const NEARLY: f32 = 0.95;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -117,7 +121,7 @@ pub struct Picture {
 pub enum NoteKind {
     /// 縦横比がコマと大きく違い、広い範囲が切れる
     ShapeMismatch,
-    /// `check` の下限は満たすが、カラー印刷の目安に足りない
+    /// `check` の下限は満たすが、カラー印刷の目安にはっきり足りない
     #[serde(rename = "below-350dpi")]
     BelowColorDpi,
 }
@@ -140,9 +144,11 @@ pub struct Line {
     pub text: String,
 }
 
-/// 必要な寸法 [幅, 高さ]（px）
+/// 絵の寸法 [幅, 高さ]（px）。`suggested` は余裕を持たせた大きさで、ほかは最低限
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Pixels {
+    pub color_suggested: [u32; 2],
+    pub mono_suggested: [u32; 2],
     pub color_350dpi: [u32; 2],
     pub mono_600dpi: [u32; 2],
 }
@@ -316,7 +322,12 @@ fn one(
         lines,
         size_mm: [r - l, b - t].map(|v| round(v, 1)),
         aspect: round(aspect, 3),
-        pixels: Pixels { color_350dpi: pixels(COLOR_DPI), mono_600dpi: pixels(MONO_DPI) },
+        pixels: Pixels {
+            color_suggested: pixels(COLOR_DPI * ROOM),
+            mono_suggested: pixels(MONO_DPI * ROOM),
+            color_350dpi: pixels(COLOR_DPI),
+            mono_600dpi: pixels(MONO_DPI),
+        },
         balloons,
         visible: cut.then(|| visible.map(|v| round(v, 3))),
         shape,
@@ -347,11 +358,11 @@ fn shape_note(now: &Fit, zoom: f32, aspect: f32) -> Option<Note> {
     })
 }
 
-/// カラーの絵が、印刷の目安に届かないか。`needed` は、届くのに要る寸法（px）
+/// カラーの絵が、印刷の目安に届かないか。わずかな不足は知らせない。`needed` は、届くのに要る寸法（px）
 fn dpi_note(now: &Fit, zoom: f32, [w, h]: [u32; 2]) -> Option<Note> {
     let dpi = now.dpi().round();
     let closer = if zoom > 1.0 { tr!("zoom を下げるか、", "lower zoom, ") } else { "" };
-    (dpi < COLOR_DPI).then(|| Note {
+    (dpi < COLOR_DPI * NEARLY).then(|| Note {
         kind: NoteKind::BelowColorDpi,
         message: trf!(
             "カラー印刷の目安{COLOR_DPI:.0}dpiに足りません（仕上がりで約{dpi:.0}dpi）",

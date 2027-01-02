@@ -200,6 +200,34 @@ fn artwork_made_to_the_list_is_sharp_enough_and_barely_cut() {
 }
 
 #[test]
+fn suggested_sizes_survive_small_changes_to_the_panels() {
+    let work = work("room", &[SHAPES]);
+    let list = work.list(&[1]);
+    let color = |file: &str, [w, h]: [u32; 2]| {
+        let drawn = image::RgbImage::from_fn(w, h, |x, _| image::Rgb([200, (x % 200) as u8, 40]));
+        drawn.save(work.0.join(file)).unwrap();
+    };
+    for a in &list.arts {
+        let p = &a.pixels;
+        let close = |big: [u32; 2], least: [u32; 2]| {
+            [0, 1].iter().all(|i| (f64::from(big[*i]) / f64::from(least[*i]) - 1.1).abs() < 0.01)
+        };
+        assert!(close(p.color_suggested, p.color_350dpi) && close(p.mono_suggested, p.mono_600dpi), "{a:#?}");
+        let file = format!("{}.png", a.panel);
+        color(&file, p.color_suggested);
+        work.set(1, json!([{ "op": "set", "target": a.panel, "image": file }]));
+    }
+    // 絵を入れたあとで、段の境界をまっすぐにし、高さも少し変える
+    let changed = work.source(1).replace(", slant = 14", "").replace("height = 2,", "height = 2.1,");
+    assert_ne!(changed, work.source(1));
+    std::fs::write(work.project().page_path(1), changed).unwrap();
+    for a in &work.list(&[1]).arts {
+        assert!(a.state == State::Ready && a.notes.is_empty(), "{a:#?}");
+        assert!(a.image.as_ref().unwrap().dpi.unwrap() >= 350.0, "{a:#?}");
+    }
+}
+
+#[test]
 fn the_list_shows_what_is_hidden_and_what_is_cut() {
     let work = work("areas", &[SHAPES, RIGHT, LEFT]);
     let list = work.list(&[1]);
@@ -334,6 +362,13 @@ fn pictures_that_miss_the_conditions_are_noted() {
     assert!(rough.notes[0].hint.contains(&format!("幅{w}px以上、高さ{h}px以上")), "{rough:#?}");
     assert!(!rough.notes[0].hint.contains("zoom"), "{rough:#?}");
     assert_eq!(work.check(1, false), vec![]);
+    // 見た目では分からない、わずかな不足は知らせない
+    for (percent, expected) in [(97, vec![]), (93, vec![NoteKind::BelowColorDpi])] {
+        color([w * percent / 100, h * percent / 100]);
+        let (near, kinds) = state("");
+        assert!(near.image.as_ref().unwrap().dpi.unwrap() < 350.0, "{near:#?}");
+        assert_eq!((near.state, kinds), (State::Ready, expected), "{percent}%");
+    }
     // 解像度不足と、モノクロの線画は、状態で分かるので重ねない
     color([w * 2 / 5, h * 2 / 5]);
     assert_eq!((state("").0.state, state("").1), (State::LowResolution, vec![]));

@@ -361,9 +361,9 @@ If you prepare the artwork first, its shape mostly decides the layout. Start wit
 
    The AI describes what to draw in each panel's `art`, lays out the panels and dialogue, and shows you the result. To write it yourself, add `art = "Rooftop. A girl laughing, waist up"` to a panel and leave out `image`
 
-2. **Review and adjust**: in the editor, panels without an image show their description faintly. Select a panel to edit its description in the right panel. To share it with others, run `komagumi export --storyboard` to make a PDF (`out/storyboard.pdf`)
+2. **Review and adjust**: in the editor, panels without an image show their description faintly. Select a panel to edit its description in the right panel. Also check that balloons leave room for the characters. To share it with others, run `komagumi export --storyboard` to make a PDF (`out/storyboard.pdf`)
 
-3. **List the artwork you need**: ask the AI to "list the artwork we need", or run the command below. For each panel, it lists the description, aspect ratio, pixel size, and areas covered by balloons, ready to hand to an artist
+3. **List the artwork you need**: ask the AI to "list the artwork we need", or run the command below. For each panel, it lists the description, aspect ratio, pixel size, and areas covered by balloons, ready to hand to an artist. Use the suggested size, which still works if you later adjust the panel slightly
 
    ```sh
    komagumi art -o out/art.md
