@@ -1,10 +1,38 @@
 //! Windows (MSVC) ビルド時に、実行ファイルへアプリアイコン（`dist/icon.ico`）を埋め込む。
+//! 画面に出す版の番号も、ここで決める。
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// gitに聞く。gitがないときや、配られたソースから作るときは `None`
+fn git(args: &[&str]) -> Option<String> {
+    let done = Command::new("git").args(args).output().ok().filter(|o| o.status.success())?;
+    Some(String::from_utf8(done.stdout).ok()?.trim().to_owned())
+}
+
+/// 版のタグ（`v0.1.0`）から作れば番号だけ、そうでなければコミットの番号を付ける
+fn version() -> String {
+    let number = env::var("CARGO_PKG_VERSION").unwrap();
+    // ほかのgitリポジトリの中に置かれているときは、そのコミットを出さない
+    let commit =
+        git(&["ls-files", "--error-unmatch", "build.rs"]).and_then(|_| git(&["rev-parse", "--short=7", "HEAD"]));
+    // コミットやタグが変わったら、作り直す
+    for name in ["logs/HEAD", "refs/tags", "packed-refs"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", name]).filter(|p| Path::new(p).exists()) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+    let tags = git(&["tag", "--points-at", "HEAD"]).unwrap_or_default();
+    match commit {
+        Some(commit) if !tags.lines().any(|t| t == format!("v{number}")) => format!("{number} ({commit})"),
+        _ => number,
+    }
+}
 
 fn main() {
+    println!("cargo:rustc-env=KOMAGUMI_EDITOR_VERSION={}", version());
     let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../dist/icon.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
 

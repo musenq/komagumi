@@ -538,6 +538,9 @@ impl Work {
         } else {
             done = Self::paper_form(ui, &mut state, &setting, made, ime);
         }
+        ui.add_space(8.0);
+        ui.separator();
+        about::version_line(ui);
         // つまみを離したら保存する
         if !ui.input(|i| i.pointer.any_down())
             && let Some(Held { target, path, value, was }) = state.held.take()

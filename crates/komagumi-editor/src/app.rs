@@ -1,5 +1,6 @@
 //! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
+mod about;
 mod balloons;
 mod borders;
 mod chase;
@@ -53,6 +54,7 @@ use crate::look::{self, PICKED, button, icon, icons, primary, tool};
 use crate::making;
 use crate::moving::{self, Moving};
 use crate::worker::{Request, Worker};
+pub use about::version;
 use parts::Act;
 pub use tongue::Tongue;
 
@@ -415,6 +417,8 @@ impl App {
                             // 保存できなくても、今の画面は変わっている
                             _ = self.tongue.menu(ui);
                         });
+                        ui.add_space(12.0);
+                        about::version_line(ui);
                     });
                 });
             }
@@ -4571,6 +4575,24 @@ text = "うう"
                     assert!(place.max.x + 4.0 <= edge, "{wide} {name}: {place:?} {edge}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn version_is_shown_before_and_after_opening_a_project() {
+        assert!(version().starts_with(concat!("komagumi ", env!("CARGO_PKG_VERSION"))), "{}", version());
+        let mut s = Screen { ctx: egui::Context::default(), app: App::default(), wide: 1100.0, texts: vec![] };
+        look::install(&s.ctx);
+        s.send(vec![]);
+        s.send(vec![]);
+        assert!(s.find(&version()).is_some(), "{:?}", s.texts);
+
+        let work = testing::Work::new("version");
+        let mut s = Screen::new(&work);
+        s.push("作品設定");
+        for page in ["ページ・コマ", "スタイル"] {
+            s.push(page);
+            s.seek(&version());
         }
     }
 

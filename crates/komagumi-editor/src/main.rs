@@ -57,6 +57,7 @@ fn main() -> eframe::Result {
     let root = root.or_else(|| Path::new(BOOK_FILE).exists().then(|| PathBuf::from(".")));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_title(app::version())
             .with_inner_size([1180.0, 860.0])
             .with_min_inner_size([760.0, 480.0])
             .with_drag_and_drop(true)
