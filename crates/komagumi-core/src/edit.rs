@@ -1,6 +1,7 @@
 //! 原稿の編集命令。コメントと並びを残したまま書き換える。
 
 use std::path::Path;
+use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -210,6 +211,21 @@ fn describe(edit: &Edit) -> String {
     }
 }
 
+/// ファイルやフォルダの名前を変える。Windowsでは、エディタやウイルス対策ソフトがちょうど読んでいると断られるので、
+/// 読み終わるまで少し待ってやり直す
+pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    const WAIT: Duration = Duration::from_millis(20);
+    const TRIES: usize = 50;
+    for _ in 1..TRIES {
+        match std::fs::rename(from, to) {
+            // アクセスの拒否、共有の違反、ロックの違反
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => std::thread::sleep(WAIT),
+            done => return done,
+        }
+    }
+    std::fs::rename(from, to)
+}
+
 /// `source` を読んで作った `edited` に、ファイルを置き換える
 pub(crate) fn replace_file(path: &Path, source: &str, edited: &str) -> std::result::Result<(), ApplyError> {
     let io = |cause| Error::Io { path: path.display().to_string(), cause };
@@ -218,7 +234,7 @@ pub(crate) fn replace_file(path: &Path, source: &str, edited: &str) -> std::resu
     let result = std::fs::write(&temporary, edited).map_err(io).map_err(ApplyError::from).and_then(|()| {
         // 編集を組み立てている間に、人が保存していないか確かめる
         stale_unless(&version(source), &read(path)?)?;
-        std::fs::rename(&temporary, path).map_err(io).map_err(ApplyError::from)
+        rename(&temporary, path).map_err(io).map_err(ApplyError::from)
     });
     if result.is_err() {
         // 残っても害はないので、消せなくてもよい

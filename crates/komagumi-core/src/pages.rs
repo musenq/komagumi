@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::edit::{error, stale_unless};
+use crate::edit::{error, rename, stale_unless};
 use crate::history::{FOLDER, History, Moved, Step, Target, now};
 use crate::manuscript::read;
 use crate::protect::unlocked;
@@ -243,9 +243,9 @@ fn run(root: &Path, shift: &Shift) -> Result<()> {
         std::fs::create_dir_all(folder).map_err(|cause| Error::Io { path: folder.display().to_string(), cause })?;
     }
     for (i, (from, to)) in steps.iter().enumerate() {
-        if let Err(cause) = std::fs::rename(from, to) {
+        if let Err(cause) = rename(from, to) {
             for (from, to) in steps[..i].iter().rev() {
-                let _ = std::fs::rename(to, from);
+                let _ = rename(to, from);
             }
             return Err(Error::Io { path: from.display().to_string(), cause });
         }
@@ -334,6 +334,22 @@ mod tests {
             "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p1\"] }}]\n[[panel]]\nid = \"p1\"\n\
              [[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0.5, 0.5]\ntext = \"{text}\"\n"
         )
+    }
+
+    /// Windowsでは、中のファイルを誰かが読んでいる間、フォルダの名前を変えられない
+    #[test]
+    fn moving_waits_while_the_history_is_being_read() {
+        let w = Work::new("busy", &[1, 2, 3]);
+        move_page(&w.0, 1, 2, None).unwrap();
+        let folder = Target::Page(1).folder(&w.0.root);
+        let file = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_file()).unwrap();
+        let reading = std::fs::File::open(file).unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(reading);
+        });
+        move_page(&w.0, 1, 3, None).unwrap();
+        reader.join().unwrap();
     }
 
     #[test]

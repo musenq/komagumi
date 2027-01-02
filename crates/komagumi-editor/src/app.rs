@@ -1096,8 +1096,11 @@ impl Work {
             None => [!(self.settings.is_some() && ctx.egui_wants_keyboard_input()); 2].into(),
         };
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
-        if self.moving.as_ref().is_some_and(|m| m.trial().is_some()) && key(Modifiers::NONE, Key::Escape) {
+        let trying = self.moving.as_ref().filter(|m| m.trial().is_some()).map(|m| m.page);
+        if let Some(page) = trying.filter(|_| key(Modifiers::NONE, Key::Escape)) {
             (self.moving, self.nudge) = (None, None);
+            // 途中の位置で描いたものを、次につかまないよう、読み直すのを待つ
+            self.rescan(page);
         } else if self.framing.is_some() && key(Modifiers::NONE, Key::Escape) {
             self.framing = None;
         } else if self.cutting.is_some() && key(Modifiers::NONE, Key::Escape) {
@@ -3697,7 +3700,10 @@ text = "うう"
         }
         // 角で広げる。やり直すときのために、Escでやめられる
         s.pull([rect[2], rect[3]], [10.0, 5.0]);
-        s.key(Key::Escape);
+        let (key, modifiers) = (Key::Escape, Modifiers::NONE);
+        s.send(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        // 途中の位置で描いたものを読み直すまでは、次をつかませない
+        assert!(s.work().moving.is_none() && !page(&s.app, 1).fresh());
         s.button(s.at([rect[2] + 10.0, rect[3] + 5.0]), false);
         s.reread(1);
         assert_eq!(faces(&s)[0].rect, rect);
@@ -4022,7 +4028,8 @@ text = "うう"
         s.send(vec![]);
         s.push("3ページ目へ");
         s.reread_all();
-        assert!(s.work().selected == 3 && file(&work, 2).contains("三") && file(&work, 3) == PAGE);
+        let moved = s.work().selected == 3 && file(&work, 2).contains("三") && file(&work, 3) == PAGE;
+        assert!(moved, "{} {:?} {:?}", s.work().selected, s.work().notice, s.texts);
     }
 
     #[test]
