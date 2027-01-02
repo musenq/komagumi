@@ -132,10 +132,20 @@ pub fn tool_of(ui: &mut Ui, width: f32, code: &str, about: &str, enabled: bool) 
     button.on_hover_text(about).on_disabled_hover_text(about)
 }
 
-/// その場で一番よく使うボタン
+/// アイコンと名前のボタン。`named` が `false` なら、絵だけにする
+pub fn named<'a>(code: &str, name: &'a str, named: bool) -> Button<'a> {
+    if named { Button::new((icon(code), name)) } else { Button::new(icon(code)).min_size(vec2(28.0, 0.0)) }
+}
+
+/// その場で一番よく使うボタン。名前が空なら、絵だけにする
 pub fn primary<'a>(code: &str, name: &str) -> Button<'a> {
     let white = |t: RichText| t.color(Color32::WHITE);
-    Button::new((white(icon(code)), white(RichText::new(name.to_owned())))).fill(PICKED)
+    let button = if name.is_empty() {
+        Button::new(white(icon(code)))
+    } else {
+        Button::new((white(icon(code)), white(RichText::new(name.to_owned()))))
+    };
+    button.fill(PICKED)
 }
 
 /// 右の欄の見出し

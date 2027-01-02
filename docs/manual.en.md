@@ -455,6 +455,7 @@ Japanese scripts are supported as well (using headings like `1ページ` and `1�
 ### More about the editor
 
 - **Display language**: defaults to Japanese if your OS language is Japanese, and English otherwise. Switch it using "表示言語 / Display language" on the start screen or the globe icon at the top right of "Settings". The CLI and MCP server on the same machine follow this setting (project languages are unaffected)
+- **Toolbar in narrow windows**: when space is short, "Settings", "Dialogue", "Follow AI", and "Export..." shrink to icons. Hover over an icon to see its name
 - **Auto-save**: dialogue saves automatically whenever you click outside the text field or switch applications
 - **Real-time collaboration with AI**: edits made by an AI appear immediately with changed areas highlighted. If both you and the AI modify the same spot simultaneously, komagumi prompts you to choose which version to keep rather than silently overwriting
 - **AI activity indicator and follow mode**: while an AI operates via MCP, the toolbar displays "AI at work" and the active page shows an "AI" badge (persisting for about 20 seconds after the last tool call to account for thinking time). With "Follow AI" enabled, the editor automatically switches to pages the AI starts editing (without interrupting active typing, dragging, or manual navigation)

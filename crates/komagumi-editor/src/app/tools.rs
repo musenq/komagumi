@@ -4,10 +4,70 @@ use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 
 use super::edition::shared_note;
 use super::*;
-use crate::look::{button, icon, icons, primary, tool};
+use crate::look::{button, icon, icons, named, primary, tool};
 
 /// 1回押したときに、どれだけ大きくするか
 const ZOOM_STEP: f32 = 1.25;
+/// 上の帯で、作品名に残しておく幅。名前がこれより短ければ、その幅
+const TITLE: f32 = 80.0;
+/// 絵だけにしたボタンは、窓がこれだけ余分に広くなってから戻す。境目の幅でちらつくのを防ぐ
+const SLACK: f32 = 4.0;
+
+/// 上の帯の詰め具合。窓が狭いときは、ボタンを絵だけにして、版の切り替えと作品名の場所を空ける
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
+pub(super) enum Tight {
+    #[default]
+    Full,
+    /// 「書き出し…」のほかは、絵だけ
+    Icons,
+    /// 「書き出し…」も絵だけにし、版の名前も縮める
+    Short,
+}
+
+/// 上の帯の、狭いときに消える名前
+fn settings_name() -> &'static str {
+    tr!("作品設定", "Settings")
+}
+
+fn lines_name() -> &'static str {
+    tr!("セリフ一覧", "Dialogue")
+}
+
+fn follow_name() -> &'static str {
+    tr!("AIに追従", "Follow AI")
+}
+
+fn export_name() -> &'static str {
+    tr!("書き出し…", "Export...")
+}
+
+/// ボタンの中での、文字の幅
+pub(super) fn wide(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.painter().layout_no_wrap(text.to_owned(), font, Color32::BLACK).size().x
+}
+
+impl Tight {
+    /// 名前を消して空いた幅
+    fn spared(self, ui: &egui::Ui) -> f32 {
+        let names = [settings_name(), lines_name(), follow_name(), export_name()];
+        let hidden = match self {
+            Self::Full => 0,
+            Self::Icons => 3,
+            Self::Short => 4,
+        };
+        names[..hidden].iter().map(|n| wide(ui, n) + ui.spacing().icon_spacing).sum()
+    }
+}
+
+/// 重ねたときの説明。絵だけのボタンでは、名前から始める
+fn explained(button: egui::Response, name: &str, about: &str, named: bool) -> egui::Response {
+    if named {
+        return button.on_hover_text(about).on_disabled_hover_text(about);
+    }
+    let about = format!("{name}\n{about}");
+    button.on_hover_text(&about).on_disabled_hover_text(about)
+}
 
 impl Work {
     pub(super) fn bar(&mut self, ui: &mut egui::Ui) {
@@ -17,27 +77,30 @@ impl Work {
         };
         let (title, empty, readable) = (book.title.clone(), book.pages.is_empty(), book.setting.is_some());
         let open = self.settings.is_some();
-        let gear = egui::Button::new((icon(icons::GEAR), tr!("作品設定", "Settings"))).selected(open);
+        let names = self.tight == Tight::Full;
+        let gear = named(icons::GEAR, settings_name(), names).selected(open);
         let gear = ui.add_enabled(readable || open, gear);
         let about = tr!(
             "判型・余白・コマ間隔・ページ番号・スタイルなど、作品全体の設定を変更します",
             "Configure project-wide settings: page size, margins, gutters, page numbers, and styles"
         );
-        if gear.on_hover_text(about).clicked() {
+        if explained(gear, settings_name(), about, names).clicked() {
             if open { self.close_settings() } else { self.open_settings(ui.ctx(), None) }
         }
-        let lines = ui.add_enabled(!empty, egui::Button::new((icon(icons::CHATS), tr!("セリフ一覧", "Dialogue"))));
+        let lines = ui.add_enabled(!empty, named(icons::CHATS, lines_name(), names));
         let about = tr!(
             "全ページのセリフを一括で閲覧・編集・検索・置換します。台本流し込みもここから行えます（Ctrl+F）",
             "View, edit, search, and replace dialogue across all pages, or import a script (Ctrl+F)"
         );
-        if lines.on_hover_text(about).clicked() {
+        if explained(lines, lines_name(), about, names).clicked() {
             self.open_lines(ui.ctx());
         }
         ui.separator();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let export = ui.add_enabled(!empty, primary(icons::EXPORT, tr!("書き出し…", "Export...")));
-            if export.on_hover_text(tr!("PDF・EPUB・画像・PSDファイルに書き出します", "Export to PDF, EPUB, images, or PSD")).clicked() {
+            let named = self.tight < Tight::Short;
+            let export = ui.add_enabled(!empty, primary(icons::EXPORT, if named { export_name() } else { "" }));
+            let about = tr!("PDF・EPUB・画像・PSDファイルに書き出します", "Export to PDF, EPUB, images, or PSD");
+            if explained(export, export_name(), about, named).clicked() {
                 self.ask_export(ui.ctx());
             }
             ui.separator();
@@ -79,7 +142,8 @@ impl Work {
             }
             ui.separator();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                self.edition_buttons(ui);
+                self.tighten(ui, &title);
+                self.edition_buttons(ui, self.tight == Tight::Short);
                 let about = format!("{title}\n{}", self.root.display());
                 let title = egui::Label::new(RichText::new(title).strong()).truncate();
                 ui.add(title).on_hover_text(about);
@@ -94,14 +158,31 @@ impl Work {
         });
     }
 
+    /// 版の切り替えと作品名に残った幅を見て、次に描くときの詰め具合を決める
+    fn tighten(&mut self, ui: &egui::Ui, title: &str) {
+        // 今の詰め具合で残っている幅から、何も消さないときに残る幅を求める
+        let room = ui.available_width() - self.tight.spared(ui);
+        let title = wide(ui, title).min(TITLE);
+        let fits = |tight: Tight| {
+            let slack = if tight < self.tight { SLACK } else { 0.0 };
+            let needed = title + self.edition_width(ui, tight == Tight::Short);
+            room + tight.spared(ui) >= needed + slack
+        };
+        let best = [Tight::Full, Tight::Icons].into_iter().find(|t| fits(*t)).unwrap_or(Tight::Short);
+        if best != self.tight {
+            self.tight = best;
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn follow_button(&mut self, ui: &mut egui::Ui) {
-        let on = self.chase.on;
-        let follow = ui.add(egui::Button::selectable(on, (icon(icons::ROBOT), tr!("AIに追従", "Follow AI"))));
-        let follow = follow.on_hover_text(tr!(
+        let (on, names) = (self.chase.on, self.tight == Tight::Full);
+        let follow = ui.add(named(icons::ROBOT, follow_name(), names).selected(on).frame_when_inactive(on));
+        let about = tr!(
             "AIが別ページの編集を始めると自動でそのページへ移動します（入力中・ドラッグ中は待機します）",
             "Automatically follow pages the AI starts editing (waits while typing or dragging)"
-        ));
-        if follow.clicked() {
+        );
+        if explained(follow, follow_name(), about, names).clicked() {
             self.chase = chase::Chase::new(!on);
             self.chase.notice(self.activity.as_ref());
         }

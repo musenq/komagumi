@@ -22,6 +22,15 @@ fn name(edition: Option<Language>) -> &'static str {
     if edition.is_some() { tr!("英語版", "English edition") } else { tr!("日本語", "Japanese") }
 }
 
+/// 上の帯のボタンに出す、版の名前。窓が狭いときは縮める
+fn button_name(edition: Option<Language>, short: bool) -> &'static str {
+    match (short, edition.is_some()) {
+        (false, _) => name(edition),
+        (true, true) => tr!("英", "EN"),
+        (true, false) => tr!("日", "JA"),
+    }
+}
+
 /// 作品の設定に出す、英語版を作る所。作るなら `true`
 pub(super) fn offer(ui: &mut egui::Ui, made: bool) -> bool {
     section(ui, icons::TRANSLATE, tr!("英語版", "English edition"));
@@ -108,8 +117,19 @@ impl Work {
         }
     }
 
+    /// 版の切り替えに使う幅
+    pub(super) fn edition_width(&self, ui: &egui::Ui, short: bool) -> f32 {
+        if !self.has_edition() {
+            return 0.0;
+        }
+        let (pad, gap) = (ui.spacing().button_padding.x, ui.spacing().item_spacing.x);
+        let names = [None, Some(Language::En)].map(|e| tools::wide(ui, button_name(e, short)) + pad * 2.0 + gap);
+        // 右に区切りの線が付く
+        names.iter().sum::<f32>() + 6.0 + gap
+    }
+
     /// 上の帯の、版の切り替え。英語版のある作品だけに出す
-    pub(super) fn edition_buttons(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn edition_buttons(&mut self, ui: &mut egui::Ui, short: bool) {
         if !self.has_edition() {
             return;
         }
@@ -131,7 +151,7 @@ impl Work {
             ),
         ] {
             let on = self.edition == edition;
-            if ui.add(egui::Button::selectable(on, name(edition))).on_hover_text(about).clicked() {
+            if ui.add(egui::Button::selectable(on, button_name(edition, short))).on_hover_text(about).clicked() {
                 to = edition;
             }
         }

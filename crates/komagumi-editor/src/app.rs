@@ -181,6 +181,8 @@ struct Work {
     /// AIがしている操作
     activity: Option<Activity>,
     chase: chase::Chase,
+    /// 上の帯を、窓の幅に合わせてどれだけ詰めているか
+    tight: tools::Tight,
     /// 元に戻せなかった理由など
     notice: Option<String>,
     /// できたことの知らせ
@@ -317,6 +319,7 @@ impl App {
             book_steps: Neighbors::default(),
             activity: None,
             chase: chase::Chase::new(follow),
+            tight: tools::Tight::default(),
             notice: None,
             told: None,
             exporting: None,
@@ -1996,13 +1999,15 @@ mod tests {
     struct Screen {
         ctx: egui::Context,
         app: App,
+        /// 窓の幅
+        wide: f32,
         /// 最後に描いた文字と、その場所
         texts: Vec<(String, Rect)>,
     }
 
     impl Screen {
         fn new(work: &testing::Work) -> Self {
-            let mut s = Self { ctx: egui::Context::default(), app: App::default(), texts: vec![] };
+            let mut s = Self { ctx: egui::Context::default(), app: App::default(), wide: 1100.0, texts: vec![] };
             look::install(&s.ctx);
             s.app.open(&work.0, &s.ctx);
             s.until(App::ready);
@@ -2011,7 +2016,7 @@ mod tests {
 
         fn send(&mut self, mut events: Vec<Event>) {
             self.app.receive_input(&mut events);
-            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 860.0)));
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(self.wide, 860.0)));
             let input =
                 RawInput { screen_rect, events, max_texture_side: Some(8192), focused: true, ..Default::default() };
             let output = self.ctx.run_ui(input, |ui| self.app.show(ui, None));
@@ -4483,6 +4488,56 @@ text = "うう"
         assert!(places.windows(2).all(|p| p[0].max.x < p[1].min.x), "{places:?}");
         for name in ["Add", "Balloon", "Title", "Panel", "Image...", "Split", "Spread", "Guides", "Page 1"] {
             assert!(s.find(name).is_some(), "{name}: {:?}", s.texts);
+        }
+    }
+
+    #[test]
+    fn toolbar_never_overlaps_in_a_narrow_window() {
+        for language in [Language::Ja, Language::En] {
+            let _here = komagumi_core::locale::Here::speak(language);
+            let work = testing::Work::new(&format!("narrow-{}", language.code()));
+            let title = "とても長い題名の作品は、上の帯に入りきらない";
+            work.write(BOOK_FILE, &format!("schema = 1\ntitle = \"{title}\"\n[en]\n"));
+            let mut s = Screen::new(&work);
+            // 狭めていくときも、広げていくときも重ならない
+            let widths = (760..=1500_u16).step_by(20);
+            let mut seen = [0; 3];
+            for wide in widths.clone().rev().chain(widths) {
+                s.wide = f32::from(wide);
+                for _ in 0..4 {
+                    s.send(vec![]);
+                }
+                let top = s.find(icons::FILE_PLUS).unwrap().center().y;
+                let mut bar: Vec<_> = s.texts.iter().filter(|t| (t.1.center().y - top).abs() < 8.0).collect();
+                bar.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
+                let apart = bar.windows(2).all(|t| t[0].1.max.x <= t[1].1.min.x + 0.5);
+                assert!(apart && bar.last().unwrap().1.max.x <= s.wide, "{language:?} {wide}: {bar:?}");
+                // 版の切り替えは、いつも選べる。題名も、頭は見える
+                let tight = s.work().tight;
+                let short = tight == tools::Tight::Short;
+                let names = match (language, short) {
+                    (Language::Ja, false) => ["日本語", "英語版"],
+                    (Language::Ja, true) => ["日", "英"],
+                    (Language::En, false) => ["Japanese", "English edition"],
+                    (Language::En, true) => ["JA", "EN"],
+                };
+                for name in names.into_iter().chain([icons::GEAR, icons::EXPORT, icons::CLOCK_COUNTER_CLOCKWISE]) {
+                    assert!(bar.iter().any(|t| t.0 == name), "{language:?} {wide} {name}: {bar:?}");
+                }
+                seen[tight as usize] += 1;
+                // 幅が同じなら、詰め具合は行き来しない
+                s.send(vec![]);
+                assert_eq!(s.work().tight, tight, "{language:?} {wide}");
+            }
+            assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+            eprintln!("{language:?} {seen:?}");
+            // 絵だけのボタンも押せる
+            s.wide = 760.0;
+            for _ in 0..4 {
+                s.send(vec![]);
+            }
+            s.push(icons::GEAR);
+            assert!(s.work().settings.is_some());
         }
     }
 
