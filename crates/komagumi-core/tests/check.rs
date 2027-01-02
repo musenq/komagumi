@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::{Rule, Severity};
 use komagumi_core::edit::{Edit, apply_to_page};
+use komagumi_core::layout::Polygon;
 use komagumi_core::manuscript::{Language, parse_book};
-use komagumi_core::scene::Item;
+use komagumi_core::scene::{Item, flatten};
 use komagumi_core::show::show;
 use komagumi_core::{Diagnostic, Project, Scene, arrange, compose};
 
@@ -420,6 +421,84 @@ fn covers_keepout() {
     // 別の人の顔を横切るときは、フキダシを動かす
     let d = work.fixed(Rule::CoversKeepout, &tail("[0.2, 0.75]"));
     assert!(d.fixes.iter().all(|f| serde_json::to_value(f).unwrap().get("at").is_some()), "{d:?}");
+}
+
+/// `b1` が `covers-keepout` になるページの、1つ目の直し方を使ったあとの様子
+struct Fixed {
+    /// 動かした距離（mm）
+    moved: f32,
+    /// それぞれの `keepout` を、少しでも隠すか
+    touches: Vec<bool>,
+    /// それぞれの `keepout` を隠す割合
+    hidden: Vec<f32>,
+}
+
+impl Work {
+    fn covered(&self, page: &str) -> ([f32; 2], Vec<bool>, Vec<f32>) {
+        let project = self.project();
+        let a = arrange(&project, &project.parse_page(1, page).unwrap()).unwrap();
+        let b = &a.balloons[0];
+        let body = flatten(&komagumi_core::balloon::body(b.form, b.center, b.radius).unwrap());
+        let areas: Vec<_> = a.panels[0].keepout.iter().map(|k| k.1).collect();
+        let touches = areas.iter().map(|&[l, t, r, b]| body.overlaps(&Polygon(vec![[l, t], [r, t], [r, b], [l, b]])));
+        let hidden = areas.iter().map(|&[l, t, r, b]| {
+            let spot = |from: f32, to: f32, i: usize| from + (to - from) * (i as f32 + 0.5) / 200.0;
+            let dots = (0..200 * 200).filter(|i| body.contains([spot(l, r, i % 200), spot(t, b, i / 200)]));
+            dots.count() as f32 / (200.0 * 200.0)
+        });
+        (b.center, touches.collect(), hidden.collect())
+    }
+
+    fn moved_off(&self, page: &str) -> Fixed {
+        let d = self.fixed(Rule::CoversKeepout, page);
+        let edited = apply_to_page(&self.project(), 1, page, &d.fixes[..1]).unwrap();
+        let (from, ..) = self.covered(page);
+        let (to, touches, hidden) = self.covered(&edited);
+        Fixed { moved: (to[0] - from[0]).hypot(to[1] - from[1]), touches, hidden }
+    }
+}
+
+#[test]
+fn a_fix_moves_the_balloon_completely_off_a_face() {
+    let work = Work::new("off").image(2000, 2936);
+    let panel = "image = \"a.png\"\nkeepout = [{ label = \"顔\", rect = [0.4, 0.4, 0.2, 0.15] }]";
+    for shape in ["ellipse", "box", "burst", "cloud"] {
+        for at in [[0.5, 0.45], [0.58, 0.45], [0.45, 0.53], [0.42, 0.42]] {
+            let rest = format!("shape = \"{shape}\"\ntext = \"あいう\\nえおか\"");
+            let to = work.moved_off(&page(panel, &balloon("b1", at, &rest)));
+            assert_eq!(to.touches, [false], "{shape} {at:?}: {:?}", to.hidden);
+        }
+    }
+}
+
+#[test]
+fn a_fix_touches_a_face_only_when_no_place_is_free() {
+    let work = Work::new("nowhere").image(2000, 2936);
+    // ページのほとんどを見せたいので、どこに置いても「全体」には少しかかる
+    let all = "{ label = \"全体\", rect = [0.02, 0.02, 0.96, 0.96] }";
+    let panel = format!("image = \"a.png\"\nkeepout = [{{ label = \"顔\", rect = [0.4, 0.4, 0.2, 0.15] }}, {all}]");
+    let words = "text = \"あいう\\nえおか\"";
+    for at in [[0.03, 0.03], [0.97, 0.03], [0.03, 0.97], [0.97, 0.97], [0.5, 0.03]] {
+        assert!(work.covered(&page(&panel, &balloon("b1", at, words))).1[1], "{at:?} なら空いている");
+    }
+    let to = work.moved_off(&page(&panel, &balloon("b1", [0.5, 0.45], words)));
+    assert!(to.touches[1] && to.hidden.iter().all(|h| *h < 0.05), "{:?} {:?}", to.touches, to.hidden);
+}
+
+#[test]
+fn a_fix_stays_near_when_a_free_place_is_far_away() {
+    let work = Work::new("far").image(2000, 2936);
+    let keepout = "{ label = \"顔\", rect = [0.4, 0.4, 0.2, 0.15] }, { label = \"体\", rect = [0.15, 0.15, 0.7, 0.7] }";
+    let panel = format!("image = \"a.png\"\nkeepout = [{keepout}]");
+    let words = "text = \"あいう\\nえおか\"";
+    // 体の外まで行けば空いているが、遠い。顔から離れ、体に少しかかる所にする
+    let free = work.covered(&page(&panel, &balloon("b1", [0.5, 0.06], words)));
+    assert_eq!(free.1, [false, false]);
+    let source = page(&panel, &balloon("b1", [0.5, 0.45], words));
+    let to = work.moved_off(&source);
+    assert!(to.touches[1] && to.hidden.iter().all(|h| *h < 0.05), "{:?} {:?}", to.touches, to.hidden);
+    let far = free.0[1] - work.covered(&source).0[1];
+    assert!(to.moved + 10.0 < far.abs(), "{} {far}", to.moved);
 }
 
 #[test]
