@@ -323,9 +323,13 @@ When laying out a page from scratch, give the AI your image filenames, story bea
 
 > Lay out page 1 using cut01.png, cut02.png, cut03.png, and cut06.png in assets, in order. A girl is about to eat melon bread on the school roof when it starts to rain: in panel 2 she is surprised by the rain, in panel 3 a friend arrives with an umbrella, and in panel 4 the rain has stopped. Feel free to write the dialogue.
 
+If you don't specify a layout, the AI picks one that fits the scene and the artwork and tells you why. If you do, such as "use 4 panels" or "make panel 3 tall", it follows your instructions.
+
 After reviewing the output, ask for targeted adjustments:
 
 - "Make panel 3 bigger"
+- "Suggest 3 layouts for this page and explain why"
+- "Change the layout so the moment of the jump stands out most"
 - "Change the last line to 'Made it!'"
 - "Fix any balloons covering a face"
 - "Check all pages as spreads and point out where the flow feels awkward"

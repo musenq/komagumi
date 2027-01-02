@@ -146,6 +146,7 @@ fn tools_are_described() {
         "get_book",
         "get_format",
         "get_history",
+        "get_layouts",
         "get_lines",
         "get_page",
         "move_page",
@@ -226,9 +227,20 @@ fn the_format_can_be_read_as_a_tool_and_as_a_resource() {
     let page = read(json!({}));
     assert!(page.contains("tail_to") && page.contains("pages/001.toml  ") && page.contains("section"), "{page}");
     assert!(page.len() * 10 < tool.as_str().unwrap().len() * 7, "{}", page.len());
-    for (section, word) in [("book", "outline_color"), ("check", "covers-keepout"), ("edit", "\"op\": \"add\"")] {
+    let whole = tool.as_str().unwrap();
+    for (section, heading, word) in [
+        ("page", "pages/001.toml\n", "tail_to"),
+        ("book", "komagumi.toml\n", "outline_color"),
+        ("layout", "コマ割りの演出\n", "めくる直前"),
+        ("check", "検査と修正\n", "covers-keepout"),
+        ("edit", "編集コマンド\n", "\"op\": \"add\""),
+    ] {
         let part = read(json!({ "section": section }));
-        assert!(part.contains(word) && !part.contains("### しっぽ"), "{section}: {part}");
+        // 頼んだ章だけが、そのまま入っている
+        let chapter = whole.split("\n## ").find(|c| c.starts_with(heading)).unwrap();
+        assert!(part.contains(chapter) && part.contains(word), "{section}: {part}");
+        assert_eq!(part.matches("\n## ").count() + usize::from(part.starts_with("## ")), 1, "{section}: {part}");
+        assert_eq!(part.contains("### めくり"), section == "layout", "{section}: {part}");
     }
     let uri = c.request("resources/list", json!({}))["result"]["resources"][0]["uri"].clone();
     assert_eq!(c.request("resources/read", json!({ "uri": uri }))["result"]["contents"][0]["text"], tool);
@@ -238,6 +250,88 @@ fn the_format_can_be_read_as_a_tool_and_as_a_resource() {
         assert_eq!(schema["additionalProperties"], false, "{schema}");
     }
     assert!(c.request("resources/read", json!({ "uri": "file:///etc/hostname" }))["error"].is_object());
+}
+
+/// ページの段に並ぶコマ。読む順
+fn panels_in_order(c: &Client, page: u32) -> Vec<String> {
+    let project = komagumi_core::Project::open(&c.root).unwrap();
+    let page = project.parse_page(page, &project.page_source(page).unwrap()).unwrap();
+    page.layout.rows.iter().flat_map(komagumi_core::manuscript::Row::ids).map(str::to_owned).collect()
+}
+
+#[test]
+fn every_layout_can_be_applied_as_returned() {
+    let mut c = Client::with_project("layouts");
+    let all = c.ok("get_layouts", json!({}))["layouts"].take();
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), komagumi_core::templates::all().len());
+    // コマを足していくときと、減らしていくとき
+    for plan in all.iter().chain(all.iter().rev()) {
+        assert!(!plan["good_for"].as_str().unwrap().is_empty() && plan["rows"].is_array(), "{plan}");
+        let count = plan["count"].as_u64().unwrap();
+        let found = c.ok("get_layouts", json!({ "page": 1, "count": count }));
+        assert!(found["note"].is_null(), "{found}");
+        let chosen = found["layouts"].as_array().unwrap().iter().find(|l| l["no"] == plan["no"]).unwrap();
+        let request = json!({ "page": 1, "version": found["version"], "edits": chosen["edits"] });
+        let done = c.ok("apply_edits", request);
+        assert_eq!(done["panels"].as_array().unwrap().len() as u64, count, "{done}");
+        assert_eq!(done["diagnostics"], json!([]), "{done}");
+        // 返した段の順に読む。フキダシの入ったコマは残り、初めに読む
+        let order = panels_in_order(&c, 1);
+        assert_eq!((order.len() as u64, order[0].as_str()), (count, "p1"), "{plan}");
+        let text = chosen["rows"].to_string();
+        let places: Vec<_> = order.iter().map(|id| text.find(&format!("\"{id}\"")).unwrap()).collect();
+        assert!(places.is_sorted(), "{order:?}: {text}");
+    }
+}
+
+#[test]
+fn layouts_are_narrowed_and_explain_what_cannot_be_used() {
+    let mut c = Client::with_project("layout-limits");
+    let before = std::fs::read_to_string(c.page()).unwrap();
+    let all = c.call("get_layouts", json!({}));
+    let (w, h) = jpeg_size(&all);
+    assert!(w.max(h) < 1200 && w.min(h) > 800, "{w}×{h}");
+    let four = c.ok("get_layouts", json!({ "count": 4 }));
+    let four = four["layouts"].as_array().unwrap();
+    assert!(four.len() > 1 && four.iter().all(|l| l["count"] == 4 && l["edits"].is_null()), "{four:?}");
+    // ないコマ数なら、代わりの方法が分かる
+    let none = c.ok("get_layouts", json!({ "count": 20 }));
+    assert!(none["layouts"] == json!([]) && none["note"].as_str().unwrap().contains("1〜8"), "{none}");
+    assert!(c.fails("get_layouts", json!({ "page": 9 })).contains("009.toml"));
+    assert_eq!(std::fs::read_to_string(c.page()).unwrap(), before, "見るだけで書き込んだ");
+
+    // 中身のあるコマが多すぎる
+    let version = c.ok("get_page", json!({ "page": 1 }))["version"].clone();
+    let edits = json!([
+        { "op": "set", "target": "p2", "image": "assets/none.png" },
+        { "op": "add", "balloon": { "id": "b2", "panel": "p3", "at": [0.5, 0.5], "text": "あ" } }
+    ]);
+    c.ok("apply_edits", json!({ "page": 1, "version": version, "edits": edits }));
+    let found = c.ok("get_layouts", json!({ "page": 1 }));
+    assert!(found["note"].as_str().unwrap().contains("3コマ以上"), "{found}");
+    for l in found["layouts"].as_array().unwrap() {
+        let fits = l["count"].as_u64().unwrap() >= 3;
+        assert_eq!((l["edits"].is_array(), l["unusable"].is_null()), (fits, fits), "{l}");
+    }
+
+    // 人が変えたあとに古い版で使うと断られ、呼び直せば使える
+    let edits = found["layouts"].as_array().unwrap().last().unwrap()["edits"].clone();
+    std::fs::write(c.page(), std::fs::read_to_string(c.page()).unwrap() + "# メモ\n").unwrap();
+    let stale = c.fails("apply_edits", json!({ "page": 1, "version": found["version"], "edits": edits }));
+    let stale: Value = serde_json::from_str(&stale).unwrap();
+    assert_eq!(stale["error"]["kind"], "stale-version");
+    let again = c.ok("get_layouts", json!({ "page": 1, "count": 8 }));
+    assert_eq!(again["version"], stale["current"]["version"]);
+    let edits = &again["layouts"][0]["edits"];
+    c.ok("apply_edits", json!({ "page": 1, "version": again["version"], "edits": edits }));
+
+    // 編集ロック中は、使えない命令を渡さず、どうすればよいかを伝える
+    let source = std::fs::read_to_string(c.page()).unwrap();
+    std::fs::write(c.page(), source.replacen("schema = 1\n", "schema = 1\nlocked = true\n", 1)).unwrap();
+    let locked = c.ok("get_layouts", json!({ "page": 1, "count": 8 }));
+    assert_eq!((&locked["locked"], &locked["layouts"][0]["edits"]), (&json!(true), &Value::Null), "{locked}");
+    assert!(locked["note"].as_str().unwrap().contains("ロック解除を依頼"), "{locked}");
 }
 
 /// 段階3の合格条件：AIが道具だけを使って、検査エラーを0件にできる
@@ -666,6 +760,7 @@ fn tools_are_described_in_english() {
     for (section, heading) in [
         ("page", "## pages/001.toml"),
         ("book", "## komagumi.toml"),
+        ("layout", "## Layout direction"),
         ("check", "## Check and fix"),
         ("edit", "## Edit commands"),
     ] {
@@ -677,6 +772,9 @@ fn tools_are_described_in_english() {
     client.ok("create_project", json!({}));
     let book = client.ok("get_book", json!({}));
     assert!(book["source"].as_str().unwrap().contains("language = \"en\""), "{book}");
+    let layouts = client.ok("get_layouts", json!({ "page": 1 }));
+    assert!(layouts["layouts"][0]["edits"].is_array() && !japanese(&layouts.to_string()), "{layouts}");
+    assert!(!japanese(&client.ok("get_layouts", json!({ "count": 20 })).to_string()));
     let refused = client.fails("apply_edits", json!({ "page": 1, "edits": [] }));
     assert!(refused.starts_with("Invalid arguments") && !japanese(&refused), "{refused}");
 }

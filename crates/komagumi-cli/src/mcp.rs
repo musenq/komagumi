@@ -33,6 +33,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::layouts::layouts;
 use crate::work::{self, At, Kind, PageReport};
 
 fn instructions() -> &'static str {
@@ -43,6 +44,7 @@ fn instructions() -> &'static str {
 1. 最初に get_format で原稿フォーマットを確認する（スタイル・色・フキダシ装飾は section に \"book\" を指定）
 2. get_page で原稿と計算後のレイアウト座標を取得し、render_page で仕上がり画像を確認する（ids: true でID、grid: true で at のグリッドを重ねて表示可能）
 3. apply_edits で編集する。version には直前に取得した版をそのまま渡す。テンプレートから新規作成する場合など全文を書き換える際は replace_page を使用し、原稿ファイルは直接書き換えない
+   新しくページを組むときとコマ割りを変えるときは、先に get_format（section: \"layout\"）で演出の指針を読み、get_layouts で候補を見てから決める。選んだコマ割りと理由は、ユーザーに一言で伝える。ユーザーの指定があれば優先する。セリフの修正など、コマ割りに関係ない作業では読まなくてよい
 4. check でエラーを0件にする。返される fixes の要素は apply_edits の edits にそのまま渡せる
 5. 最後に必ず render_page で目視確認し、顔や手が隠れていないか・読む順が自然かを確かめる。複数ページある場合は render_overview で見開き全体の流れも確認する
 全ページのセリフを一覧する場合は get_lines、表記の一括統一には replace_text を使用する。
@@ -61,6 +63,7 @@ Basic workflow:
 1. Start by calling get_format to review the manuscript format (set section to \"book\" for styles, colors, and balloon styling).
 2. Call get_page to inspect the manuscript and computed layout coordinates, and render_page to view the rendered page (use ids: true to overlay IDs and grid: true to overlay the coordinate grid for at).
 3. Make changes with apply_edits, passing the latest version string. To rewrite an entire page (e.g., when starting from a template), use replace_page. Never edit manuscript files directly.
+   Before laying out a new page or changing a layout, read the guidance in get_format (section: \"layout\") and browse candidates with get_layouts. Tell the user in one sentence which layout you chose and why. If the user specifies a layout, follow it. Skip this for work that does not affect the layout, such as fixing dialogue.
 4. Run check until there are 0 errors. Entries in the returned fixes array can be passed directly to apply_edits in edits.
 5. Always inspect the final result visually with render_page to verify that faces and hands are not obscured and the reading order feels natural. For multi-page projects, also check spread flow with render_overview.
 Use get_lines to list dialogue across all pages, and replace_text for batch find-and-replace.
@@ -86,6 +89,8 @@ const LONG_SIDE: f32 = 1500.0;
 /// コマを拡大するときの解像度の上限
 const MAX_DPI: f32 = 300.0;
 const JPEG_QUALITY: u8 = 85;
+/// コマ割りの見本の解像度。全部を並べても、長い辺が1000px余りに収まる
+const SAMPLE_DPI: f32 = 110.0;
 /// 引数を読めなかったときに、rmcpが返す文の始まり
 const UNREADABLE: &str = "failed to deserialize parameters:";
 /// 一覧で、これより幅が狭いと絵の中身を見分けにくい（px）
@@ -263,6 +268,11 @@ enum Section {
         "How to write komagumi.toml (page size, margins, styles, colors)"
     ))]
     Book,
+    #[schemars(description = tr!(
+        "コマ割りの演出（場面に合うコマ割りの選び方、めくり、前後のページとの比べ方）",
+        "Layout direction (choosing layouts that fit the scene, page turns, comparing with nearby pages)"
+    ))]
+    Layout,
     #[schemars(description = tr!("自動検査のルールと修正方法", "Automatic check rules and how to fix issues"))]
     Check,
     #[schemars(description = tr!("編集コマンド・履歴・ページ操作", "Edit commands, history, and page operations"))]
@@ -277,6 +287,20 @@ struct FormatArgs {
     #[schemars(description = tr!("取得するセクション（省略時は page）", "Section to retrieve (default: page)"))]
     #[serde(default)]
     section: Option<Section>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LayoutsArgs {
+    #[schemars(description = tr!("コマ数で絞る。省略すると全部", "Only list templates with this many panels (defaults to all)"))]
+    #[serde(default)]
+    count: Option<usize>,
+    #[schemars(description = tr!(
+        "今あるページの番号。指定すると、そのページのコマを読む順に当てはめる編集命令（edits）と version を返す。\n新しく作るページでは省略する",
+        "Number of an existing page. Returns edits that place its panels in reading order, plus its version.\nOmit for a page you have not created yet"
+    ))]
+    #[serde(default)]
+    page: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -556,6 +580,7 @@ fn guide(section: Section) -> String {
         Section::Page => "pages/001.toml",
         Section::Book => "komagumi.toml",
         // format.md と format.en.md の見出し
+        Section::Layout => tr!("コマ割りの演出", "Layout direction"),
         Section::Check => tr!("検査と修正", "Check and fix"),
         Section::Edit => tr!("編集コマンド", "Edit commands"),
     };
@@ -565,8 +590,8 @@ fn guide(section: Section) -> String {
     let intro = if section == Section::Page { format!("{intro}\n") } else { String::new() };
     trf!(
         "{intro}## {body}\n---\nその他のセクションは section を指定して取得できます: page（ページ原稿）、book（komagumi.toml：スタイル・色など）、\
-         check（自動検査のルール）、edit（編集コマンド）\n",
-        "{intro}## {body}\n---\nPass section to read other parts: page (page manuscripts), book (komagumi.toml: styles, colors, etc.), check (check rules), edit (edit commands)\n"
+         layout（コマ割りの演出）、check（自動検査のルール）、edit（編集コマンド）\n",
+        "{intro}## {body}\n---\nPass section to read other parts: page (page manuscripts), book (komagumi.toml: styles, colors, etc.), layout (layout direction), check (check rules), edit (edit commands)\n"
     )
 }
 
@@ -618,15 +643,38 @@ impl Server {
     #[tool(
         description = tr!(
             "原稿（TOML）のフォーマット解説を返す。編集前に1度参照する。section 省略時はページ原稿、book で \
-             komagumi.toml（スタイルと色）、check で検査ルール、edit で編集コマンドの解説を取得できる",
+             komagumi.toml（スタイルと色）、layout でコマ割りの演出、check で検査ルール、edit で編集コマンドの\
+             解説を取得できる",
             "Returns the TOML manuscript format guide. Read once before editing. Defaults to page \
-             manuscripts; set section to book (komagumi.toml styles and colors), check (check rules), or \
-             edit (edit commands)"
+             manuscripts; set section to book (komagumi.toml styles and colors), layout (choosing layouts \
+             that fit the scene), check (check rules), or edit (edit commands)"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_format(&self, Parameters(FormatArgs { section }): Parameters<FormatArgs>) -> String {
         guide(section.unwrap_or(Section::Page))
+    }
+
+    #[tool(
+        description = tr!(
+            "コマ割りのテンプレートを、向いている場面（good_for）と、形の見本画像（番号は no）付きで返す。原稿は\
+             書き換えない。新しいページでは rows を原稿に書く。今あるページでは page を指定し、返された edits と \
+             version をそのまま apply_edits に渡す。版が違うと拒否されたら、もう一度呼んで新しい edits を使う",
+            "Returns layout templates with the scenes they suit (good_for) and an image of their shapes \
+             (labeled by no). Changes nothing. For a new page, write rows into the manuscript. For an \
+             existing page, set page and pass the returned edits and version to apply_edits as is. If the \
+             version is refused as stale, call this again for fresh edits"
+        ),
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_layouts(&self, Parameters(LayoutsArgs { count, page }): Parameters<LayoutsArgs>) -> CallToolResult {
+        self.run(move |root| {
+            let (about, samples) = layouts(root, count, page)?;
+            let Some(scene) = samples else { return Ok(text(&about)) };
+            let image = render(&scene, Options { dpi: SAMPLE_DPI, area: Area::Trim })?.jpeg(JPEG_QUALITY)?;
+            Ok(picture(&about, &image))
+        })
+        .await
     }
 
     #[tool(
@@ -653,11 +701,11 @@ impl Server {
 
     #[tool(
         description = tr!(
-            "ページを1つ足し、計算後の位置と検査結果を返す。source に原稿の全文を書けば、1回で組める。今ある\
-             ページは書き換えない",
+            "ページを1つ足し、計算後の位置と検査結果を返す。source に原稿の全文を書けば、1回で組める（コマ割り\
+             は get_layouts で候補を見て決める）。今あるページは書き換えない",
             "Adds a new page and returns its computed layout and check results. Pass a full TOML \
-             manuscript in source to create and lay out the page in one call. Never overwrites existing \
-             pages"
+             manuscript in source to create and lay out the page in one call (browse get_layouts first to \
+             choose the layout). Never overwrites existing pages"
         ),
         annotations(
             read_only_hint = false,
@@ -826,11 +874,11 @@ impl Server {
     #[tool(
         description = tr!(
             "ページの原稿の全文を source に置き換え、新しい版と計算後の位置、検査結果を返す。ひな形から組み始\
-             めるときや、大きく作り直すときに使う。undo で戻せる。読めない原稿や、版が違うときは拒否し、何も\
+             めるときや、大きく作り直すときに使う（コマ割りは get_layouts で候補を見て決める）。undo で戻せる。読めない原稿や、版が違うときは拒否し、何も\
              変えない",
             "Replaces a page's entire TOML manuscript with source and returns the new version, computed \
-             positions, and check results. Use when starting from a template or rebuilding a page. \
-             Reversible with undo. Refuses invalid TOML or stale versions without changing anything"
+             positions, and check results. Use when starting from a template or rebuilding a page (browse \
+             get_layouts first to choose the layout). Reversible with undo. Refuses invalid TOML or stale versions without changing anything"
         ),
         annotations(
             read_only_hint = false,
@@ -1148,6 +1196,7 @@ impl Server {
 fn title(tool: &str) -> Option<&'static str> {
     Some(match tool {
         "get_format" => tr!("フォーマットを確認", "Read format guide"),
+        "get_layouts" => tr!("コマ割りの候補を見る", "Browse layout templates"),
         "create_project" => tr!("作品を作る", "Create project"),
         "create_page" => tr!("ページを足す", "Add page"),
         "move_page" => tr!("ページを動かす", "Move page"),

@@ -173,6 +173,7 @@ CLIと同一バイナリ内に `komagumi mcp` としてMCPサーバーを同梱�
 | `komagumi show 1 --json` | `get_page` | ページ構造・計算後座標・ソースを取得 |
 | `komagumi apply 1 edits.json` | `apply_edits` | 編集コマンドを一括適用 |
 | （直接編集） | `replace_page` | ページ原稿の全文を置換（版チェック・履歴保存付き） |
+| —（エディタの「コマ割りテンプレート…」） | `get_layouts` | コマ割りの候補を、向いている場面と見本画像付きで取得（`page` 指定で適用用の編集コマンドも取得。原稿は変更しない） |
 | `komagumi lines` | `get_lines` | 全ページのセリフを読む順に取得（検索絞り込み可） |
 | `komagumi replace 古い 新しい` | `replace_text` | 全ページの語句を一括置換（dry-run可） |
 | `komagumi undo 1` / `redo 1` | `undo` | 直前または指定版へ戻す（`pages` でページ構成を戻す） |

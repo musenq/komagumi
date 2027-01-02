@@ -596,6 +596,45 @@ Wrap words in `**`, such as `This is **the real one**`, to apply the emphasis st
 - 2- to 3-character half-width uppercase/digit abbreviations (such as `AI` or `3D`) and full-width characters: upright, one per cell
 - All other half-width characters: rotated 90 degrees clockwise
 
+## Layout direction
+
+A guide for laying out a new page or changing a layout. If the user specifies a layout, follow it.
+
+1. **Decide the page's role**: what the page does, such as introduction, dialogue, action, climax, or aftermath
+2. **Pick the one panel that matters most**: make it larger or give it a different shape. If all panels carry equal weight, an even layout is fine
+3. **Choose a layout that fits the scene and the artwork**: in MCP, `get_layouts` lists templates and the scenes they suit ("Layout templates..." in the editor). Templates are starting points, so feel free to change `widths`, `height`, `slant`, and gutters
+
+### Choosing by scene
+
+| Scene | Layouts that work well |
+| --- | --- |
+| Climax, entrance | A large panel, `bleed`, or a splash page. Smaller panels around it make it feel bigger |
+| Dialogue | Regular rows. Change the size only for a reaction or a key line |
+| Action, tension | Slanted borders (`slant`, `lean`) or a run of small panels |
+| Full figure, height, falling | A tall panel across rows |
+| Passing time, pause, aftermath | Wider gutters (`gap_below`) or panels with artwork only |
+
+These are examples, not rules. Repeating the same rows is right for some scenes, such as 4-panel gags and quiet conversation. Use tall panels and slanted borders only when they serve what you want to show.
+
+### Matching the artwork
+
+Keep each panel close to the aspect ratio of its image. A tall image in a wide panel loses much of its top and bottom. Choose a shape that fits the faces, hands, and other parts you want to show, and that leaves room for balloons.
+
+### Page turns
+
+Put a hook in the last panel before the page turn, and the payoff in the first panel after it.
+
+| | Just before the turn | Just after the turn |
+| --- | --- | --- |
+| Right to left (`rtl`) | Last panel of the left page (bottom left) | First panel of the right page (top right) |
+| Left to right (`ltr`) | Last panel of the right page (bottom right) | First panel of the left page (top left) |
+
+By default page 1 stands alone, so in either direction the turn comes after the last panel of each odd page, and the payoff goes at the start of each even page (`first_side` reverses this). On screens that show one page at a time, every page is a page turn.
+
+### Comparing with nearby pages
+
+For multi-page projects, view the pages side by side with `komagumi overview` (`render_overview` in MCP). Check that the same rows or same-sized panels do not repeat without a reason. If there is a reason, leave them as they are.
+
 ## Check and fix
 
 1. Run `komagumi check` to validate the manuscript and fix any errors or warnings

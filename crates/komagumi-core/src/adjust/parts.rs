@@ -134,15 +134,24 @@ impl Sheet {
         !self.page.panels.iter().any(|p| p.id == panel && used(p)) && !self.balloons.iter().any(|b| b.panel == panel)
     }
 
-    /// 段のコマを、読む順にひな形へ入れる。足りなければ足し、余れば、中身のないものをあとから消す。
-    /// 中身のあるコマが入りきらなければ `None`。重ねた自由な形のコマは、そのまま残す
-    pub fn use_template(&self, template: &Template) -> Option<Vec<Edit>> {
-        let free = self.slots.is_empty();
-        let mut ids: Vec<String> = match free {
+    /// ひな形に入れるコマ。読む順
+    fn in_order(&self) -> Vec<String> {
+        match self.slots.is_empty() {
             // 段のないページでは、自由な形のコマを段に戻す
             true => self.page.panels.iter().map(|p| p.id.clone()).collect(),
             false => self.page.layout.rows.iter().flat_map(Row::ids).map(str::to_owned).collect(),
-        };
+        }
+    }
+
+    /// ひな形に入れるコマのうち、中身があって消せないものの数。これより少ないコマのひな形は使えない
+    pub fn kept(&self) -> usize {
+        self.in_order().iter().filter(|id| !self.blank(id)).count()
+    }
+
+    /// 段のコマを、読む順にひな形へ入れる。足りなければ足し、余れば、中身のないものをあとから消す。
+    /// 中身のあるコマが入りきらなければ `None`。重ねた自由な形のコマは、そのまま残す
+    pub fn use_template(&self, template: &Template) -> Option<Vec<Edit>> {
+        let (free, mut ids) = (self.slots.is_empty(), self.in_order());
         let mut gone = vec![];
         while ids.len() > template.count {
             gone.push(ids.remove(ids.iter().rposition(|id| self.blank(id))?));
