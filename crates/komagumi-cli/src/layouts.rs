@@ -46,8 +46,8 @@ pub fn layouts(root: &Path, count: Option<usize>, page: Option<u32>) -> anyhow::
     let kept = sheet.as_ref().map_or(0, Sheet::kept);
     if kept > 0 && chosen.iter().any(|(_, t)| t.count < kept) {
         about["note"] = trf!(
-            "画像やフキダシの入ったコマが{kept}個あります。{kept}コマ以上のテンプレートを選んでください。コマを減らすときは、先に中身を別のコマへ移すか消してください",
-            "{kept} panels contain images or balloons. Choose a template with at least {kept} panels. To use fewer, first move their contents to other panels or remove them"
+            "画像・描く内容（art）・フキダシの入ったコマが{kept}個あります。{kept}コマ以上のテンプレートを選んでください。コマを減らすときは、先に中身を別のコマへ移すか消してください",
+            "{kept} panels contain images, art descriptions, or balloons. Choose a template with at least {kept} panels. To use fewer, first move their contents to other panels or remove them"
         )
         .into();
     }

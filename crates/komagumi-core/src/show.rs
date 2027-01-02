@@ -48,6 +48,9 @@ pub struct PanelView {
     /// `at` と `tail_to` の基準になる範囲
     pub frame: [f64; 4],
     pub image: Option<ImageView>,
+    /// 原稿に書かれた、描く内容。`image` がなければ絵待ち
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
     /// 1枚の絵でつながっている、向かいのページのコマ
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joined: Option<JoinedView>,
@@ -177,6 +180,7 @@ fn view(number: u32, source: &str, page: &Page, a: Arrangement) -> PageView {
                 visible: rect(fit.visible(&p.shape.clip, a.size), 3),
                 dpi: round(fit.dpi(), 0),
             }),
+            art: page.panels.iter().find(|q| q.id == p.id).and_then(|q| q.art.clone()),
             joined: p.joint.as_ref().map(|j| JoinedView {
                 page: j.page,
                 panel: j.other.clone(),

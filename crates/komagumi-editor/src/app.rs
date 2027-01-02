@@ -1,6 +1,7 @@
 //! 画面。左にページの一覧、中央にページ、右に選んだもの、下に検査結果を出す。
 
 mod about;
+mod art;
 mod balloons;
 mod borders;
 mod chase;
@@ -71,6 +72,8 @@ fn kinds() -> [(Severity, Color32, &'static str, &'static str); 2] {
     ]
 }
 const DONE: Color32 = Color32::from_rgb(30, 120, 60);
+/// 初めから重ねる、確認用の表示。描く内容は、絵がまだないコマにしか出ない
+const GUIDES: Guides = Guides { ids: false, grid: false, safe: false, art: true };
 
 /// 一覧の幅の、初めの値と範囲
 const LIST: f32 = 136.0;
@@ -213,6 +216,8 @@ struct Work {
     renaming: Option<balloons::Renaming>,
     /// 書きかけの、話の名前とそのページ
     chapter: Option<(u32, String)>,
+    /// 書きかけの、コマに描く内容
+    art: Option<art::Written>,
     /// 大きい絵に重ねる、確認用の表示
     guides: Guides,
     /// 読む順の番号を、ページに重ねる
@@ -336,7 +341,8 @@ impl App {
             label: None,
             renaming: None,
             chapter: None,
-            guides: Guides::default(),
+            art: None,
+            guides: GUIDES,
             numbered: false,
             past: None,
             spread: None,
@@ -529,7 +535,7 @@ impl App {
             "english" => _ = work.switch(ctx, Some(Language::En)),
             "source" => work.open_source(ctx),
             "lines" => work.open_lines(ctx),
-            "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true, safe: true }, true),
+            "guides" => (work.guides, work.numbered) = (Guides { ids: true, grid: true, safe: true, art: true }, true),
             _ => work.open_settings(ctx, name.strip_prefix("styles.")),
         }
     }
@@ -780,6 +786,7 @@ impl Work {
         self.save_title();
         self.save_label();
         self.save_chapter();
+        self.save_art();
         let Some(editing) = &mut self.editing else { return true };
         if !editing.dirty() && editing.problem.is_none() {
             return true;
@@ -1398,6 +1405,7 @@ impl Work {
     /// 選んだもの。フキダシなら、セリフを書く欄を出す
     fn words(&mut self, ui: &mut egui::Ui, ime: &mut Ime, window: Option<&eframe::Frame>) {
         ui.add_space(4.0);
+        self.settle_art();
         if self.editing.is_none() && self.locked(self.selected) {
             self.locked_form(ui);
             return;
@@ -3607,6 +3615,33 @@ text = "うう"
         s.reread_all();
         assert!(read("pages/001.toml").contains("chapter = \"第1話\""), "{}", read("pages/001.toml"));
         assert!(!read("pages/002.toml").contains("chapter"));
+    }
+
+    #[test]
+    fn what_to_draw_is_written_before_the_artwork() {
+        let work = testing::Work::new("art");
+        let mut s = Screen::new(&work);
+        let read = || std::fs::read_to_string(work.0.join("pages/001.toml")).unwrap();
+        s.app.pick(&s.ctx.clone(), 1, "p1");
+        s.push("例：屋上。笑う少女、腰から上");
+        s.write("雨の屋上");
+        // 別のコマを選んでも、書きかけを失わない
+        s.app.pick(&s.ctx.clone(), 1, "p2");
+        s.send(vec![]);
+        s.reread(1);
+        assert!(read().contains("id = \"p1\"\nart = \"雨の屋上\""), "{}", read());
+        assert_eq!(read().matches("art = ").count(), 1);
+
+        // 書いている間にAIが同じ欄を変えたら、上書きしない
+        s.app.pick(&s.ctx.clone(), 1, "p1");
+        s.push("雨の屋上");
+        s.write("！");
+        work.write("pages/001.toml", &read().replace("雨の屋上", "晴れた屋上"));
+        s.reread(1);
+        s.app.pick(&s.ctx.clone(), 1, "p2");
+        s.send(vec![]);
+        assert!(read().contains("晴れた屋上") && !read().contains('！'), "{}", read());
+        assert_eq!(s.work().notice.as_deref(), Some(moving::changed()));
     }
 
     #[test]

@@ -190,6 +190,35 @@ fn printing_warns_about_rough_line_art() {
 }
 
 #[test]
+fn the_art_list_can_be_handed_to_an_artist() {
+    let work = Work::new("art");
+    replace(&work.page(), "id = \"p1\"\n", "id = \"p1\"\nart = \"屋上。\\n笑う顔\"\n");
+    let list = work.json(true, &["art", "--json"]);
+    let [w, h] = [0, 1].map(|i| list["arts"][0]["pixels"]["color_350dpi"][i].as_u64().unwrap());
+    let out = work.run(&["art"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && text.starts_with("# 必要な絵の一覧"), "{text}");
+    assert!(text.contains("1ページ p1：絵待ち") && text.contains("屋上。 笑う顔"), "{text}");
+    assert!(text.contains(&format!("{w}×{h}px（350dpi）")), "{text}");
+    let file = work.0.join("out/art.md");
+    assert!(work.run(&["art", "1", "-o", file.to_str().unwrap()]).status.success());
+    assert_eq!(read(&file), text);
+    let english = String::from_utf8(work.run_in("en", &["art"]).stdout).unwrap();
+    assert!(english.starts_with("# Artwork list") && english.contains("Awaiting art"), "{english}");
+
+    // 絵待ちがあっても書き出せ、確認用のものは仕上がりと別のファイルになる
+    let done = work.run(&["export"]);
+    assert!(done.status.success() && String::from_utf8_lossy(&done.stderr).contains("1ページ p1 [awaiting-art]"));
+    assert!(work.run(&["export", "--storyboard"]).status.success());
+    assert!(!work.run(&["export", "--storyboard", "--for", "kdp"]).status.success());
+    assert!(work.run(&["render", "--art"]).status.success() && work.run(&["overview", "--art"]).status.success());
+    for name in ["book.pdf", "storyboard.pdf", "001-art.png", "overview-art.png"] {
+        assert!(work.0.join("out").join(name).exists(), "{name}");
+    }
+    assert!(!work.0.join("out/001.png").exists() && !work.0.join("out/overview.png").exists());
+}
+
+#[test]
 fn files_for_printers_follow_their_rules() {
     let work = Work::new("press");
     let bytes = |path: &str| std::fs::read(work.0.join(path)).unwrap();

@@ -73,6 +73,8 @@ pub enum Rule {
     KeepoutFold,
     /// セリフが余白にはみ出す。印刷するときだけ調べる
     TextInMargin,
+    /// 描く内容（`art`）は決まっているが、絵がまだない。印刷するときと、書き出すときだけ知らせる
+    AwaitingArt,
     /// 本にしにくいページ数。印刷するときだけ調べる
     PageCount,
     /// 英語版のセリフがまだない
@@ -99,7 +101,10 @@ impl Rule {
 
     /// 印刷するときだけ調べるもの
     pub fn print_only(self) -> bool {
-        matches!(self, Self::BleedBinding | Self::KeepoutFold | Self::TextInMargin | Self::PageCount)
+        matches!(
+            self,
+            Self::BleedBinding | Self::KeepoutFold | Self::TextInMargin | Self::AwaitingArt | Self::PageCount
+        )
     }
 
     /// JSONと同じ名前
@@ -134,6 +139,7 @@ impl Rule {
             Self::GapOrder => "gap-order",
             Self::BleedBinding => "bleed-binding",
             Self::TextInMargin => "text-in-margin",
+            Self::AwaitingArt => "awaiting-art",
             Self::PageCount => "page-count",
             Self::Untranslated => "untranslated",
             Self::FontChanged => "font-changed",
@@ -203,6 +209,7 @@ mod tests {
             Rule::GapOrder,
             Rule::BleedBinding,
             Rule::TextInMargin,
+            Rule::AwaitingArt,
             Rule::PageCount,
             Rule::SpreadBroken,
             Rule::SpreadStep,

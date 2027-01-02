@@ -1,9 +1,10 @@
 //! ページを見開きの形に並べて、1枚の絵にする。コマンド、MCP、編集画面のどれからも、これを使う。
 
+use komagumi_core::compose::{Guides, scene};
 use komagumi_core::edit::version;
 use komagumi_core::manuscript::Side;
 use komagumi_core::overview::overview as lay_out;
-use komagumi_core::{Project, compose};
+use komagumi_core::{Project, arrange};
 
 use crate::export::ExportedPage;
 use crate::{Area, Error, Options, Rendered, render};
@@ -21,6 +22,7 @@ pub fn overview(
     project: &Project,
     numbers: &[u32],
     first_side: Option<Side>,
+    guides: Guides,
     dpi: impl Fn([f32; 2]) -> f32,
 ) -> Result<Overview, Error> {
     let mut project = project.clone();
@@ -33,7 +35,7 @@ pub fn overview(
     let (mut pages, mut page_width) = (Vec::new(), 0);
     for (page, at) in plan.pages {
         let source = project.page_source(page)?;
-        let scene = compose(&project, &project.parse_page(page, &source)?)?;
+        let scene = scene(arrange(&project, &project.parse_page(page, &source)?)?, guides)?;
         let drawn = render(&scene, options)?;
         page_width = drawn.width;
         image.paste(&drawn, at.map(|v| (v / 25.4 * options.dpi).round() as u32));

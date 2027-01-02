@@ -431,7 +431,6 @@ impl Work {
         let Some(panel) = self.written().and_then(|p| p.panels.iter().find(|p| p.id == id)).cloned() else { return };
         let Some((sheet, _)) = self.pages.get(&self.selected).and_then(|s| s.placed.as_ref()) else { return };
         let (zoom, outer) = (sheet.zoom_of(id), sheet.outer_edges(id));
-        let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
 
         section(ui, icons::IMAGE, tr!("画像", "Image"));
         let drawn = panel.continues.is_none();
@@ -455,11 +454,15 @@ impl Work {
             ui.horizontal_wrapped(|ui| {
                 choose = button(ui, icons::FOLDER_OPEN, tr!("画像を選択…", "Choose image...")).clicked();
                 if panel.image.is_some() && button(ui, icons::X, tr!("画像を解除", "Remove")).clicked() {
-                    change("image", Value::Null);
+                    act = Some(Act::Set(id.into(), vec![("image", Value::Null)]));
                 }
             });
         }
+        if drawn {
+            self.art_form(ui, id, panel.art.as_deref(), panel.image.is_some(), ime);
+        }
         let joint = self.joint_form(ui, id, panel.continues.as_deref());
+        let mut change = |key, value| act = Some(Act::Set(id.into(), vec![(key, value)]));
         let mut zoomed = None;
         if let Some(zoom) = zoom {
             let mut flip = panel.flip;

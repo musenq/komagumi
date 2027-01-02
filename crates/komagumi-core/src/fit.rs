@@ -48,6 +48,13 @@ impl Fit {
         Self { image, scale, corner: [l, t], start, view, flip }
     }
 
+    /// `area` を覆う絵を、仕上がりで `dpi` にするのに要る寸法（px）。縦横比は `area` と同じ
+    pub fn needed(area: &Polygon, zoom: f32, dpi: f32) -> [u32; 2] {
+        let [l, t, r, b] = area.bounds();
+        // 誤差で1px大きくしない
+        [r - l, b - t].map(|mm| (mm * zoom * dpi / 25.4 - 0.01).ceil().max(1.0) as u32)
+    }
+
     /// 切り抜いた絵を、左上が `origin` になるように置く。`clip` の外は使わない
     ///
     /// 見える所がなければ、`view` が0以下になる
@@ -107,6 +114,12 @@ impl Fit {
         let [l, t] = self.to_page([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)]);
         let [r, b] = self.to_page([(x + w).clamp(0.0, 1.0), (y + h).clamp(0.0, 1.0)]);
         [l.min(r), t, l.max(r), b]
+    }
+
+    /// ページ上の [左, 上, 右, 下] を、画像に対する割合の四角 [左, 上, 幅, 高さ] に変える。画像の外は切る
+    pub fn rect_to_image(&self, [l, t, r, b]: [f32; 4]) -> [f32; 4] {
+        let [a, b] = [self.to_image([l, t]), self.to_image([r, b])].map(|p| p.map(|v| v.clamp(0.0, 1.0)));
+        [a[0].min(b[0]), a[1], (b[0] - a[0]).abs(), b[1] - a[1]]
     }
 
     /// 仕上がりで見えている範囲（画像に対する割合）[左, 上, 右, 下]

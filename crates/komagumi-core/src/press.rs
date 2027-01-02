@@ -30,6 +30,11 @@ const CROSS: f32 = 4.0;
 
 /// `compose` と同じシーンに、印刷用のものを足す
 pub fn compose_for(project: &Project, page: &Page, press: Press) -> Result<Scene> {
+    compose_with(project, page, press, Guides::default())
+}
+
+/// 確認用の表示も重ねる
+pub fn compose_with(project: &Project, page: &Page, press: Press, guides: Guides) -> Result<Scene> {
     let mut project = std::borrow::Cow::Borrowed(project);
     if let Some(bleed) = press.bleed {
         project.to_mut().book.page.bleed = bleed;
@@ -39,7 +44,7 @@ pub fn compose_for(project: &Project, page: &Page, press: Press) -> Result<Scene
         a.number = hidden_number(&project, page.number, &mut a)?;
     }
     let spine = a.spine;
-    let mut scene = scene(a, Guides::default())?;
+    let mut scene = scene(a, guides)?;
     if press.open_spine {
         match spine {
             Some(Edge::Left) => scene.edges[0] = 0.0,

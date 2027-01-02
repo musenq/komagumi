@@ -4,6 +4,7 @@ use komagumi_core::{tr, trf};
 use std::path::Path;
 
 use anyhow::{Context, bail};
+use komagumi_core::art::{self, Arts};
 use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::Severity;
 use komagumi_core::edit::{ApplyError, version};
@@ -107,12 +108,20 @@ pub fn overview(
     at: At,
     pages: Vec<u32>,
     first_side: Option<Side>,
+    guides: Guides,
     dpi: impl Fn([f32; 2]) -> f32,
 ) -> anyhow::Result<Overview> {
     let (project, numbers) = open(at, pages)?;
-    let done = overview::overview(&project, &numbers, first_side, dpi)?;
+    let done = overview::overview(&project, &numbers, first_side, guides, dpi)?;
     let pages = done.pages.into_iter().map(PageReport::from).collect();
     Ok(Overview { image: done.image, pages, page_width: done.page_width })
+}
+
+/// 必要な絵の一覧。作品名も返す
+pub fn arts(at: At, pages: Vec<u32>) -> anyhow::Result<(String, Arts)> {
+    let (project, pages) = open(at, pages)?;
+    let found = art::arts(&project, &pages, print::coarse)?;
+    Ok((project.book.title, found))
 }
 
 /// 1ページの描き方

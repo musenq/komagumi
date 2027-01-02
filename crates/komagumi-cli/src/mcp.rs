@@ -16,7 +16,7 @@ use komagumi_core::manuscript::{Language, Side};
 use komagumi_core::pages::{Rearranged, move_page, remove_pages};
 use komagumi_core::show::show;
 use komagumi_core::{Project, activity, arrange, format_guide, lines, locale, schema, starter};
-use komagumi_render::export::{Export, Recipient};
+use komagumi_render::export::{self, Export, Recipient};
 use komagumi_render::tone::Tone;
 use komagumi_render::{Area, Format, Options, render};
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -45,6 +45,7 @@ fn instructions() -> &'static str {
 2. get_page で原稿と計算後のレイアウト座標を取得し、render_page で仕上がり画像を確認する（ids: true でID、grid: true で at のグリッドを重ねて表示可能）
 3. apply_edits で編集する。version には直前に取得した版をそのまま渡す。テンプレートから新規作成する場合など全文を書き換える際は replace_page を使用し、原稿ファイルは直接書き換えない
    新しくページを組むときとコマ割りを変えるときは、先に get_format（section: \"layout\"）で演出の指針を読み、get_layouts で候補を見てから決める。選んだコマ割りと理由は、ユーザーに一言で伝える。ユーザーの指定があれば優先する。セリフの修正など、コマ割りに関係ない作業では読まなくてよい
+   絵がまだないときは、先にネームを組む。コマ割りは絵の形ではなく場面に合わせて決め、各コマの art に描く内容を書く。組めたら render_page と render_overview（art: true）の画像をユーザーに見せて止まり、確認を待つ。確認の前に、絵の用意や仕上げへ進まない。確認が済んだら get_art_list で必要な絵の一覧を出す。画像生成ツールを使えるなら、縦横比と art、フキダシの範囲（balloons）をもとに依頼文を作る。絵を image に入れたら keepout を登録し、check と render_page で確かめる。絵がそろっている作品では、この手順は要らない
 4. check でエラーを0件にする。返される fixes の要素は apply_edits の edits にそのまま渡せる
 5. 最後に必ず render_page で目視確認し、顔や手が隠れていないか・読む順が自然かを確かめる。複数ページある場合は render_overview で見開き全体の流れも確認する
 全ページのセリフを一覧する場合は get_lines、表記の一括統一には replace_text を使用する。
@@ -64,6 +65,7 @@ Basic workflow:
 2. Call get_page to inspect the manuscript and computed layout coordinates, and render_page to view the rendered page (use ids: true to overlay IDs and grid: true to overlay the coordinate grid for at).
 3. Make changes with apply_edits, passing the latest version string. To rewrite an entire page (e.g., when starting from a template), use replace_page. Never edit manuscript files directly.
    Before laying out a new page or changing a layout, read the guidance in get_format (section: \"layout\") and browse candidates with get_layouts. Tell the user in one sentence which layout you chose and why. If the user specifies a layout, follow it. Skip this for work that does not affect the layout, such as fixing dialogue.
+   If the artwork does not exist yet, build a storyboard first: choose layouts to fit the scene rather than the shape of any picture, and describe what to draw in each panel's art. Then show the user the render_page and render_overview images (art: true), stop, and wait for their approval. Do not prepare artwork or start finishing before they approve. Once approved, call get_art_list for the list of artwork needed. If you can use an image generation tool, write its prompts from the aspect ratio, art, and balloon areas (balloons). After setting image, register keepout areas and verify with check and render_page. Skip all this when the artwork is already there.
 4. Run check until there are 0 errors. Entries in the returned fixes array can be passed directly to apply_edits in edits.
 5. Always inspect the final result visually with render_page to verify that faces and hands are not obscured and the reading order feels natural. For multi-page projects, also check spread flow with render_overview.
 Use get_lines to list dialogue across all pages, and replace_text for batch find-and-replace.
@@ -141,6 +143,24 @@ fn dry_run() -> &'static str {
     tr!("真なら、確かめるだけで書き換えない", "If true, validate changes without modifying the manuscript")
 }
 
+fn art_guide() -> &'static str {
+    tr!(
+        "true の場合、絵がまだないコマにIDと描く内容（art）を薄く重ねて表示する（ネームの確認用）",
+        "If true, show the panel ID and art description (art) faintly in panels that have no image yet (for reviewing a storyboard)"
+    )
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtArgs {
+    #[schemars(description = pages())]
+    #[serde(default)]
+    pages: Vec<u32>,
+    #[schemars(description = edition())]
+    #[serde(default)]
+    edition: Option<Language>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PageArgs {
@@ -158,8 +178,8 @@ struct CheckArgs {
     #[serde(default)]
     pages: Vec<u32>,
     #[schemars(description = tr!(
-        "印刷・製本向けのチェックも行うか（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度）",
-        "Include print and binding checks (spine-side bleed, text in margins, page count, black-and-white resolution)"
+        "印刷・製本向けのチェックも行うか（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度、絵の入れ忘れ）",
+        "Include print and binding checks (spine-side bleed, text in margins, page count, black-and-white resolution, panels still awaiting art)"
     ))]
     #[serde(default)]
     print: bool,
@@ -180,6 +200,9 @@ struct OverviewArgs {
     ))]
     #[serde(default)]
     first_side: Option<Side>,
+    #[schemars(description = art_guide())]
+    #[serde(default)]
+    art: bool,
     #[schemars(description = edition())]
     #[serde(default)]
     edition: Option<Language>,
@@ -401,6 +424,9 @@ struct RenderArgs {
     ))]
     #[serde(default)]
     safe: bool,
+    #[schemars(description = art_guide())]
+    #[serde(default)]
+    art: bool,
     #[schemars(description = edition())]
     #[serde(default)]
     edition: Option<Language>,
@@ -514,6 +540,12 @@ struct ExportArgs {
     ))]
     #[serde(default)]
     height: Option<u32>,
+    #[schemars(description = tr!(
+        "true の場合、ネーム（絵がまだないコマに描く内容を重ねた確認用PDF）を out/storyboard.pdf に出力する。pages 以外とは一緒に指定不可",
+        "If true, write a storyboard to out/storyboard.pdf: a review PDF with art descriptions in panels that have no image yet. Cannot be combined with options other than pages"
+    ))]
+    #[serde(default)]
+    storyboard: bool,
     #[schemars(description = edition())]
     #[serde(default)]
     edition: Option<Language>,
@@ -657,13 +689,15 @@ impl Server {
 
     #[tool(
         description = tr!(
-            "コマ割りのテンプレートを、向いている場面（good_for）と、形の見本画像（番号は no）付きで返す。原稿は\
+            "コマ割りのテンプレートを、向いている場面（good_for）と形の見本画像（番号は no）付きで返す。原稿は\
              書き換えない。新しいページでは rows を原稿に書く。今あるページでは page を指定し、返された edits と \
-             version をそのまま apply_edits に渡す。版が違うと拒否されたら、もう一度呼んで新しい edits を使う",
+             version をそのまま apply_edits に渡す。適用するとコマの形が変わるので、そのあと check でフキダシの\
+             位置を直す。版が違うと拒否されたら、もう一度呼んで新しい edits を使う",
             "Returns layout templates with the scenes they suit (good_for) and an image of their shapes \
              (labeled by no). Changes nothing. For a new page, write rows into the manuscript. For an \
-             existing page, set page and pass the returned edits and version to apply_edits as is. If the \
-             version is refused as stale, call this again for fresh edits"
+             existing page, set page and pass the returned edits and version to apply_edits as is. Applying \
+             them changes the panel shapes, so run check afterward and fix balloon positions. If the \
+             version is rejected as stale, call this again for fresh edits"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -1021,15 +1055,16 @@ impl Server {
     #[tool(
         description = tr!(
             "ページを描画して画像で返す（ファイルには保存しない）。panel で特定コマを拡大でき、ids でID、\
-             grid で at のグリッドを重ねて表示できる",
+             grid で at のグリッド、art で絵がまだないコマに描く内容を重ねて表示できる",
             "Renders a page and returns it as an image without writing to disk. Use panel to zoom into \
-             one panel, ids to overlay IDs, and grid to overlay the coordinate grid for at"
+             one panel, ids to overlay IDs, grid to overlay the coordinate grid for at, and art to show \
+             descriptions in panels that have no image yet"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn render_page(&self, Parameters(args): Parameters<RenderArgs>) -> CallToolResult {
         self.run(move |root| {
-            let RenderArgs { page, panel, ids, grid, safe, edition } = args;
+            let RenderArgs { page, panel, ids, grid, safe, art, edition } = args;
             let project = Project::open_as(root, edition)?;
             let source = project.page_source(page)?;
             let a = arrange(&project, &project.parse_page(page, &source)?)?;
@@ -1039,7 +1074,7 @@ impl Server {
             };
             let long = (shown[2] - shown[0]).max(shown[3] - shown[1]);
             let dpi = (LONG_SIDE / long * 25.4).min(MAX_DPI);
-            let scene = scene(a, Guides { ids, grid, safe })?;
+            let scene = scene(a, Guides { ids, grid, safe, art })?;
             let image = render(&scene, Options { dpi, area: Area::Rect(shown) })?.jpeg(JPEG_QUALITY)?;
             let problems: Vec<_> = scene.diagnostics.iter().map(ToString::to_string).collect();
             let about = json!({
@@ -1066,8 +1101,9 @@ impl Server {
     async fn render_overview(&self, Parameters(args): Parameters<OverviewArgs>) -> CallToolResult {
         self.run(move |root| {
             let fit = |[w, h]: [f32; 2]| (LONG_SIDE / w.max(h) * 25.4).min(MAX_DPI);
-            let OverviewArgs { pages, first_side, edition } = args;
-            let done = work::overview(At { root, edition }, pages, first_side, fit)?;
+            let OverviewArgs { pages, first_side, art, edition } = args;
+            let guides = Guides { art, ..Guides::default() };
+            let done = work::overview(At { root, edition }, pages, first_side, guides, fit)?;
             let mut about = json!({
                 "pages": done.pages.iter().map(|p| p.page).collect::<Vec<_>>(),
                 "complete": done.pages.iter().all(|p| work::complete(&p.diagnostics)),
@@ -1082,6 +1118,29 @@ impl Server {
             Ok(picture(&about, &done.image.jpeg(JPEG_QUALITY)?))
         })
         .await
+    }
+
+    #[tool(
+        description = tr!(
+            "必要な絵の一覧を返す（原稿は書き換えない）。絵1枚ごとに、状態（state: waiting＝絵待ち、missing＝\
+             ファイルがない・読めない、low-resolution＝解像度不足、ready＝そろっている、unwritten＝描く内容も\
+             絵もない）、描く内容（art）、セリフ、縦横比、必要な画素数（350dpiと600dpi）、フキダシが重なる範囲\
+             （balloons。顔や手を置かない）を返す。範囲は keepout の rect と同じく画像に対する割合 [左, 上, 幅, \
+             高さ]。visible と shape は、切れて見えなくなる所があるときだけ入り、その外は見えない。見開きの絵は\
+             2コマで1枚とし、綴じ目の位置を fold に入れる。飛び出し画像（cutout）の絵は入らない",
+            "Returns the list of artwork the project needs, without changing anything. Each picture has \
+             its state (waiting: described but no image yet; missing: file missing or unreadable; \
+             low-resolution; ready; unwritten: no description and no image), description (art), \
+             dialogue, aspect ratio, required pixel size (at 350 and 600 dpi), and areas covered by \
+             balloons (balloons; keep faces and hands out). Areas are [left, top, width, height] \
+             relative to the image, like keepout rect. visible and shape appear only when part of the \
+             picture is cut off; anything outside them is hidden. A picture continued across a spread is \
+             listed once, with the spine position in fold. Breakout images (cutout) are not included"
+        ),
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_art_list(&self, Parameters(ArtArgs { pages, edition }): Parameters<ArtArgs>) -> CallToolResult {
+        self.run(move |root| Ok(text(&serde_json::to_value(work::arts(At { root, edition }, pages)?.1)?))).await
     }
 
     #[tool(
@@ -1117,6 +1176,7 @@ impl Server {
                 color,
                 lossless,
                 height,
+                storyboard,
                 edition,
             } = args;
             let at = At { root, edition };
@@ -1134,7 +1194,7 @@ impl Server {
                 Some(Ink::Gray) => Tone::Gray,
                 Some(Ink::Bw) => Tone::Bw,
             };
-            let how = if let Some(to) = recipient {
+            let mut how = if let Some(to) = recipient {
                 let more = dpi.is_some() || height.is_some() || color.is_some();
                 if more || image.is_some() || format == Output::Epub || bleed || marks || hidden_numbers || lossless {
                     bail!(tr!(
@@ -1167,6 +1227,7 @@ impl Server {
                 let kind = work::book_kind(format == Output::Epub, lossless, height)?;
                 work::printed(Export::new(kind, out), bleed, marks, hidden_numbers, tone)
             };
+            how.storyboard = storyboard;
             let kind = how.kind;
             let done = work::export(at, pages, how)?;
             let complete = done.complete();
@@ -1176,9 +1237,17 @@ impl Server {
                 Kind::Pages { .. } => json!({ "files": files.collect::<Vec<_>>() }),
             };
             result["complete"] = complete.into();
-            result["pages"] = serde_json::to_value(done.pages.into_iter().map(PageReport::from).collect::<Vec<_>>())?;
             if !done.notes.is_empty() {
-                result["notes"] = done.notes.into();
+                result["notes"] = done.notes.clone().into();
+            }
+            let awaiting: Vec<_> =
+                export::awaiting(&done.pages).iter().map(|(page, panel)| json!({ "page": page, "panel": panel })).collect();
+            if !awaiting.is_empty() {
+                result["note"] = tr!(
+                    "絵がまだないコマ（awaiting_art）を空のまま書き出しました。仕上げるには、絵を image に入れてから書き出し直してください",
+                    "Panels still awaiting art (awaiting_art) were exported empty. To finish, set their image and export again"
+                ).into();
+                result["awaiting_art"] = awaiting.into();
             }
             if !complete {
                 result["note"] = tr!(
@@ -1186,6 +1255,7 @@ impl Server {
                     "Some images could not be read and were omitted from the export. See diagnostics"
                 ).into();
             }
+            result["pages"] = serde_json::to_value(done.pages.into_iter().map(PageReport::from).collect::<Vec<_>>())?;
             Ok(text(&result))
         })
         .await
@@ -1213,6 +1283,7 @@ fn title(tool: &str) -> Option<&'static str> {
         "check" => tr!("自動検査を実行", "Run check"),
         "render_page" => tr!("ページを描画", "Render page"),
         "render_overview" => tr!("全ページを並べて見る", "View spread overview"),
+        "get_art_list" => tr!("必要な絵を一覧する", "List artwork needed"),
         "export" => tr!("書き出しを実行", "Export"),
         _ => return None,
     })

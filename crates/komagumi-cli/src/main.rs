@@ -1,3 +1,4 @@
+mod arts;
 mod layouts;
 mod mcp;
 mod work;
@@ -84,6 +85,23 @@ enum Command {
         ))]
         #[arg(long, value_enum)]
         first_side: Option<FirstSide>,
+        #[arg(help = art_guide())]
+        #[arg(long)]
+        art: bool,
+    },
+    #[command(about = tr!(
+        "必要な絵の一覧を出す（描く内容、縦横比、画素数、フキダシの重なる所）",
+        "List the artwork each panel needs (description, aspect ratio, pixel size, balloon areas)"
+    ))]
+    Art {
+        #[arg(help = tr!("対象のページ番号（省略時は全ページ）", "Page numbers (all pages if omitted)"))]
+        pages: Vec<u32>,
+        #[arg(help = tr!("一覧を保存するファイル（省略時は画面に表示）", "File to save the list to (printed if omitted)"))]
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[arg(help = tr!("JSON形式で出力する（省略時はMarkdown）", "Output as JSON (default: Markdown)"))]
+        #[arg(long)]
+        json: bool,
     },
     #[command(about = tr!(
         "1冊のPDF、電子書籍（EPUB）、または印刷所入稿用データを書き出す",
@@ -98,8 +116,8 @@ enum Command {
         #[arg(help = tr!("対象のページ番号（省略時は全ページ）", "Page numbers (all pages if omitted)"))]
         pages: Vec<u32>,
         #[arg(help = tr!(
-            "印刷・製本向けのチェックも行う（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度）",
-            "Include print and binding checks (spine-side bleed, text in margins, page count, black-and-white resolution)"
+            "印刷・製本向けのチェックも行う（のど側の断ち切り、余白へのセリフはみ出し、ページ数、モノクロ解像度、絵の入れ忘れ）",
+            "Include print and binding checks (spine-side bleed, text in margins, page count, black-and-white resolution, panels still awaiting art)"
         ))]
         #[arg(long)]
         print: bool,
@@ -314,6 +332,19 @@ struct ExportArgs {
     #[arg(help = tr!("電子書籍のページ画像の高さ（px。省略時は 2560）", "E-book page image height in px (default: 2560)"))]
     #[arg(long, value_name = "PX")]
     height: Option<u32>,
+    #[arg(help = tr!(
+        "ネームを書き出す（絵がまだないコマに描く内容を重ねた確認用PDF。out/storyboard.pdf に出力）",
+        "Export a storyboard: a review PDF with art descriptions in panels that have no image yet (out/storyboard.pdf)"
+    ))]
+    #[arg(long, conflicts_with_all = ["recipient", "format", "bleed", "marks", "hidden_numbers", "color", "dpi", "lossless", "height"])]
+    storyboard: bool,
+}
+
+fn art_guide() -> &'static str {
+    tr!(
+        "絵がまだないコマに、コマのIDと描く内容（art）を重ねて表示する（確認用）",
+        "Overlay the panel ID and art description (art) on panels that have no image yet"
+    )
 }
 
 #[derive(Args)]
@@ -365,6 +396,9 @@ struct RenderArgs {
     ))]
     #[arg(long)]
     safe: bool,
+    #[arg(help = art_guide())]
+    #[arg(long)]
+    art: bool,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -450,7 +484,10 @@ fn main() -> anyhow::Result<ExitCode> {
     let ok = match cli.command {
         Command::New { dir, language } => new(&dir, &language).map(|()| true),
         Command::Render(args) => render_pages(at, args),
-        Command::Overview { pages, output, dpi, first_side } => overview(at, pages, output, dpi, first_side),
+        Command::Overview { pages, output, dpi, first_side, art } => {
+            overview(at, pages, output, dpi, first_side, Guides { art, ..Guides::default() })
+        }
+        Command::Art { pages, output, json } => list_arts(at, pages, output, json),
         Command::Export(args) => export(at, args),
         Command::Check { pages, print, json } => check(at, pages, print, json),
         Command::Add { page, from } => add(root, page, from.as_deref()),
@@ -517,7 +554,7 @@ fn print_diagnostics(page: u32, diagnostics: &[Diagnostic]) {
 
 fn render_pages(at: At, args: RenderArgs) -> anyhow::Result<bool> {
     let root = at.root;
-    let RenderArgs { pages, output, format, dpi, bleed, panel, ids, grid, safe } = args;
+    let RenderArgs { pages, output, format, dpi, bleed, panel, ids, grid, safe, art } = args;
     let format = match format {
         Some(ImageFormat::Png) => Format::Png,
         Some(ImageFormat::Jpeg) => Format::Jpeg,
@@ -536,13 +573,13 @@ fn render_pages(at: At, args: RenderArgs) -> anyhow::Result<bool> {
     }
     let mut ok = true;
     let mut fonts = UsedFonts::default();
-    let how = Drawing { dpi, bleed, panel, guides: Guides { ids, grid, safe } };
+    let how = Drawing { dpi, bleed, panel, guides: Guides { ids, grid, safe, art } };
     for n in pages {
         let (scene, options) = how.plan(&project, &project.page(n)?, &mut fonts)?;
         let path = output.clone().unwrap_or_else(|| {
             // 確認用の表示で、仕上がりの画像を上書きしない
             let panel = how.panel.as_ref().map(|p| format!("-{p}")).unwrap_or_default();
-            let guides = [(ids, "-ids"), (grid, "-grid"), (safe, "-safe")];
+            let guides = [(ids, "-ids"), (grid, "-grid"), (safe, "-safe"), (art, "-art")];
             let guides = guides.map(|(on, name)| if on { name } else { "" }).concat();
             project.out().join(format!("{n:03}{panel}{guides}.{}", format.extension()))
         });
@@ -562,15 +599,16 @@ fn overview(
     output: Option<PathBuf>,
     dpi: f32,
     first_side: Option<FirstSide>,
+    guides: Guides,
 ) -> anyhow::Result<bool> {
     let first_side = first_side.map(|side| match side {
         FirstSide::Left => Side::Left,
         FirstSide::Right => Side::Right,
     });
-    let result = work::overview(at, pages, first_side, |_| dpi)?;
+    let result = work::overview(at, pages, first_side, guides, |_| dpi)?;
     let path = match output {
         Some(path) => path,
-        None => at.project()?.out().join("overview.png"),
+        None => at.project()?.out().join(if guides.art { "overview-art.png" } else { "overview.png" }),
     };
     work::create_parent(&path)?;
     result.image.save_png(&path)?;
@@ -595,9 +633,37 @@ fn overview(
     Ok(ok)
 }
 
+/// 必要な絵の一覧を、画面かファイルに出す
+fn list_arts(at: At, pages: Vec<u32>, output: Option<PathBuf>, as_json: bool) -> anyhow::Result<bool> {
+    let (title, found) = work::arts(at, pages)?;
+    let text = if as_json { serde_json::to_string_pretty(&found)? + "\n" } else { arts::markdown(&title, &found) };
+    match output {
+        Some(path) => {
+            work::create_parent(&path)?;
+            std::fs::write(&path, text)
+                .with_context(|| trf!("{} に書き込めません", "Cannot write to {}", path.display()))?;
+            println!("{}", trf!("{}（{}枚）", "{} (pictures: {})", path.display(), found.arts.len()));
+        }
+        None => print!("{text}"),
+    }
+    Ok(found.problems.is_empty())
+}
+
 fn export(at: At, args: ExportArgs) -> anyhow::Result<bool> {
-    let ExportArgs { pages, recipient, format, output, bleed, marks, hidden_numbers, color, dpi, lossless, height } =
-        args;
+    let ExportArgs {
+        pages,
+        recipient,
+        format,
+        output,
+        bleed,
+        marks,
+        hidden_numbers,
+        color,
+        dpi,
+        lossless,
+        height,
+        storyboard,
+    } = args;
     let out = at.project()?.out();
     let mut how = if let Some(to) = recipient {
         let to = match to {
@@ -633,6 +699,7 @@ fn export(at: At, args: ExportArgs) -> anyhow::Result<bool> {
         ));
     }
     how.file = output;
+    how.storyboard = storyboard;
     let result = work::export(at, pages, how)?;
     for p in &result.pages {
         print_diagnostics(p.page, &p.diagnostics);
@@ -898,7 +965,13 @@ fn print_view(v: &PageView) {
                 });
                 println!("{}", trf!(" {}（約{}dpi{}）", " {} (~{} dpi{})", i.path, i.dpi, to.unwrap_or_default()));
             }
-            (None, _) => println!("{}", tr!(" 画像なし", " no image")),
+            (None, _) => println!(
+                "{}",
+                match &p.art {
+                    Some(art) => trf!(" 絵待ち「{}」", " awaiting art \"{}\"", one_line(art)),
+                    None => tr!(" 画像なし", " no image").into(),
+                }
+            ),
         }
         if let Some(c) = &p.cutout {
             let [x, y] = c.at;

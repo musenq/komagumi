@@ -24,3 +24,5 @@ hayro = "0.10"
 psd = "0.3.5"
 # EPUBの中のXMLを読めるか調べる
 roxmltree = "0.21"
+# 編集命令を書く
+serde_json = "1"

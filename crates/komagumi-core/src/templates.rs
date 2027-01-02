@@ -443,6 +443,18 @@ mod tests {
     }
 
     #[test]
+    fn panels_awaiting_art_are_kept() {
+        let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"a\", \"b\", \"c\"] }]\n\
+            [[panel]]\nid = \"a\"\nart = \"顔\"\n[[panel]]\nid = \"b\"\n[[panel]]\nid = \"c\"\nart = \"手\"\n";
+        let (sheet, all) = (read(source).0, all());
+        assert_eq!((sheet.filled(), sheet.kept()), (2, 2));
+        assert!(sheet.use_template(&all[0]).is_none());
+        let two = all.iter().find(|t| t.count == 2).unwrap();
+        let after = read(&apply(source, &sheet.use_template(two).unwrap()).unwrap()).1;
+        assert_eq!(after.panels.iter().map(|p| p.art.as_deref()).collect::<Vec<_>>(), [Some("顔"), Some("手")]);
+    }
+
+    #[test]
     fn balloons_only_in_the_english_edition_are_kept() {
         let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"a\", \"b\", \"c\"] }]\n\
             [[panel]]\nid = \"a\"\n[[panel]]\nid = \"b\"\n[[panel]]\nid = \"c\"\n\

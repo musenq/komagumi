@@ -365,6 +365,7 @@ In a right-to-left project, tall panel `p1` sits on the right, `p2` and `p3` sta
 | --- | --- | --- |
 | `id` | Unique panel ID on the page | Required |
 | `image` | Image path relative to the project folder (PNG / JPEG / WebP). Paths outside the folder (`../` or absolute paths) are rejected | No image |
+| `art` | What to draw in this panel. Write it before the artwork exists (e.g. `"Rooftop. A girl laughing, waist up, from the front"`). Never appears in the finished page or exports (see "When the artwork does not exist yet" under "Layout direction") | None |
 | `focus` | Image point centered in the panel (`[0, 0]` is top-left of the image, `[1, 1]` is bottom-right) | `[0.5, 0.5]` |
 | `zoom` | Zoom factor. At `1`, the image just fills the panel | `1` |
 | `flip` | Flips the image horizontally (`focus` and `keepout` coordinates remain in unflipped image space) | `false` |
@@ -400,10 +401,11 @@ bleed = ["top", "left"]
 ```
 
 - Both panels must touch the spine side of their page. The inner margin and spine-side border are removed automatically, so no spine-side `bleed` is needed
-- The image is cropped across the combined area of both panels. Set `image`, `focus`, `zoom`, `flip`, and `keepout` only on the panel that defines `image`
+- The image is cropped across the combined area of both panels. Set `image`, `art`, `focus`, `zoom`, `flip`, and `keepout` only on the panel that defines `image`
 - Matching `height`, `gap_below`, `slant`, and `bleed` across both pages keeps top and bottom edges aligned at the spine (if row counts differ, match each panel's share of total `height`)
 - Place each balloon in the manuscript for the page it appears on, positioned relative to that page's panel. Balloons on the continuing panel can still reference a `keepout` label from the source panel in `tail_to`
 - Run `komagumi show 2` to check which pages face each other (by default page 1 stands alone, pairing 2-3 and 4-5; change this with `first_side` in `komagumi.toml`)
+- Panels can be linked before the artwork exists, as long as the source panel has `art`. With neither `image` nor `art`, you get a `spread-broken` error
 - If adding or moving pages breaks up a spread, `komagumi check` reports a `spread-broken` error
 - In print, content near the spine disappears into the fold, so keep faces and dialogue clear of it. Since the image spans two pages, provide roughly twice the usual pixel width
 
@@ -616,9 +618,21 @@ A guide for laying out a new page or changing a layout. If the user specifies a 
 
 These are examples, not rules. Repeating the same rows is right for some scenes, such as 4-panel gags and quiet conversation. Use tall panels and slanted borders only when they serve what you want to show.
 
+### When the artwork does not exist yet
+
+Start with a storyboard: a draft with only the layout and dialogue. Choose layouts to fit the scene, not the shape of any picture.
+
+1. Describe what to draw in each panel's `art` and leave out `image`. A panel with `art` but no image is "awaiting art"
+2. View the pages with the descriptions overlaid, using `komagumi overview --art` and `komagumi render --art` (`art: true` on `render_overview` and `render_page` in MCP). `komagumi export --storyboard` makes a PDF
+3. Show the images to the user and wait for approval. Do not prepare artwork or start finishing before then
+4. Run `komagumi art` (`get_art_list` in MCP) to list the aspect ratio, pixel size, and balloon areas for each picture, and prepare the artwork to match
+5. Set the artwork with `image`, register faces and hands in `keepout`, and verify with `check` and `render`
+
+A regular `check` does not report panels awaiting art. `check --print` and exports report them as `awaiting-art`. Do not delete `art` or add placeholder images just to silence it. Skip these steps if the artwork is already there.
+
 ### Matching the artwork
 
-Keep each panel close to the aspect ratio of its image. A tall image in a wide panel loses much of its top and bottom. Choose a shape that fits the faces, hands, and other parts you want to show, and that leaves room for balloons.
+When you have the artwork, keep each panel close to the aspect ratio of its image. A tall image in a wide panel loses much of its top and bottom. Choose a shape that fits the faces, hands, and other parts you want to show, and that leaves room for balloons.
 
 ### Page turns
 
@@ -681,6 +695,7 @@ Warnings about overlaps, page edges, or panel-crossing elements can be left as i
 | `bleed-binding` | `bleed` specified on the spine side | Print warning |
 | `keepout-fold` | Protected area in a spread image within 5 mm of the spine | Print warning |
 | `text-in-margin` | Dialogue extending into the page margins | Print warning |
+| `awaiting-art` | Panel with `art` but no image yet. Also reported on non-print exports | Print warning |
 | `page-count` | Total page count is not a multiple of 4 | Print warning |
 | `untranslated` | Balloon missing English text when checking the English edition | Warning |
 | `font-changed` | Font file differs from `fonts.lock` (run `komagumi lock` to accept the change) | Warning |

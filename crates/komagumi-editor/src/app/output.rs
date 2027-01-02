@@ -18,13 +18,23 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Form {
     Pdf,
+    /// 絵がまだないコマに、描く内容を重ねたPDF
+    Storyboard,
     Epub,
     Image(Format),
 }
 
-fn kinds() -> [(Form, &'static str, &'static str); 7] {
+fn kinds() -> [(Form, &'static str, &'static str); 8] {
     [
         (Form::Pdf, "PDF", tr!("全ページを1冊のPDFにまとめます", "Combine all pages into a single PDF")),
+        (
+            Form::Storyboard,
+            tr!("ネーム（確認用PDF）", "Storyboard (PDF for review)"),
+            tr!(
+                "画像のないコマに描く内容を重ねたPDFです。絵を用意する前に、コマ割りとセリフを確認してもらうときに使います",
+                "PDF with the art description shown in panels that have no image yet, for reviewing layout and dialogue before the artwork exists"
+            ),
+        ),
         (
             Form::Epub,
             tr!("電子書籍（EPUB）", "E-book (EPUB)"),
@@ -209,6 +219,9 @@ impl Choice {
         let about = kinds().iter().find(|k| k.0 == self.form).map_or("", |k| k.2);
         ui.weak(about);
         ui.add_space(6.0);
+        if self.form == Form::Storyboard {
+            return;
+        }
         if self.form == Form::Epub {
             ui.horizontal(|ui| {
                 ui.label(tr!("画像の高さ（px）", "Image height (px)"));
@@ -345,14 +358,19 @@ impl Work {
         let kind = match c.form {
             Form::Image(format) => Kind::Pages { format, dpi: c.dpi },
             Form::Pdf => Kind::Pdf { lossless: c.lossless },
+            Form::Storyboard => Kind::Pdf { lossless: false },
             Form::Epub => Kind::Epub { height: c.height, lossless: c.lossless },
         };
         let out = self.out();
         let mut how = match c.recipient {
             Some(to) => Export::to(to, &out),
-            None => Export::new(kind, if c.numbers && c.form != Form::Epub { out.join("print") } else { out }),
+            None => Export::new(
+                kind,
+                if c.numbers && !matches!(c.form, Form::Epub | Form::Storyboard) { out.join("print") } else { out },
+            ),
         };
-        if c.recipient.is_none() && c.form != Form::Epub {
+        how.storyboard = c.recipient.is_none() && c.form == Form::Storyboard;
+        if c.recipient.is_none() && !matches!(c.form, Form::Epub | Form::Storyboard) {
             how.bleed = c.bleed || c.marks;
             how.press = Press { marks: c.marks, numbers: c.numbers, ..Press::default() };
             how.tone = if c.tones().iter().any(|t| t.0 == c.tone) { c.tone } else { Tone::Full };

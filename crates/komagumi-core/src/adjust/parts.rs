@@ -128,10 +128,10 @@ impl Sheet {
         self.page.panels.iter().filter(|p| !self.blank(&p.id)).count()
     }
 
-    /// 絵もフキダシも入っていない、消してよいコマか
+    /// 絵も、描く内容も、フキダシも入っていない、消してよいコマか
     fn blank(&self, panel: &str) -> bool {
-        let used =
-            |p: &Panel| p.image.is_some() || p.continues.is_some() || p.cutout.is_some() || !p.keepout.is_empty();
+        let drawn = |p: &Panel| p.image.is_some() || p.art.is_some() || p.cutout.is_some();
+        let used = |p: &Panel| drawn(p) || p.continues.is_some() || !p.keepout.is_empty();
         // ほかの言葉の版だけで使うフキダシも、消えては困るので数える
         let page = &self.page;
         let inside = |b: &Balloon| {

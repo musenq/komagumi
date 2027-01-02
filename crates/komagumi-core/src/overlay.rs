@@ -4,12 +4,13 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::Result;
-use crate::compose::{Arrangement, Guides};
+use crate::compose::{Arrangement, Guides, Ink, PlacedPanel, letters};
 use crate::font::Font;
 use crate::layout::{Point, Polygon};
-use crate::manuscript::Shape;
+use crate::manuscript::{Language, Shape};
 use crate::press::safe_area;
 use crate::scene::{Color, Glyph, Item, Part, Segment};
+use crate::text::{Block, Face, Setting, Wrap, typeset};
 
 /// 文字の大きさ（mm）
 const SIZE: f32 = 4.0;
@@ -29,6 +30,10 @@ const TICK_SIZE: f32 = 2.2;
 /// 安全な範囲の線の太さと色
 const SAFE: f32 = 0.4;
 const SAFE_COLOR: Color = Color([214, 40, 90]);
+/// 描く内容の文字の大きさ（mm）。空いている所に入る、一番大きいものを使う
+const ART_SIZES: [f32; 5] = [5.0, 4.2, 3.6, 3.0, 2.5];
+/// 描く内容を、コマの縁とフキダシから離す幅（mm）
+const ART_PAD: f32 = 1.5;
 /// 札の白さ。下の絵と文字が少し見えるようにする
 const CLEAR: f32 = 0.72;
 
@@ -69,6 +74,11 @@ pub fn marks(a: &mut Arrangement, guides: Guides) -> Result<Marks> {
             numbers(&mut under, font, index, &p.shape.frame, a.size);
         }
     }
+    if guides.art {
+        for (i, p) in a.panels.iter().enumerate() {
+            describe(&mut under, a, index, (i, p), guides.ids);
+        }
+    }
     if !guides.ids {
         return Ok(Marks { under, over: out });
     }
@@ -107,6 +117,93 @@ pub fn marks(a: &mut Arrangement, guides: Guides) -> Result<Marks> {
         tag(&mut out, font, index, &b.id, SIZE, [b.center[0], b.center[1] - half - gap], a.size);
     }
     Ok(Marks { under, over: out })
+}
+
+/// 絵がまだないコマに、IDと描く内容を薄く書く。フキダシの下に描くので、フキダシのない所を選ぶ。`named` なら、IDは別に出ている
+fn describe(out: &mut Vec<Item>, a: &Arrangement, font: usize, (order, p): (usize, &PlacedPanel), named: bool) {
+    let Some(art) = &p.waiting else { return };
+    let text = match p.joint.as_ref().filter(|j| j.continues) {
+        Some(j) => trf!("{}ページの {} の続き", "Continued from {1} on page {0}", j.page, j.other),
+        None => art.trim().to_owned(),
+    };
+    let label = |text: &str| if named { text.to_owned() } else { format!("{}\n{text}", p.id) };
+    let [w, h] = a.size;
+    let page = Polygon(vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
+    let area = p.shape.clip.within(&page).inset(ART_PAD);
+    // フキダシのほか、このコマに重ねたコマと、飛び出す絵も避ける
+    let over = a.panels[order + 1..].iter().map(|q| &q.shape.clip).filter(|clip| clip.overlaps(&p.shape.clip));
+    let mut taken: Vec<_> = a.balloons.iter().map(|b| b.rect()).chain(over.map(Polygon::bounds)).collect();
+    taken.extend(a.panels.iter().filter_map(|q| q.cutout.as_ref()).map(|c| c.rect));
+    let set = |text: &str, size: f32, letters: u32| {
+        let face = Face::plain(font);
+        let setting = Setting {
+            fonts: &a.fonts.list,
+            base: face,
+            kanji: face,
+            kana: face,
+            strong: face,
+            size,
+            line_height: 1.35,
+            wrap: Wrap::At(letters),
+            horizontal: true,
+            spacing: 0.0,
+            language: Language::Ja,
+            uppercase: false,
+        };
+        typeset(&setting, text)
+    };
+    let mut rest = text;
+    let (block, center) = loop {
+        let whole = label(&rest);
+        let found = ART_SIZES.iter().find_map(|size| {
+            let [l, _, r, _] = area.bounds();
+            let most = ((r - l) / size).floor();
+            let ways = [1.0, 0.75, 0.5, 0.35].map(|k| set(&whole, *size, (most * k).max(4.0) as u32));
+            let placed = ways.into_iter().filter_map(|block| {
+                let (center, far) = free_place(&area, &taken, &block)?;
+                Some((block, center, far))
+            });
+            placed.min_by(|a, b| a.2.total_cmp(&b.2)).map(|(block, center, _)| (block, center))
+        });
+        let length = rest.chars().count();
+        match found {
+            Some(found) => break found,
+            // 狭い所では、後ろを省く
+            None if length > 6 => {
+                rest = rest.chars().take(length * 2 / 3).collect::<String>().trim_end().to_owned() + tr!("…", "...");
+            }
+            None => {
+                let [l, t, r, b] = area.bounds();
+                break (set(&p.id, ART_SIZES[ART_SIZES.len() - 1], 20), [(l + r) / 2.0, (t + b) / 2.0]);
+            }
+        }
+    };
+    // 下書きだと分かるよう、薄い灰色にする
+    let color = Color::gray(if a.background.contrast() == Color::WHITE { 170 } else { 125 });
+    out.push(letters(Part::Guide, center, &block, &Ink { color, to: None, outlines: vec![], shadow: None }));
+}
+
+/// `block` が `area` に収まり、`taken` にかからない、一番真ん中に近い所。真ん中からの距離も返す
+fn free_place(area: &Polygon, taken: &[[f32; 4]], block: &Block) -> Option<(Point, f32)> {
+    const STEPS: u8 = 24;
+    let [l, t, r, b] = area.bounds();
+    let (w, h) = (block.width / 2.0, block.height / 2.0);
+    let middle = [(l + r) / 2.0, (t + b) / 2.0];
+    let free = |[x, y]: Point| {
+        let edge = [[-w, -h], [0.0, -h], [w, -h], [w, 0.0], [w, h], [0.0, h], [-w, h], [-w, 0.0]];
+        edge.iter().all(|[dx, dy]| area.contains([x + dx, y + dy]))
+            && taken.iter().all(|[l, t, r, b]| {
+                x + w + ART_PAD <= *l || x - w - ART_PAD >= *r || y + h + ART_PAD <= *t || y - h - ART_PAD >= *b
+            })
+    };
+    let at = |from: f32, to: f32, i: u8| from + (to - from) * f32::from(i) / f32::from(STEPS);
+    if r - l < w * 2.0 || b - t < h * 2.0 {
+        return None;
+    }
+    let spots = (0..=STEPS).flat_map(|i| (0..=STEPS).map(move |j| (i, j)));
+    let spots = spots.map(|(i, j)| [at(l + w, r - w, i), at(t + h, b - h, j)]).chain([middle]);
+    let far = |p: &Point| (p[0] - middle[0]).hypot(p[1] - middle[1]);
+    spots.filter(|p| free(*p)).map(|p| (p, far(&p))).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// コマの4つの角の内側。左上、右上、左下、右下の順

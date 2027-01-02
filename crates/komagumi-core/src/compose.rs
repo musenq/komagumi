@@ -72,6 +72,8 @@ pub struct PlacedPanel {
     pub behind: usize,
     /// 絵のつながっている、向かいのページのコマ
     pub joint: Option<Joint>,
+    /// 絵がまだないときの、描く内容。続きを描くコマでは、向かいのコマに書いてあるもの
+    pub waiting: Option<String>,
     /// 2つのコマを合わせた範囲での、絵の置き方。つながっていなければ、`image` と同じ
     pub whole: Option<Fit>,
 }
@@ -318,6 +320,7 @@ pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> R
         let joint = joints.iter().position(|j| j.panel == p.id).map(|i| joints.swap_remove(i));
         // 続きを描くコマの絵は、向かいのコマに書いてある
         let source = joint.as_ref().map_or(p, |j| &j.source);
+        let waiting = source.waiting().map(str::to_owned);
         let image = source.image.as_ref().and_then(&mut found);
         let mut whole = None;
         let image = image.map(|(path, size)| {
@@ -350,7 +353,7 @@ pub fn arrange_beside(project: &Project, page: &Page, other: Option<&Page>) -> R
             keepout.extend(places(&c.keepout, &placed.fit));
         }
         let (id, border) = (p.id.clone(), p.border);
-        panels.push(PlacedPanel { id, shape, border, image, cutout, keepout, behind, joint, whole });
+        panels.push(PlacedPanel { id, shape, border, image, cutout, keepout, behind, joint, waiting, whole });
     }
 
     let area = |[l, t, r, b]: [f32; 4]| {
@@ -713,6 +716,8 @@ pub struct Guides {
     pub grid: bool,
     /// 印刷で切れたり隠れたりしない、安全な範囲
     pub safe: bool,
+    /// 絵がまだないコマの、IDと描く内容
+    pub art: bool,
 }
 
 /// コマどうしがこれより深く入り込んでいたら、重なっているとみなす（mm）
@@ -831,7 +836,7 @@ fn bodies(items: &mut Vec<Item>, a: &Arrangement, joined: &[usize]) {
 }
 
 /// `center` を中心に置いた文字
-fn letters(part: Part, [x, y]: Point, text: &Block, ink: &Ink) -> Item {
+pub(crate) fn letters(part: Part, [x, y]: Point, text: &Block, ink: &Ink) -> Item {
     let moved = |p: Point| [p[0] + x, p[1] + y];
     let glyphs = text.glyphs.iter().map(|g| Glyph { origin: moved(g.origin), ..*g }).collect();
     // 回した文字では、色の移る向きも一緒に回す

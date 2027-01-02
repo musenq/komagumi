@@ -1,0 +1,185 @@
+//! 必要な絵の一覧を、作画担当にそのまま渡せるMarkdownにする。
+
+use komagumi_core::art::{Art, Arts, Covered, State};
+use komagumi_core::{tr, trf};
+
+/// 一覧に出す順。用意が要るものを先にする
+const TODO: [State; 3] = [State::Waiting, State::Missing, State::LowResolution];
+
+/// `title` は作品名
+pub fn markdown(title: &str, arts: &Arts) -> String {
+    let count = |state| arts.arts.iter().filter(|a| a.state == state).count();
+    let counts: Vec<_> = State::ALL
+        .into_iter()
+        .filter(|s| count(*s) > 0)
+        .map(|s| trf!("{}{}枚", "{}: {}", s.label(), count(s)))
+        .collect();
+    let mut out = vec![trf!("# 必要な絵の一覧：{title}", "# Artwork list: {title}"), String::new()];
+    out.push(if counts.is_empty() {
+        tr!("コマはありません", "No panels").into()
+    } else {
+        counts.join(tr!("、", ", "))
+    });
+    let todo = |a: &&Art| TODO.contains(&a.state);
+    if arts.arts.iter().any(|a| todo(&a)) {
+        out.extend([
+            String::new(),
+            tr!(
+                "絵は書いてある縦横比で、端まで描いてください。位置の%は、絵の左上を0%、右下を100%とした場所です。飛び出し画像（コマの枠より手前に重ねる絵）は、この一覧には入っていません。",
+                "Draw each picture at the given aspect ratio, all the way to its edges. Positions in % run from the top-left (0%) to the bottom-right (100%) of the picture. Breakout images (art layered in front of the panel frame) are not listed."
+            )
+            .into(),
+        ]);
+    }
+    for a in arts.arts.iter().filter(todo) {
+        out.extend([String::new(), format!("## {}", heading(a)), String::new()]);
+        out.extend(details(a).into_iter().map(|line| format!("- {line}")));
+    }
+    for (state, name) in [
+        (State::Ready, tr!("そろっている絵", "Ready")),
+        (State::Unwritten, tr!("描く内容も画像もないコマ", "Panels with no description and no image")),
+    ] {
+        let all: Vec<_> = arts.arts.iter().filter(|a| a.state == state).collect();
+        if all.is_empty() {
+            continue;
+        }
+        out.extend([String::new(), format!("## {name}"), String::new()]);
+        if state == State::Unwritten {
+            out.extend([
+                tr!(
+                    "わざと空けたコマなら、そのままで構いません。",
+                    "Leave these as they are if they are blank on purpose."
+                )
+                .into(),
+                String::new(),
+            ]);
+        }
+        out.extend(all.iter().map(|a| match &a.image {
+            Some(image) => trf!("- {}：{}", "- {}: {}", place(a), image.path),
+            None => format!("- {}", place(a)),
+        }));
+    }
+    if !arts.problems.is_empty() {
+        out.extend([String::new(), tr!("## 一覧にできなかった所", "## Could not be listed").into(), String::new()]);
+        out.extend(
+            arts.problems
+                .iter()
+                .map(|p| trf!("- {}ページ {}", "- Page {}, {}", p.page, one_line(&p.diagnostic.to_string()))),
+        );
+    }
+    out.push(String::new());
+    out.join("\n")
+}
+
+/// ページとコマ。見開きなら両方
+fn place(a: &Art) -> String {
+    match &a.joined {
+        Some(j) => {
+            let (mut all, name) = (
+                vec![(a.page, &a.panel), (j.page, &j.panel)],
+                tr!("（見開きで1枚）", " (one picture across the spread)"),
+            );
+            all.sort();
+            let [first, second] = [0, 1].map(|i| trf!("{}ページ {}", "Page {}, {}", all[i].0, all[i].1));
+            format!("{first}{}{second}{name}", tr!("＋", " + "))
+        }
+        None => trf!("{}ページ {}", "Page {}, {}", a.page, a.panel),
+    }
+}
+
+fn heading(a: &Art) -> String {
+    trf!("{}：{}", "{}: {}", place(a), a.state.label())
+}
+
+fn details(a: &Art) -> Vec<String> {
+    let mut out = vec![];
+    let none = || tr!("（未記入）", "(not described)").into();
+    out.push(trf!("描く内容：{}", "What to draw: {}", a.art.as_deref().map_or_else(none, one_line)));
+    if !a.lines.is_empty() {
+        let lines: Vec<_> = a.lines.iter().map(|l| trf!("「{}」", "\"{}\"", one_line(&l.text))).collect();
+        out.push(trf!("セリフ：{}", "Dialogue: {}", lines.join(tr!("", " "))));
+    }
+    if let Some(image) = &a.image {
+        let now = image.size.zip(image.dpi).map(|([w, h], dpi)| {
+            trf!("（今は{w}×{h}px、仕上がりで約{dpi}dpi）", " (currently {w} x {h} px, about {dpi} dpi at print size)")
+        });
+        out.push(trf!("画像ファイル：{}{}", "Image file: {}{}", image.path, now.unwrap_or_default()));
+    }
+    let [w, h] = a.size_mm;
+    let way = match a.aspect {
+        v if v > 1.05 => tr!("横長", "landscape"),
+        v if v < 0.95 => tr!("縦長", "portrait"),
+        _ => tr!("ほぼ正方形", "roughly square"),
+    };
+    let ratio = if a.aspect >= 1.0 { format!("{:.2}:1", a.aspect) } else { format!("1:{:.2}", 1.0 / a.aspect) };
+    out.push(trf!(
+        "縦横比：{way}（横:縦 = {ratio}）、仕上がりで{w}×{h}mm",
+        "Aspect ratio: {way} (width:height = {ratio}), {w} x {h} mm in print"
+    ));
+    let ([cw, ch], [mw, mh]) = (a.pixels.color_350dpi, a.pixels.mono_600dpi);
+    out.push(trf!(
+        "必要な大きさ：カラー {cw}×{ch}px（350dpi）、モノクロ線画 {mw}×{mh}px（600dpi）",
+        "Required size: color {cw} x {ch} px (350 dpi), black-and-white line art {mw} x {mh} px (600 dpi)"
+    ));
+    if !a.balloons.is_empty() {
+        let all: Vec<_> = a.balloons.iter().map(|Covered { rect, .. }| area(*rect)).collect();
+        out.push(trf!(
+            "フキダシが重なる所（顔や手を置かない）：{}",
+            "Covered by balloons (keep faces and hands out): {}",
+            all.join(tr!("、", "; "))
+        ));
+    }
+    if let Some(visible) = a.visible {
+        out.push(trf!(
+            "仕上がりで見える範囲：{}。この外は切れて見えません",
+            "Visible after trimming: {}. Anything outside is cut off",
+            span(visible)
+        ));
+    }
+    if !a.shape.is_empty() {
+        let points: Vec<_> = a.shape.iter().map(|[x, y]| format!("({}%, {}%)", percent(*x), percent(*y))).collect();
+        out.push(trf!(
+            "四角でないコマなので、次の点を結んだ形の外は切れて見えません（横, 縦）：{}",
+            "The panel is not rectangular; anything outside this outline is cut off (across, down): {}",
+            points.join(" ")
+        ));
+    }
+    if let Some(fold) = a.fold {
+        out.push(trf!(
+            "横{}%の所が本の綴じ目になるので、顔や手を置かないでください",
+            "The book's spine falls at {}% across; keep faces and hands away from it",
+            percent(fold)
+        ));
+    }
+    if a.cutout {
+        out.push(
+            tr!("このコマには、別に飛び出し画像があります", "This panel also has a separate breakout image").into(),
+        );
+    }
+    out
+}
+
+fn percent(v: f64) -> i64 {
+    (v * 100.0).round() as i64
+}
+
+/// 範囲を、だいたいの場所と%で書く
+fn area([x, y, w, h]: [f64; 4]) -> String {
+    let third = |v: f64| (v * 3.0).floor().clamp(0.0, 2.0) as usize;
+    let names = [
+        [tr!("左上", "top left"), tr!("上", "top"), tr!("右上", "top right")],
+        [tr!("左", "left"), tr!("中央", "center"), tr!("右", "right")],
+        [tr!("左下", "bottom left"), tr!("下", "bottom"), tr!("右下", "bottom right")],
+    ];
+    let name = names[third(y + h / 2.0)][third(x + w / 2.0)];
+    trf!("{name}（{}）", "{name} ({})", span([x, y, w, h]))
+}
+
+fn span([x, y, w, h]: [f64; 4]) -> String {
+    let [l, r, t, b] = [x, x + w, y, y + h].map(percent);
+    trf!("横{l}〜{r}%、縦{t}〜{b}%", "{l}-{r}% across, {t}-{b}% down")
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}

@@ -272,7 +272,7 @@ impl Work {
             let about = tr!("見開き2ページを並べて表示・編集します", "Show and edit two facing pages side by side");
             let both = egui::Button::new((icon(icons::BOOK_OPEN), tr!("見開き", "Spread"))).selected(self.paired);
             pair = ui.add_enabled(known, both).on_hover_text(about).clicked();
-            let any = self.guides != Guides::default() || self.numbered;
+            let any = self.guides != GUIDES || self.numbered;
             let look = egui::Button::new((icon(icons::EYE), tr!("ガイド", "Guides"))).selected(any);
             let stay = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
             let (menu, _) = MenuButton::from_button(look).config(stay).ui(ui, |ui| {
@@ -281,9 +281,10 @@ impl Work {
                 ui.checkbox(&mut self.guides.grid, tr!("グリッド", "Grid")).on_hover_text(tr!("コマ内の相対座標（at）を0.1刻みのグリッドで表示します", "Show relative panel coordinates (at) as a 0.1-step grid"));
                 ui.checkbox(&mut self.guides.safe, tr!("安全領域", "Safe area"))
                     .on_hover_text(tr!("印刷・製本時の安全領域（仕上がりから5mm、のど側10mm内側）を表示します。セリフや重要な絵はこの内側に配置します", "Show the print safe area (5 mm inside trim, 10 mm on the spine side). Keep text and key art inside"));
+                ui.checkbox(&mut self.guides.art, tr!("描く内容（絵待ちのコマ）", "Art descriptions")).on_hover_text(tr!("画像がまだないコマに、コマのIDと描く内容（art）を薄く表示します", "Show the panel ID and art description faintly in panels that have no image yet"));
                 ui.checkbox(&mut self.numbered, tr!("読む順", "Reading order"));
             });
-            menu.on_hover_text(tr!("ID・グリッド・安全領域・読む順を重ねて表示します", "Overlay IDs, grid, safe area, and reading order"));
+            menu.on_hover_text(tr!("ID・グリッド・安全領域・描く内容・読む順を重ねて表示します", "Overlay IDs, grid, safe area, art descriptions, and reading order"));
         });
         if let Some(step) = turn {
             self.turn(ui.ctx(), step);

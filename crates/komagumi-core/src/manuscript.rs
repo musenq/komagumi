@@ -787,6 +787,11 @@ pub struct Panel {
     ))]
     pub image: Option<PathBuf>,
     #[schemars(description = tr!(
+        "このコマに描く内容。絵がまだないときに書く。仕上がりの画像や書き出しには出ない",
+        "What to draw in this panel. Write it before the artwork exists. Never appears in the finished page or exports"
+    ))]
+    pub art: Option<String>,
+    #[schemars(description = tr!(
         "画像のうち、コマの中心に置きたい点（0〜1）",
         "Point in the image to center in the panel (0 to 1)"
     ))]
@@ -820,8 +825,8 @@ pub struct Panel {
     #[serde(default = "yes")]
     pub border: bool,
     #[schemars(description = tr!(
-        "向かいのページのコマID。そのコマの画像を見開きでのどをまたいで連結描画する（片方のページのみに指定）。\n`image`、`focus`、`zoom`、`flip`、`keepout` は画像側のコマに記述する",
-        "ID of a panel on the facing page whose image continues across the spine into this panel (set on one page only).\nPlace `image`, `focus`, `zoom`, `flip`, and `keepout` on the panel that owns the image"
+        "向かいのページのコマID。そのコマの画像を見開きでのどをまたいで連結描画する（片方のページのみに指定）。\n`image`、`art`、`focus`、`zoom`、`flip`、`keepout` は画像側のコマに記述する",
+        "ID of a panel on the facing page whose image continues across the spine into this panel (set on one page only).\nPlace `image`, `art`, `focus`, `zoom`, `flip`, and `keepout` on the panel that owns the image"
     ))]
     pub continues: Option<String>,
     #[schemars(description = tr!(
@@ -862,6 +867,11 @@ impl Cutout {
 }
 
 impl Panel {
+    /// 描く内容が決まっていて、絵がまだないときの、その内容（絵待ち）
+    pub fn waiting(&self) -> Option<&str> {
+        self.art.as_deref().filter(|_| self.image.is_none())
+    }
+
     /// 絵と、飛び出す絵の、見せたい範囲
     pub fn keepouts(&self) -> impl Iterator<Item = &Keepout> {
         self.keepout.iter().chain(self.cutout.iter().flat_map(|c| &c.keepout))
@@ -1773,6 +1783,7 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         }
         let own = [
             ("image", p.image.is_some()),
+            ("art", p.art.is_some()),
             ("focus", p.focus != center()),
             ("zoom", p.zoom != one()),
             ("flip", p.flip),
@@ -1792,6 +1803,16 @@ pub fn parse_page(source: &str, path: &str, book: &Book) -> Result<Page> {
         }
         if p.image.as_ref().is_some_and(|i| i.as_os_str().is_empty()) {
             return Err(invalid(path, trf!("コマ「{}」: image が空です", "Panel \"{}\": image is empty", p.id)));
+        }
+        if p.art.as_ref().is_some_and(|art| art.trim().is_empty()) {
+            return Err(invalid(
+                path,
+                trf!(
+                    "コマ「{}」: art が空です。描く内容を書くか、art を外してください",
+                    "Panel \"{}\": art is empty. Describe what to draw, or remove art",
+                    p.id
+                ),
+            ));
         }
         if let Some(c) = &p.cutout {
             let wrong = |what: &str| {

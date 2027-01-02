@@ -82,6 +82,10 @@ trf!("{name}（{}ページ）", "{name} (page {})", self.selected) // 値を埋�
 | ルビ | ruby (furigana) | |
 | 混植 | mixed fonts | |
 | 縦書き / 横書き | vertical text / horizontal text | |
+| ネーム | storyboard | コマ割りとセリフだけの下書き。`name` とは訳さない |
+| 描く内容 | what to draw, art description | 原稿の `art` と同じ |
+| 絵待ち | awaiting art | `art` はあるが画像がまだないこと |
+| 必要な絵の一覧 | artwork list | `komagumi art` と `get_art_list` |
 | 保護領域 | protected area | 原稿の `keepout` を初出で添える |
 | 安全領域 / 読む順 / ガイド | safe area / reading order / Guides | |
 | 検査 / エラー / 警告 | check / error / warning | |

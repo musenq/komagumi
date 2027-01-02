@@ -143,6 +143,7 @@ fn tools_are_described() {
         "create_page",
         "create_project",
         "export",
+        "get_art_list",
         "get_book",
         "get_format",
         "get_history",
@@ -335,6 +336,43 @@ fn layouts_are_narrowed_and_explain_what_cannot_be_used() {
 }
 
 /// 段階3の合格条件：AIが道具だけを使って、検査エラーを0件にできる
+#[test]
+fn a_storyboard_comes_before_the_artwork() {
+    let mut c = Client::with_project("storyboard");
+    let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\"] }, { height = 1, panels = [\"p2\"] }]\n\
+        [[panel]]\nid = \"p1\"\nart = \"屋上\"\n[[panel]]\nid = \"p2\"\n\
+        [[balloon]]\nid = \"b1\"\npanel = \"p1\"\nat = [0.8, 0.5]\ntext = \"わあ\"\n";
+    let version = c.ok("get_page", json!({ "page": 1 }))["version"].clone();
+    let made = c.ok("replace_page", json!({ "page": 1, "version": version, "source": source }));
+    assert_eq!((&made["panels"][0]["art"], &made["panels"][0]["image"]), (&json!("屋上"), &Value::Null));
+    assert_eq!(made["diagnostics"], json!([]), "組んでいる間は、絵がないことを知らせない");
+    assert_eq!(c.ok("check", json!({}))["warnings"], 0);
+    let printing = c.ok("check", json!({ "print": true }))["pages"][0]["diagnostics"].to_string();
+    assert!(printing.contains("awaiting-art") && printing.contains("p1"), "{printing}");
+
+    // 重ねると絵が変わる
+    for tool in ["render_page", "render_overview"] {
+        let args =
+            |art: bool| if tool == "render_page" { json!({ "page": 1, "art": art }) } else { json!({ "art": art }) };
+        let [plain, marked] = [false, true].map(|art| c.call(tool, args(art)));
+        jpeg_size(&marked);
+        assert_ne!(plain["content"][1]["data"], marked["content"][1]["data"], "{tool}");
+    }
+
+    let list = c.ok("get_art_list", json!({ "pages": [1] }));
+    let arts = list["arts"].as_array().unwrap();
+    assert_eq!(arts.iter().map(|a| a["state"].as_str().unwrap()).collect::<Vec<_>>(), ["waiting", "unwritten"]);
+    assert_eq!((&arts[0]["lines"][0]["text"], arts[0]["balloons"].as_array().unwrap().len()), (&json!("わあ"), 1));
+    assert!(arts[0]["pixels"]["color_350dpi"][0].as_u64().unwrap() > 1000, "{list}");
+
+    let done = c.ok("export", json!({}));
+    assert_eq!((&done["complete"], &done["awaiting_art"]), (&json!(true), &json!([{ "page": 1, "panel": "p1" }])));
+    assert!(done["note"].as_str().unwrap().contains("image"), "{done}");
+    let done = c.ok("export", json!({ "storyboard": true }));
+    assert!(done["file"] == "out/storyboard.pdf" && done["awaiting_art"].is_null(), "{done}");
+    assert!(c.fails("export", json!({ "storyboard": true, "format": "png" })).contains("ネーム"));
+}
+
 #[test]
 fn errors_can_be_fixed_without_touching_files() {
     let mut c = Client::with_project("fix");

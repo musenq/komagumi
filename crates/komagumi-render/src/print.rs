@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use komagumi_core::Scene;
 use komagumi_core::diagnostic::{Diagnostic, Rule};
+use komagumi_core::fit::Fit;
 use komagumi_core::scene::Item;
 
 use crate::{gray, load};
@@ -16,6 +17,12 @@ use crate::{gray, load};
 pub const MIN_DPI: f32 = 350.0;
 /// これだけあれば十分な目安
 const ENOUGH: f32 = 600.0;
+
+/// 印刷するには粗いか。`check` と同じ目安で決める
+pub fn coarse(path: &Path, fit: &Fit) -> bool {
+    let dpi = fit.dpi().round();
+    dpi < komagumi_core::check::MIN_DPI || (dpi < MIN_DPI && is_mono(path))
+}
 
 /// 印刷するときだけの注意を、`scene.diagnostics` に足す。白黒の絵が粗いという注意は、画面で読むための注意と置き換える
 pub fn check(scene: &mut Scene) {

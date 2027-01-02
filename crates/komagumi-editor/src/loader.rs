@@ -531,7 +531,7 @@ fn marks(a: &Arrangement, page: &Page) -> Vec<Mark> {
             target: p.id.clone(),
             rect: p.shape.clip.bounds(),
             text: None,
-            look: hash(&format!("{:?}", (&p.shape.clip, p.border, image, cutout))),
+            look: hash(&format!("{:?}", (&p.shape.clip, p.border, image, cutout, &p.waiting))),
         }
     });
     let balloons = a.balloons.iter().map(|b| {

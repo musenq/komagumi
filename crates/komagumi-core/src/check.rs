@@ -15,7 +15,7 @@ use crate::{Page, Project, balloon, lock};
 /// 裁断のずれを見込み、文字を置かない幅（mm）
 const SAFE: f32 = 3.0;
 /// 印刷で粗く見え始める目安
-const MIN_DPI: f32 = 200.0;
+pub const MIN_DPI: f32 = 200.0;
 /// 読みにくくなる大きさ（級）
 const MIN_SIZE: f32 = 12.0;
 /// `focus` とコマの中心のずれを、見えている範囲に対してどこまで黙って許すか
@@ -92,8 +92,32 @@ pub fn printing(project: &Project, page: &Page, a: &Arrangement) -> Vec<Diagnost
     for b in &a.balloons {
         in_margin(a, b, setup, &mut out);
     }
+    out.extend(page.panels.iter().filter_map(|p| Some(awaiting(&p.id, p.waiting()?))));
     page_count(project, page, &mut out);
     out
+}
+
+/// 絵を入れ忘れたまま仕上げないための知らせ。描く内容を消せば済むとは書かない
+fn awaiting(panel: &str, art: &str) -> Diagnostic {
+    Diagnostic::new(
+        Rule::AwaitingArt,
+        panel,
+        trf!("絵がまだ入っていません（絵待ち：{}）", "No artwork yet (awaiting art: {})", brief(art)),
+        tr!(
+            "art の内容の絵を用意し、image に指定してください。必要な縦横比と画素数は komagumi art（MCPでは get_art_list）で分かります",
+            "Prepare artwork matching art and set it with image. Run komagumi art (get_art_list in MCP) for the required aspect ratio and pixel size"
+        ),
+    )
+}
+
+/// 長い文を、1行の短い文にする
+fn brief(text: &str) -> String {
+    const LONG: usize = 40;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(LONG) {
+        Some((end, _)) => line[..end].trim_end().to_owned() + tr!("…", "..."),
+        None => line,
+    }
 }
 
 fn set(target: &str, key: &str, value: Value) -> Edit {
@@ -116,6 +140,10 @@ fn image<'a>(
     keepouts: &mut Vec<Keepout<'a>>,
     out: &mut Vec<Diagnostic>,
 ) {
+    // 絵がまだなくても、左右のコマの形がそろっているかは分かる
+    if let Some(joint) = placed.joint.as_ref().filter(|j| j.continues && placed.waiting.is_some()) {
+        joint_step(a, placed, joint, out);
+    }
     let Some(fit) = &placed.whole else { return };
     let (id, clip) = (&panel.id, &placed.shape.clip);
     if let Some(joint) = placed.joint.as_ref().filter(|j| j.continues) {

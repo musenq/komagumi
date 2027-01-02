@@ -4,12 +4,13 @@ use komagumi_core::{tr, trf};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use komagumi_core::compose::Guides;
 use komagumi_core::diagnostic::Rule;
 use komagumi_core::edit::version;
 use komagumi_core::font::Fonts;
 use komagumi_core::history::{self, Target};
 use komagumi_core::manuscript::{Direction, Edge, Language, PageNumber, PageSetup};
-use komagumi_core::press::{Press, compose_for};
+use komagumi_core::press::{Press, compose_with};
 use komagumi_core::spread::binding;
 use komagumi_core::{Diagnostic, Project, arrange, lock};
 
@@ -121,18 +122,21 @@ pub struct Export {
     pub press: Press,
     /// 画像の色
     pub tone: Tone,
+    /// ネーム。絵がまだないコマに描く内容を重ねた、確認用のPDF
+    pub storyboard: bool,
     /// 提出先に合わせたとき
     pub target: Option<Recipient>,
     /// 書き出し先のフォルダ
     pub folder: PathBuf,
-    /// PDFか電子書籍のファイル。省略すると、フォルダの中の book.pdf か book.epub
+    /// PDFか電子書籍のファイル。省略すると、フォルダの中の book.pdf か book.epub。ネームなら storyboard.pdf
     pub file: Option<PathBuf>,
 }
 
 impl Export {
     /// 印刷用のものを何も付けない
     pub fn new(kind: Kind, folder: PathBuf) -> Self {
-        Self { kind, bleed: false, press: Press::default(), tone: Tone::Full, target: None, folder, file: None }
+        let (press, tone) = (Press::default(), Tone::Full);
+        Self { kind, bleed: false, press, tone, storyboard: false, target: None, folder, file: None }
     }
 
     /// 提出先に合わせる。画面で見るための画像を置き換えないよう、`out` の中のフォルダに分ける
@@ -163,6 +167,13 @@ impl Export {
             _ => None,
         };
         let marked = self.press.marks || self.press.numbers;
+        let pdf = matches!(self.kind, Kind::Pdf { .. });
+        if self.storyboard && (!pdf || self.bleed || marked || self.target.is_some()) {
+            return Some(tr!(
+                "ネームは確認用のPDFです。ほかの形式や、提出先・塗り足し・トンボ・隠しノンブルとは一緒に指定できません",
+                "A storyboard is a PDF for review. It cannot be combined with other formats, a recipient preset, bleed area, crop marks, or hidden page numbers"
+            ));
+        }
         if matches!(self.kind, Kind::Epub { .. }) && (self.bleed || marked) {
             return Some(tr!(
                 "塗り足し・トンボ・隠しノンブルは印刷用オプションのため、電子書籍（EPUB）では指定できません。外して書き出してください",
@@ -210,6 +221,12 @@ impl Exported {
     }
 }
 
+/// 絵がまだないコマ（ページとID）
+pub fn awaiting(pages: &[ExportedPage]) -> Vec<(u32, &str)> {
+    let found = pages.iter().flat_map(|p| p.diagnostics.iter().map(move |d| (p.page, d)));
+    found.filter(|(_, d)| d.rule == Rule::AwaitingArt).map(|(page, d)| (page, d.target.as_str())).collect()
+}
+
 /// 画像が欠けたまま書き出していないか
 pub fn complete(diagnostics: &[Diagnostic]) -> bool {
     !diagnostics.iter().any(|d| d.rule == Rule::ImageUnreadable)
@@ -255,7 +272,11 @@ pub fn files(setup: &PageSetup, export: &Export, pages: &[u32]) -> Vec<PathBuf> 
     let numbers = setup.page_number.as_ref().and_then(PageNumber::setup).unwrap_or_default();
     let name = |page: u32| if export.press.numbers { numbers.of(page) } else { page };
     match export.kind {
-        Kind::Pdf { .. } => vec![export.file.clone().unwrap_or_else(|| export.folder.join("book.pdf"))],
+        Kind::Pdf { .. } => {
+            // 仕上がりのPDFを、確認用のもので上書きしない
+            let name = if export.storyboard { "storyboard.pdf" } else { "book.pdf" };
+            vec![export.file.clone().unwrap_or_else(|| export.folder.join(name))]
+        }
         Kind::Epub { .. } => vec![export.file.clone().unwrap_or_else(|| export.folder.join("book.epub"))],
         Kind::Pages { format, .. } => {
             pages.iter().map(|n| export.folder.join(format!("{:03}.{}", name(*n), format.extension()))).collect()
@@ -330,8 +351,12 @@ pub fn export(
     for (i, &page) in pages.iter().enumerate() {
         let source = project.page_source(page)?;
         let written = project.parse_page(page, &source)?;
-        let mut scene = compose_for(project, &written, export.press)?;
-        fonts.add(&scene.fonts);
+        let guides = Guides { art: export.storyboard, ..Guides::default() };
+        let mut scene = compose_with(project, &written, export.press, guides)?;
+        // ネームは確認用なので、使うフォントを記録しない
+        if !export.storyboard {
+            fonts.add(&scene.fonts);
+        }
         let mut printing = export.bleed || export.press.marks;
         if let Some(pdf) = &mut pdf {
             pdf.add_page(&scene)?;
@@ -350,6 +375,12 @@ pub fn export(
                 // KDPのページ数の決まりは、1冊全体のこととして知らせる
                 scene.diagnostics.retain(|d| d.rule != Rule::PageCount);
             }
+        } else {
+            // 絵の入れ忘れは、印刷しないときも知らせる
+            scene.diagnostics.extend(scene.for_print.extract_if(.., |d| d.rule == Rule::AwaitingArt));
+        }
+        if export.storyboard {
+            scene.diagnostics.retain(|d| d.rule != Rule::AwaitingArt);
         }
         done.push(ExportedPage { page, version: version(&source), diagnostics: scene.diagnostics });
         if !step(i + 1) {

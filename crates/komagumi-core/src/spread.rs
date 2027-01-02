@@ -168,8 +168,10 @@ fn follow(project: &Project, page: &Page, p: &Panel, other: Option<&Page>) -> Re
         ));
     };
     let source = other.panels.iter().find(|o| o.id == id);
-    let Some(source) = source.filter(|s| s.image.is_some()) else {
-        let drawn: Vec<_> = other.panels.iter().filter(|o| o.image.is_some()).map(|o| o.id.as_str()).collect();
+    // 絵がまだなくても、描く内容が決まっていれば、1枚の絵としてつなぐ
+    let ready = |s: &Panel| s.image.is_some() || s.art.is_some();
+    let Some(source) = source.filter(|s| ready(s)) else {
+        let drawn: Vec<_> = other.panels.iter().filter(|o| ready(o)).map(|o| o.id.as_str()).collect();
         let what = if source.is_some() {
             tr!("に画像が設定されていません", "has no image")
         } else {
@@ -240,6 +242,16 @@ impl Joint {
         let [ol, ot, or, ob] = self.clip.bounds();
         let [l, t, r, b] = [l.min(ol), t.min(ot), r.max(or), b.max(ob)];
         Polygon(vec![[l, t], [r, t], [r, b], [l, b]])
+    }
+
+    /// 2つのコマを合わせた形。谷間で食い違う所は、埋めて考える
+    pub(crate) fn outline(&self, own: &Polygon, [width, height]: Point) -> Polygon {
+        let fold = self.fold(width);
+        let line = [[fold, 0.0], [fold, height]];
+        let line = if self.edge == Edge::Right { line } else { [line[1], line[0]] };
+        // 谷間の外へ延ばした所を除く
+        let own = own.cut(line, 0.0);
+        Polygon(layout::hull(&own.0.into_iter().chain(self.clip.0.iter().copied()).collect::<Vec<_>>()))
     }
 
     /// 範囲 [左, 上, 右, 下] が、2つのコマを合わせた所からはみ出していないか

@@ -166,7 +166,7 @@ pub fn beyond(line: Line, p: Point) -> f32 {
 }
 
 /// 点を全部囲む、へこみのない形。時計回り
-fn hull(points: &[Point]) -> Vec<Point> {
+pub(crate) fn hull(points: &[Point]) -> Vec<Point> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     let half = |points: &mut dyn Iterator<Item = Point>| {

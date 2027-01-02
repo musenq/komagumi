@@ -26,7 +26,8 @@ impl Sheet {
 
     /// コマの絵を、向かいのページへ続けられる所にあるか
     pub fn can_join(&self, panel: &str) -> bool {
-        self.panel(panel).is_some_and(|p| p.fit.is_some() && p.joint.is_none() && self.beside_fold(p))
+        let drawn = |p: &PanelSpot| p.fit.is_some() || p.waiting;
+        self.panel(panel).is_some_and(|p| drawn(p) && p.joint.is_none() && self.beside_fold(p))
     }
 
     /// とじる側の端にある、段のコマか
@@ -76,6 +77,7 @@ impl Sheet {
             [
                 ("continues", json!(panel)),
                 ("image", Value::Null),
+                ("art", Value::Null),
                 ("focus", Value::Null),
                 ("zoom", Value::Null),
                 ("flip", Value::Null),

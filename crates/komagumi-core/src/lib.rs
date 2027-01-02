@@ -7,6 +7,7 @@ pub mod locale;
 
 pub mod activity;
 pub mod adjust;
+pub mod art;
 pub mod balloon;
 pub mod check;
 pub mod compose;

@@ -351,6 +351,28 @@ After reviewing the output, ask for targeted adjustments:
 
 To preview the result, run `komagumi render` and open the images in `out/`, or view the pages live in the GUI editor.
 
+### Start before you have the artwork
+
+If you prepare the artwork first, its shape mostly decides the layout. Start with a storyboard (a draft with only the layout and dialogue) so you can pick layouts that fit the scene and make the artwork to match.
+
+1. **Ask for a storyboard**: describe only the story.
+
+   > I don't have any artwork yet. Make a 2-page storyboard: a girl is about to eat melon bread on the school roof when it starts to rain, and a friend holds out an umbrella.
+
+   The AI describes what to draw in each panel's `art`, lays out the panels and dialogue, and shows you the result. To write it yourself, add `art = "Rooftop. A girl laughing, waist up"` to a panel and leave out `image`
+
+2. **Review and adjust**: in the editor, panels without an image show their description faintly. Select a panel to edit its description in the right panel. To share it with others, run `komagumi export --storyboard` to make a PDF (`out/storyboard.pdf`)
+
+3. **List the artwork you need**: ask the AI to "list the artwork we need", or run the command below. For each panel, it lists the description, aspect ratio, pixel size, and areas covered by balloons, ready to hand to an artist
+
+   ```sh
+   komagumi art -o out/art.md
+   ```
+
+4. **Add the artwork and finish**: put the files in `assets/`, then either ask the AI to assign them or place them yourself in the editor. Run the checks afterward and adjust balloons around faces
+
+Descriptions never appear in finished images or PDFs. `komagumi check --print` and exports warn about panels that still have no artwork. Breakout images (`cutout`) are not included in the list, so prepare them separately if you need them.
+
 ### Good to know
 
 - **Every edit is reversible**: ask the AI to "undo the last change", or run `komagumi undo` (see [chapter 6](#6-undo-edits))
@@ -437,6 +459,7 @@ Japanese scripts are supported as well (using headings like `1ページ` and `1�
 | Clip a balloon to its panel | Toggle between "Cross border" and "Clip to panel" in the right panel or right-click menu |
 | Connect balloons | Select the second balloon in reading order and choose the first under "Connected to" in the right panel |
 | Set horizontal text or rotation | Use "Horizontal text" and "Rotation" in the right panel (rotation applies when the shape is "Text only") |
+| Describe what to draw in a panel without artwork | Select the panel and fill in "What to draw" in the right panel (shown faintly in panels without an image; toggle it with "Guides" → "Art descriptions") |
 | Pan and zoom an image inside a panel | Select the panel and drag the image to reposition it; use the "Zoom" slider in the right panel to scale |
 | Adjust panel border position, slant, or gutter | Drag any border to reposition it. Click a border to select it, then adjust slant and gutter using the right-panel sliders or endpoint handles |
 | Swap contents of two adjacent panels | Select a panel and click a direction arrow under "Swap with a neighbor" in the right panel (swaps both images and balloons) |
@@ -451,7 +474,7 @@ Japanese scripts are supported as well (using headings like `1ページ` and `1�
 | Edit raw manuscript TOML | Click "Edit source (TOML)..." in page settings (syntax errors are reported and blocked from saving) |
 | Export PDF, EPUB, images, or PSDs | Click "Export..." at the top right of the toolbar, then choose preset or format, page range (e.g., `1-3, 5`), and resolution |
 | View all pages as spreads | Click the four-square icon at the top left (click "Save as image" to write `out/overview.png`) |
-| Toggle IDs, grid, safe area, or reading order guides | Use the "Guides" menu above the canvas (guides never appear in exported files) |
+| Toggle IDs, grid, safe area, art description, or reading order guides | Use the "Guides" menu above the canvas (guides never appear in exported files) |
 | Zoom and fit to view | Hold `Ctrl` (`Command` on macOS) and scroll, or use the toolbar zoom buttons. Double-click the canvas to fit the whole page |
 | Edit facing pages side by side | Toggle "Spread" above the canvas (the page outlined in blue is active; click the opposite page to switch) |
 | Resize side panels | Drag the divider along the page list or the right panel |
@@ -509,6 +532,7 @@ komagumi check
 | Print (black and white) | `komagumi export --for print-mono` | 600 dpi grayscale PSD files in `out/print-mono/` |
 | Print (color) | `komagumi export --for print-color` | 350 dpi PSD files in `out/print-color/` |
 | Amazon KDP paperback | `komagumi export --for kdp` | `out/kdp/book.pdf` |
+| Storyboard PDF for review | `komagumi export --storyboard` | `out/storyboard.pdf` (shows art descriptions in panels that have no image yet) |
 | Finishing in paint apps | `komagumi render --format psd --bleed` | 350 dpi layered PSD files (`out/001.psd`, etc.) |
 
 "Export..." in the GUI editor produces the exact same outputs.
@@ -596,6 +620,7 @@ Common keys used in page manuscripts (`pages/001.toml`, etc.):
 
 | Action | Manuscript syntax |
 | --- | --- |
+| Describe the artwork before you have it | `art = "Rooftop. A girl laughing"` on the panel (run `komagumi art` to list the artwork you need) |
 | Adjust image framing inside a panel | `focus = [0.4, 0.3]` on the panel (increase `zoom` if it hits the image edge) |
 | Zoom in on an image | `zoom = 1.3` on the panel |
 | Mirror an image horizontally | `flip = true` on the panel |

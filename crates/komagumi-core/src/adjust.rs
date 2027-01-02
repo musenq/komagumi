@@ -105,6 +105,8 @@ struct PanelSpot {
     keepout: Vec<[f32; 4]>,
     /// 絵のつながっている、向かいのページのコマ
     joint: Option<Joint>,
+    /// 絵がまだなく、描く内容だけが書いてある
+    waiting: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +159,7 @@ impl Sheet {
             bleed: written(&p.id).map(|p| p.bleed.clone()).unwrap_or_default(),
             keepout: p.keepout.iter().map(|k| k.1).collect(),
             joint: p.joint.clone(),
+            waiting: p.waiting.is_some(),
         });
         let balloons = a.balloons.iter().enumerate().map(|(i, b)| BalloonSpot {
             id: b.id.clone(),
@@ -672,6 +675,7 @@ text = "やあ"
             zoom,
             bleed: vec![],
             joint: None,
+            waiting: false,
             keepout: vec![],
         }];
         Sheet { panels, balloons: vec![], borders: vec![], ..placed(SOURCE).1 }
