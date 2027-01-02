@@ -1,6 +1,6 @@
 //! 必要な絵の一覧を、作画担当にそのまま渡せるMarkdownにする。
 
-use komagumi_core::art::{Art, Arts, Covered, State};
+use komagumi_core::art::{Art, Arts, Covered, NoteKind, Picture, State, ratio};
 use komagumi_core::{tr, trf};
 
 /// 一覧に出す順。用意が要るものを先にする
@@ -20,6 +20,21 @@ pub fn markdown(title: &str, arts: &Arts) -> String {
     } else {
         counts.join(tr!("、", ", "))
     });
+    let noted = |kind| arts.arts.iter().filter(|a| a.notes.iter().any(|n| n.kind == kind)).count();
+    let noted: Vec<_> = [
+        (NoteKind::ShapeMismatch, tr!("縦横比がコマと大きく違う絵", "Aspect ratio far from the panel's")),
+        (NoteKind::BelowColorDpi, tr!("カラー印刷の目安350dpiに足りない絵", "Below 350 dpi for color printing")),
+    ]
+    .into_iter()
+    .filter(|(kind, _)| noted(*kind) > 0)
+    .map(|(kind, name)| trf!("{name}{}枚", "{name}: {}", noted(kind)))
+    .collect();
+    if !noted.is_empty() {
+        out.extend([
+            String::new(),
+            trf!("確かめたほうがよい絵：{}", "Worth checking: {}", noted.join(tr!("、", ", "))),
+        ]);
+    }
     let todo = |a: &&Art| TODO.contains(&a.state);
     if arts.arts.iter().any(|a| todo(&a)) {
         out.extend([
@@ -54,10 +69,14 @@ pub fn markdown(title: &str, arts: &Arts) -> String {
                 String::new(),
             ]);
         }
-        out.extend(all.iter().map(|a| match &a.image {
-            Some(image) => trf!("- {}：{}", "- {}: {}", place(a), image.path),
-            None => format!("- {}", place(a)),
-        }));
+        for a in all {
+            let Some(image) = &a.image else {
+                out.push(format!("- {}", place(a)));
+                continue;
+            };
+            out.push(trf!("- {}：{}", "- {}: {}", place(a), file(image)));
+            out.extend(shown(image).into_iter().chain(notes(a)).map(|line| format!("  - {line}")));
+        }
     }
     if !arts.problems.is_empty() {
         out.extend([String::new(), tr!("## 一覧にできなかった所", "## Could not be listed").into(), String::new()]);
@@ -100,10 +119,9 @@ fn details(a: &Art) -> Vec<String> {
         out.push(trf!("セリフ：{}", "Dialogue: {}", lines.join(tr!("", " "))));
     }
     if let Some(image) = &a.image {
-        let now = image.size.zip(image.dpi).map(|([w, h], dpi)| {
-            trf!("（今は{w}×{h}px、仕上がりで約{dpi}dpi）", " (currently {w} x {h} px, about {dpi} dpi at print size)")
-        });
-        out.push(trf!("画像ファイル：{}{}", "Image file: {}{}", image.path, now.unwrap_or_default()));
+        out.push(trf!("画像ファイル：{}", "Image file: {}", file(image)));
+        out.extend(shown(image));
+        out.extend(notes(a));
     }
     let [w, h] = a.size_mm;
     let way = match a.aspect {
@@ -111,7 +129,7 @@ fn details(a: &Art) -> Vec<String> {
         v if v < 0.95 => tr!("縦長", "portrait"),
         _ => tr!("ほぼ正方形", "roughly square"),
     };
-    let ratio = if a.aspect >= 1.0 { format!("{:.2}:1", a.aspect) } else { format!("1:{:.2}", 1.0 / a.aspect) };
+    let ratio = ratio(a.aspect as f32);
     out.push(trf!(
         "縦横比：{way}（横:縦 = {ratio}）、仕上がりで{w}×{h}mm",
         "Aspect ratio: {way} (width:height = {ratio}), {w} x {h} mm in print"
@@ -157,6 +175,28 @@ fn details(a: &Art) -> Vec<String> {
         );
     }
     out
+}
+
+/// 画像のファイルと、読めれば今の大きさ
+fn file(image: &Picture) -> String {
+    let now = image.size.zip(image.dpi).zip(image.aspect).map(|(([w, h], dpi), aspect)| {
+        let ratio = ratio(aspect as f32);
+        trf!(
+            "（今は{w}×{h}px、横:縦 = {ratio}、仕上がりで約{dpi}dpi）",
+            " (currently {w} x {h} px, width:height = {ratio}, about {dpi} dpi at print size)"
+        )
+    });
+    image.path.clone() + &now.unwrap_or_default()
+}
+
+/// 今の絵の見えている範囲。ほとんど切れていなければ書かない
+fn shown(image: &Picture) -> Option<String> {
+    let part = image.shown.filter(|[_, _, w, h]| w.min(*h) < 0.95)?;
+    Some(trf!("今の絵で見えている範囲：{}", "Part of the current picture shown: {}", span(part)))
+}
+
+fn notes(a: &Art) -> impl Iterator<Item = String> {
+    a.notes.iter().map(|n| trf!("要確認：{}。{}", "Check: {}. {}", n.message, n.hint))
 }
 
 fn percent(v: f64) -> i64 {

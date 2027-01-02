@@ -71,6 +71,11 @@ impl Fit {
         [0, 1].map(|i| self.corner[i] - self.start[i] * self.scale)
     }
 
+    /// コマと画像の形の違いだけで、画像の幅と高さがどれだけ残るか（割合）。`zoom` で寄った分は数えない
+    pub fn kept(&self, zoom: f32) -> Point {
+        [0, 1].map(|i| (self.view[i] * zoom / self.image[i]).min(1.0))
+    }
+
     pub fn dpi(&self) -> f32 {
         25.4 / self.scale
     }

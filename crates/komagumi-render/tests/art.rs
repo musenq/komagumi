@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use komagumi_core::art::{Art, Arts, State, arts};
+use komagumi_core::art::{Art, Arts, NoteKind, State, arts};
 use komagumi_core::compose::{Guides, scene};
 use komagumi_core::diagnostic::{Diagnostic, Rule};
 use komagumi_core::edit::{Request, apply, apply_request, version};
@@ -272,6 +272,93 @@ fn every_state_is_told_apart() {
     assert!(list.arts.iter().all(|a| a.shape.is_empty() && a.visible.is_none()), "{list:#?}");
     // 読めないページは、ほかのページの一覧を止めない
     assert_eq!(list.problems.iter().map(|p| p.page).collect::<Vec<_>>(), [2]);
+}
+
+#[test]
+fn pictures_that_miss_the_conditions_are_noted() {
+    let page = |panel: &str| {
+        format!(
+            "schema = 1\n[layout]\nrows = [{{ height = 1, panels = [\"p\", \"q\"] }}]\n[[panel]]\nid = \"p\"\nimage = \"a.png\"\n{panel}[[panel]]\nid = \"q\"\n"
+        )
+    };
+    let work = work("notes", &[&page("")]);
+    let color = |[w, h]: [u32; 2]| {
+        image::RgbImage::from_fn(w, h, |x, _| image::Rgb([200, (x % 200) as u8, 40]))
+            .save(work.0.join("a.png"))
+            .unwrap();
+    };
+    let state = |panel: &str| {
+        std::fs::write(work.project().page_path(1), page(panel)).unwrap();
+        let a = find(&work.list(&[1]), "p").clone();
+        let kinds: Vec<_> = a.notes.iter().map(|n| n.kind).collect();
+        (a, kinds)
+    };
+    color([100, 100]);
+    let [w, h] = state("").0.pixels.color_350dpi;
+
+    // 横に広い絵は、縦長のコマに幅の一部しか入らない。エラーにはせず、`check` にも出さない
+    color([h * 2, h]);
+    let (wide, kinds) = state("");
+    let kept = f64::from(w) / f64::from(h * 2);
+    assert_eq!((wide.state, kinds), (State::Ready, vec![NoteKind::ShapeMismatch]));
+    let image = wide.image.as_ref().unwrap();
+    let [x, y, width, height] = image.shown.unwrap();
+    assert!((width - kept).abs() < 0.01 && height > 0.99 && y < 0.01, "{image:?}");
+    assert!((x + width / 2.0 - 0.5).abs() < 0.01 && image.aspect == Some(2.0), "{image:?}");
+    let note = &wide.notes[0];
+    assert!(note.message.contains(&format!("幅の約{:.0}%", kept * 100.0)) && note.hint.contains("focus"), "{note:?}");
+    assert_eq!(work.check(1, false), vec![]);
+    // `focus` で選んだ所と、反転の向きは、元の絵で測る
+    for flip in ["", "flip = true\n"] {
+        let shown = state(&format!("focus = [0.3, 0.5]\n{flip}")).0.image.unwrap().shown.unwrap();
+        assert!((shown[0] + shown[2] / 2.0 - 0.3).abs() < 0.01, "{shown:?}");
+    }
+    // 縦に長すぎる絵は、高さで知らせる
+    color([w, h * 3]);
+    assert!(state("").0.notes[0].message.contains("高さの約33%"));
+
+    // 寄っただけの絵は、ずれていない。見えている範囲は狭くなる
+    color([w * 3, h * 3]);
+    let (close, kinds) = state("zoom = 3.0\n");
+    assert_eq!((close.state, kinds), (State::Ready, vec![]));
+    assert!((close.image.unwrap().shown.unwrap()[2] - 1.0 / 3.0).abs() < 0.01);
+    // 半分より多く残る切り方には、何も言わない
+    color([w * 9 / 5, h]);
+    assert_eq!(state("").1, vec![]);
+
+    // カラーは、200dpi以上なら `check` は通るが、350dpiに足りないことを知らせる
+    color([w * 4 / 5, h * 4 / 5]);
+    let (rough, kinds) = state("");
+    assert_eq!((rough.state, kinds), (State::Ready, vec![NoteKind::BelowColorDpi]));
+    assert!(rough.notes[0].message.contains("約280dpi"), "{rough:#?}");
+    assert!(rough.notes[0].hint.contains(&format!("幅{w}px以上、高さ{h}px以上")), "{rough:#?}");
+    assert!(!rough.notes[0].hint.contains("zoom"), "{rough:#?}");
+    assert_eq!(work.check(1, false), vec![]);
+    // 解像度不足と、モノクロの線画は、状態で分かるので重ねない
+    color([w * 2 / 5, h * 2 / 5]);
+    assert_eq!((state("").0.state, state("").1), (State::LowResolution, vec![]));
+    work.draw("a.png", [w * 4 / 5, h * 4 / 5]);
+    assert_eq!((state("").0.state, state("").1), (State::LowResolution, vec![]));
+    // 寄ったせいなら、下げる手もある。両方に当てはまれば、両方を出す
+    color([h * 2, h]);
+    let (both, kinds) = state("zoom = 1.5\n");
+    assert_eq!(kinds, [NoteKind::ShapeMismatch, NoteKind::BelowColorDpi]);
+    assert!(both.notes[1].hint.contains("zoom") && both.notes[0].message.contains(&format!("{:.0}%", kept * 100.0)));
+}
+
+#[test]
+fn a_picture_across_a_spread_is_measured_as_one() {
+    let work = work("wide", &["schema = 1\n", RIGHT, LEFT]);
+    let [w, h] = find(&work.list(&[2]), "a").pixels.color_350dpi;
+    work.set(2, json!([{ "op": "set", "target": "a", "image": "a.png" }]));
+    // 2ページ分の幅に合う絵は、片方のコマに対しては広くても、ずれていない
+    work.draw("a.png", [w, h]);
+    let list = work.list(&[3]);
+    let a = find(&list, "a");
+    assert!(a.notes.is_empty() && a.image.as_ref().unwrap().shown.unwrap()[2] > 0.95, "{a:#?}");
+    // 1ページ分の形の絵では、高さが足りない
+    work.draw("a.png", [w, w]);
+    assert_eq!(find(&work.list(&[2]), "a").notes[0].kind, NoteKind::ShapeMismatch);
 }
 
 #[test]

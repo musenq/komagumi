@@ -1873,6 +1873,7 @@ dependencies = [
  "anyhow",
  "base64",
  "clap",
+ "image",
  "komagumi-core",
  "komagumi-render",
  "rmcp",

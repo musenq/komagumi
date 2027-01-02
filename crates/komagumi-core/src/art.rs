@@ -18,6 +18,8 @@ pub const COLOR_DPI: f32 = 350.0;
 pub const MONO_DPI: f32 = 600.0;
 /// これより小さければ、切れていないとみなす（画像に対する割合）
 const WHOLE: f32 = 0.005;
+/// 形の違いで、絵の幅か高さがこれより残らなければ知らせる。完成した作品でも半分近く切ることは珍しくない
+const KEPT: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -62,6 +64,9 @@ pub struct Art {
     /// 原稿に書いてある画像
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<Picture>,
+    /// 今の画像について、確かめたほうがよいこと。わざとならそのままでよいので、`state` は変えない
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
     /// コマの中のセリフ。読む順
     pub lines: Vec<Line>,
     /// 絵が覆う大きさ [幅, 高さ]（mm）。断ち切りの塗り足しも入る
@@ -99,6 +104,30 @@ pub struct Picture {
     pub size: Option<[u32; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dpi: Option<f64>,
+    /// 今の画像の幅÷高さ
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<f64>,
+    /// 今の画像のうち、コマを囲む四角の中に見えている範囲 [左, 上, 幅, 高さ]。`zoom` も入る
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<[f64; 4]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoteKind {
+    /// 縦横比がコマと大きく違い、広い範囲が切れる
+    ShapeMismatch,
+    /// `check` の下限は満たすが、カラー印刷の目安に足りない
+    #[serde(rename = "below-350dpi")]
+    BelowColorDpi,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Note {
+    pub kind: NoteKind,
+    pub message: String,
+    /// 直し方
+    pub hint: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -248,7 +277,8 @@ fn one(
     if let Some(joint) = joint {
         if joint.fold(a.size[0]) > 0.0 { right *= 2.0 } else { left = -right }
     }
-    let visible = fit.rect_to_image([l.max(left), t.max(0.0), r.min(right), b.min(a.size[1])]);
+    let on_page = [l.max(left), t.max(0.0), r.min(right), b.min(a.size[1])];
+    let visible = fit.rect_to_image(on_page);
     let cut = [visible[0], visible[1], 1.0 - visible[2], 1.0 - visible[3]].iter().any(|v| *v > WHOLE);
     let on_image = |p: &[f32; 2]| fit.to_image(*p).map(|v| round(v, 3));
     let outline = joint.map_or_else(|| clip.clone(), |j| j.outline(clip, a.size));
@@ -258,6 +288,8 @@ fn one(
         path: path.to_string_lossy().replace('\\', "/"),
         size: placed.whole.map(|f| f.image.map(|v| v as u32)),
         dpi: placed.whole.map(|f| round(f.dpi(), 0)),
+        aspect: placed.whole.map(|f| round(f.image[0] / f.image[1], 3)),
+        shown: placed.whole.map(|f| f.rect_to_image(on_page).map(|v| round(v, 3))),
     });
     let state = match (&placed.image, &panel.image, &panel.art) {
         (Some((path, now)), ..) if coarse(path, now) => State::LowResolution,
@@ -266,6 +298,13 @@ fn one(
         (None, None, Some(_)) => State::Waiting,
         (None, None, None) => State::Unwritten,
     };
+    let aspect = (r - l) / (b - t);
+    let notes = placed.whole.iter().flat_map(|now| {
+        [
+            shape_note(now, panel.zoom, aspect),
+            (state == State::Ready).then(|| dpi_note(now, panel.zoom, pixels(COLOR_DPI))).flatten(),
+        ]
+    });
     Art {
         page: here.page.number,
         panel: panel.id.clone(),
@@ -273,9 +312,10 @@ fn one(
         state,
         art: panel.art.as_ref().map(|t| t.trim().to_owned()),
         image,
+        notes: notes.flatten().collect(),
         lines,
         size_mm: [r - l, b - t].map(|v| round(v, 1)),
-        aspect: round((r - l) / (b - t), 3),
+        aspect: round(aspect, 3),
         pixels: Pixels { color_350dpi: pixels(COLOR_DPI), mono_600dpi: pixels(MONO_DPI) },
         balloons,
         visible: cut.then(|| visible.map(|v| round(v, 3))),
@@ -283,6 +323,50 @@ fn one(
         fold: joint.map(|j| round(fit.to_image([j.fold(a.size[0]), t])[0], 3)),
         cutout: panel.cutout.is_some(),
     }
+}
+
+/// 今の画像の形が、コマの形（`aspect`）と大きく違うか
+fn shape_note(now: &Fit, zoom: f32, aspect: f32) -> Option<Note> {
+    let [w, h] = now.kept(zoom);
+    if w.min(h) >= KEPT {
+        return None;
+    }
+    let side = if w < h { tr!("幅", "width") } else { tr!("高さ", "height") };
+    let (kept, have, need) = (w.min(h) * 100.0, ratio(now.image[0] / now.image[1]), ratio(aspect));
+    Some(Note {
+        kind: NoteKind::ShapeMismatch,
+        message: trf!(
+            "絵とコマの縦横比が大きく違い、絵の{side}の約{kept:.0}%しかコマに入りません（横:縦は今の絵が{have}、必要なのは{need}）",
+            "The picture's aspect ratio is far from the panel's, so only about {kept:.0}% of its {side} fits (width:height is {have}; {need} is needed)"
+        ),
+        hint: tr!(
+            "意図したとおりなら、そのままで構いません。違うなら、focus で見せる所を選ぶか、コマの形を絵に近づけるか、必要な縦横比で絵を用意し直してください",
+            "Leave it if this is intentional. Otherwise, choose what to show with focus, reshape the panel to suit the picture, or remake the picture at the needed aspect ratio"
+        )
+        .into(),
+    })
+}
+
+/// カラーの絵が、印刷の目安に届かないか。`needed` は、届くのに要る寸法（px）
+fn dpi_note(now: &Fit, zoom: f32, [w, h]: [u32; 2]) -> Option<Note> {
+    let dpi = now.dpi().round();
+    let closer = if zoom > 1.0 { tr!("zoom を下げるか、", "lower zoom, ") } else { "" };
+    (dpi < COLOR_DPI).then(|| Note {
+        kind: NoteKind::BelowColorDpi,
+        message: trf!(
+            "カラー印刷の目安{COLOR_DPI:.0}dpiに足りません（仕上がりで約{dpi:.0}dpi）",
+            "Below the {COLOR_DPI:.0} dpi recommended for color printing (about {dpi:.0} dpi at print size)"
+        ),
+        hint: trf!(
+            "印刷するなら、{closer}コマを小さくするか、幅{w}px以上、高さ{h}px以上の絵に差し替えてください",
+            "For print, {closer}shrink the panel, or use a picture at least {w} px wide and {h} px high"
+        ),
+    })
+}
+
+/// 縦横比を `1.50:1` や `1:1.50` の形で書く
+pub fn ratio(aspect: f32) -> String {
+    if aspect >= 1.0 { format!("{aspect:.2}:1") } else { format!("1:{:.2}", 1.0 / aspect) }
 }
 
 /// `clip` に重なるフキダシと、その範囲。横に `by` ずらす。ほかのコマや、ページに直接置いたものも入る

@@ -206,6 +206,22 @@ fn the_art_list_can_be_handed_to_an_artist() {
     let english = String::from_utf8(work.run_in("en", &["art"]).stdout).unwrap();
     assert!(english.starts_with("# Artwork list") && english.contains("Awaiting art"), "{english}");
 
+    // 合わない絵は、そろっていても、今の大きさと直し方が分かる
+    let fitting = read(&work.page());
+    let wide = image::RgbImage::from_fn(2400, 1200, |x, _| image::Rgb([200, (x % 200) as u8, 40]));
+    wide.save(work.0.join("assets/wide.png")).unwrap();
+    let narrow = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"p1\", \"p2\"] }, { height = 1, panels = [\"p3\"] }]\n\
+                  [[panel]]\nid = \"p1\"\nimage = \"assets/wide.png\"\n[[panel]]\nid = \"p2\"\n[[panel]]\nid = \"p3\"\n";
+    std::fs::write(work.page(), narrow).unwrap();
+    let text = String::from_utf8(work.run(&["art"]).stdout).unwrap();
+    let ready = text.split("## そろっている絵").nth(1).unwrap();
+    for part in ["2400×1200px、横:縦 = 2.00:1", "今の絵で見えている範囲", "350dpiに足りません", "focus"]
+    {
+        assert!(ready.contains(part), "{part}: {text}");
+    }
+    assert!(text.contains("確かめたほうがよい絵："), "{text}");
+    std::fs::write(work.page(), fitting).unwrap();
+
     // 絵待ちがあっても書き出せ、確認用のものは仕上がりと別のファイルになる
     let done = work.run(&["export"]);
     assert!(done.status.success() && String::from_utf8_lossy(&done.stderr).contains("1ページ p1 [awaiting-art]"));

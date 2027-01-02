@@ -627,6 +627,7 @@ Start with a storyboard: a draft with only the layout and dialogue. Choose layou
 3. Show the images to the user and wait for approval. Do not prepare artwork or start finishing before then
 4. Run `komagumi art` (`get_art_list` in MCP) to list the aspect ratio, pixel size, and balloon areas for each picture, and prepare the artwork to match
 5. Set the artwork with `image`, register faces and hands in `keepout`, and verify with `check` and `render`
+6. Look at `komagumi art` (`get_art_list`) again for pictures that do not match what is needed. It adds a note and a fix when the aspect ratio is so far off that more than half the width or height is cut off, or when a color picture is below the 350 dpi recommended for printing. `check` does not report these, since showing only part of a picture can be intentional
 
 A regular `check` does not report panels awaiting art. `check --print` and exports report them as `awaiting-art`. Do not delete `art` or add placeholder images just to silence it. Skip these steps if the artwork is already there.
 

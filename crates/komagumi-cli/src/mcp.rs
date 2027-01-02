@@ -45,7 +45,7 @@ fn instructions() -> &'static str {
 2. get_page で原稿と計算後のレイアウト座標を取得し、render_page で仕上がり画像を確認する（ids: true でID、grid: true で at のグリッドを重ねて表示可能）
 3. apply_edits で編集する。version には直前に取得した版をそのまま渡す。テンプレートから新規作成する場合など全文を書き換える際は replace_page を使用し、原稿ファイルは直接書き換えない
    新しくページを組むときとコマ割りを変えるときは、先に get_format（section: \"layout\"）で演出の指針を読み、get_layouts で候補を見てから決める。選んだコマ割りと理由は、ユーザーに一言で伝える。ユーザーの指定があれば優先する。セリフの修正など、コマ割りに関係ない作業では読まなくてよい
-   絵がまだないときは、先にネームを組む。コマ割りは絵の形ではなく場面に合わせて決め、各コマの art に描く内容を書く。組めたら render_page と render_overview（art: true）の画像をユーザーに見せて止まり、確認を待つ。確認の前に、絵の用意や仕上げへ進まない。確認が済んだら get_art_list で必要な絵の一覧を出す。画像生成ツールを使えるなら、縦横比と art、フキダシの範囲（balloons）をもとに依頼文を作る。絵を image に入れたら keepout を登録し、check と render_page で確かめる。絵がそろっている作品では、この手順は要らない
+   絵がまだないときは、先にネームを組む。コマ割りは絵の形ではなく場面に合わせて決め、各コマの art に描く内容を書く。組めたら render_page と render_overview（art: true）の画像をユーザーに見せて止まり、確認を待つ。確認の前に、絵の用意や仕上げへ進まない。確認が済んだら get_art_list で必要な絵の一覧を出す。画像生成ツールを使えるなら、縦横比と art、フキダシの範囲（balloons）をもとに依頼文を作る。絵を image に入れたら keepout を登録し、check と render_page で確かめる。縦横比や解像度が必要な条件と合わない絵は check に出ないことがあるので、get_art_list の notes も見て、あればユーザーに伝える。絵がそろっている作品では、この手順は要らない
 4. check でエラーを0件にする。返される fixes の要素は apply_edits の edits にそのまま渡せる
 5. 最後に必ず render_page で目視確認し、顔や手が隠れていないか・読む順が自然かを確かめる。複数ページある場合は render_overview で見開き全体の流れも確認する
 全ページのセリフを一覧する場合は get_lines、表記の一括統一には replace_text を使用する。
@@ -65,7 +65,7 @@ Basic workflow:
 2. Call get_page to inspect the manuscript and computed layout coordinates, and render_page to view the rendered page (use ids: true to overlay IDs and grid: true to overlay the coordinate grid for at).
 3. Make changes with apply_edits, passing the latest version string. To rewrite an entire page (e.g., when starting from a template), use replace_page. Never edit manuscript files directly.
    Before laying out a new page or changing a layout, read the guidance in get_format (section: \"layout\") and browse candidates with get_layouts. Tell the user in one sentence which layout you chose and why. If the user specifies a layout, follow it. Skip this for work that does not affect the layout, such as fixing dialogue.
-   If the artwork does not exist yet, build a storyboard first: choose layouts to fit the scene rather than the shape of any picture, and describe what to draw in each panel's art. Then show the user the render_page and render_overview images (art: true), stop, and wait for their approval. Do not prepare artwork or start finishing before they approve. Once approved, call get_art_list for the list of artwork needed. If you can use an image generation tool, write its prompts from the aspect ratio, art, and balloon areas (balloons). After setting image, register keepout areas and verify with check and render_page. Skip all this when the artwork is already there.
+   If the artwork does not exist yet, build a storyboard first: choose layouts to fit the scene rather than the shape of any picture, and describe what to draw in each panel's art. Then show the user the render_page and render_overview images (art: true), stop, and wait for their approval. Do not prepare artwork or start finishing before they approve. Once approved, call get_art_list for the list of artwork needed. If you can use an image generation tool, write its prompts from the aspect ratio, art, and balloon areas (balloons). After setting image, register keepout areas and verify with check and render_page. check may not report pictures that do not have the needed aspect ratio or resolution, so also look at notes in get_art_list and tell the user about any. Skip all this when the artwork is already there.
 4. Run check until there are 0 errors. Entries in the returned fixes array can be passed directly to apply_edits in edits.
 5. Always inspect the final result visually with render_page to verify that faces and hands are not obscured and the reading order feels natural. For multi-page projects, also check spread flow with render_overview.
 Use get_lines to list dialogue across all pages, and replace_text for batch find-and-replace.
@@ -1127,7 +1127,11 @@ impl Server {
              絵もない）、描く内容（art）、セリフ、縦横比、必要な画素数（350dpiと600dpi）、フキダシが重なる範囲\
              （balloons。顔や手を置かない）を返す。範囲は keepout の rect と同じく画像に対する割合 [左, 上, 幅, \
              高さ]。visible と shape は、切れて見えなくなる所があるときだけ入り、その外は見えない。見開きの絵は\
-             2コマで1枚とし、綴じ目の位置を fold に入れる。飛び出し画像（cutout）の絵は入らない",
+             2コマで1枚とし、綴じ目の位置を fold に入れる。飛び出し画像（cutout）の絵は入らない。画像がある\
+             コマでは、今の画像の縦横比（image.aspect）と見えている範囲（image.shown：今の画像に対する割合）も\
+             返す。ほかの範囲は、必要な縦横比で描いた画像に対する割合。check には出ないずれは notes に入る（\
+             shape-mismatch＝縦横比が大きく違い、幅か高さの半分以上が切れる／below-350dpi＝カラー印刷の目安\
+             に足りない）。わざとならそのままでよいので、state は変えない",
             "Returns the list of artwork the project needs, without changing anything. Each picture has \
              its state (waiting: described but no image yet; missing: file missing or unreadable; \
              low-resolution; ready; unwritten: no description and no image), description (art), \
@@ -1135,7 +1139,13 @@ impl Server {
              balloons (balloons; keep faces and hands out). Areas are [left, top, width, height] \
              relative to the image, like keepout rect. visible and shape appear only when part of the \
              picture is cut off; anything outside them is hidden. A picture continued across a spread is \
-             listed once, with the spine position in fold. Breakout images (cutout) are not included"
+             listed once, with the spine position in fold. Breakout images (cutout) are not included. Panels \
+             with an image also include their current aspect ratio (image.aspect) and the part shown \
+             (image.shown, relative to the current image; all other areas are relative to a picture drawn \
+             at the needed aspect ratio). notes lists mismatches that check does not report \
+             (shape-mismatch: the aspect ratio is so far off that more than half the width or height is \
+             cut off; below-350dpi: resolution is too low for color printing). These can be intentional, so they do not \
+             affect state"
         ),
         annotations(read_only_hint = true, open_world_hint = false)
     )]

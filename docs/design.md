@@ -184,7 +184,7 @@ CLIと同一バイナリ内に `komagumi mcp` としてMCPサーバーを同梱�
 | `komagumi check` | `check` | 自動検査（`--print` / `print: true` で印刷用チェック追加） |
 | `komagumi render 1 -o p1.png` | `render_page` | 描画（単コマ拡大・ID・グリッド・安全領域・描く内容のオーバーレイ対応） |
 | `komagumi overview` | `render_overview` | 全ページの見開き一覧画像を生成（`--art` / `art: true` で描く内容を重ねる） |
-| `komagumi art` | `get_art_list` | 必要な絵の一覧（描く内容・縦横比・画素数・フキダシの範囲・見えなくなる所）。CLIは作画担当に渡せるMarkdownか `--json` |
+| `komagumi art` | `get_art_list` | 必要な絵の一覧（描く内容・縦横比・画素数・フキダシの範囲・見えなくなる所）。今の絵の縦横比・見えている範囲・条件と合わない点も出す。CLIは作画担当に渡せるMarkdownか `--json` |
 | `komagumi export` / `render --format` | `export` | PDF・EPUB・画像・PSD・印刷所入稿データの書き出し（`--storyboard` / `storyboard: true` でネームの確認用PDF） |
 | `komagumi protect 3` | — | 編集ロックの設定・解除（AIによる勝手な解除を防ぐためMCP非公開） |
 | `komagumi lock` | — | `fonts.lock` を再生成 |

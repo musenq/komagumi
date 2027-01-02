@@ -369,7 +369,7 @@ If you prepare the artwork first, its shape mostly decides the layout. Start wit
    komagumi art -o out/art.md
    ```
 
-4. **Add the artwork and finish**: put the files in `assets/`, then either ask the AI to assign them or place them yourself in the editor. Run the checks afterward and adjust balloons around faces
+4. **Add the artwork and finish**: put the files in `assets/`, then either ask the AI to assign them or place them yourself in the editor. Run the checks afterward and adjust balloons around faces. Run `komagumi art` again to find pictures that lose more than half their width or height because the aspect ratio is far off, or that are below the 350 dpi needed for color printing
 
 Descriptions never appear in finished images or PDFs. `komagumi check --print` and exports warn about panels that still have no artwork. Breakout images (`cutout`) are not included in the list, so prepare them separately if you need them.
 
