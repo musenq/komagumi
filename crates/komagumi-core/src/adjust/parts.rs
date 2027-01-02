@@ -6,7 +6,7 @@ use super::borders::number;
 use super::{BalloonSpot, MIN_PANEL, PanelSpot, Sheet, pair, rows_at, set};
 use crate::edit::{Edit, round};
 use crate::layout::{Slot, outer_edges};
-use crate::manuscript::{Edge, HEADER, Panel, Row, WHOLE_PAGE};
+use crate::manuscript::{Balloon, Edge, HEADER, Panel, Row, WHOLE_PAGE};
 use crate::templates::Template;
 
 /// 足すフキダシを置く場所の候補。コマに対する割合で、読む順に合わせて右か左から試す
@@ -128,10 +128,17 @@ impl Sheet {
         self.page.panels.iter().filter(|p| !self.blank(&p.id)).count()
     }
 
+    /// 絵もフキダシも入っていない、消してよいコマか
     fn blank(&self, panel: &str) -> bool {
         let used =
             |p: &Panel| p.image.is_some() || p.continues.is_some() || p.cutout.is_some() || !p.keepout.is_empty();
-        !self.page.panels.iter().any(|p| p.id == panel && used(p)) && !self.balloons.iter().any(|b| b.panel == panel)
+        // ほかの言葉の版だけで使うフキダシも、消えては困るので数える
+        let page = &self.page;
+        let inside = |b: &Balloon| {
+            let moved = b.en.as_ref().and_then(|en| en.panel.as_ref());
+            b.panel == panel || moved.is_some_and(|to| to == panel)
+        };
+        !page.panels.iter().any(|p| p.id == panel && used(p)) && !page.balloons.iter().chain(&page.unseen).any(inside)
     }
 
     /// ひな形に入れるコマ。読む順

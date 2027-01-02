@@ -441,4 +441,26 @@ mod tests {
         let free = apply(source, &sheet.free_panels().unwrap()).unwrap();
         assert_eq!(ids("3段", &free).unwrap(), "a,b,c");
     }
+
+    #[test]
+    fn balloons_only_in_the_english_edition_are_kept() {
+        let source = "schema = 1\n[layout]\nrows = [{ height = 1, panels = [\"a\", \"b\", \"c\"] }]\n\
+            [[panel]]\nid = \"a\"\n[[panel]]\nid = \"b\"\n[[panel]]\nid = \"c\"\n\
+            [[balloon]]\nid = \"b1\"\npanel = \"a\"\nat = [0.5, 0.5]\ntext = \"あ\"\n";
+        let only =
+            format!("{source}[[balloon]]\nid = \"b2\"\npanel = \"c\"\nat = [0.5, 0.5]\nonly = \"en\"\ntext = \"Hi\"\n");
+        let moved = format!("{source}en = {{ text = \"Hi\", panel = \"c\" }}\n");
+        let all = all();
+        for source in [only, moved] {
+            let sheet = read(&source).0;
+            assert_eq!((sheet.filled(), sheet.kept()), (2, 2), "{source}");
+            assert!(sheet.use_template(&all[0]).is_none(), "{source}");
+            // 空のコマから消し、英語版だけで使うコマは残す
+            let two = all.iter().find(|t| t.count == 2).unwrap();
+            let after = apply(&source, &sheet.use_template(two).unwrap()).unwrap();
+            let ids: Vec<_> = read(&after).1.layout.rows.iter().flat_map(Row::ids).map(str::to_owned).collect();
+            assert_eq!(ids, ["a", "c"], "{after}");
+            assert!(after.contains("Hi"), "{after}");
+        }
+    }
 }
