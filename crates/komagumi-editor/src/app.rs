@@ -1287,7 +1287,8 @@ impl Work {
             _ => (icons::X_CIRCLE, ERROR),
         };
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        // 狭いときは折り返す。文の途中では折り返さない
+        ui.horizontal_wrapped(|ui| {
             let (arrow, about) = if self.folded {
                 (icons::CARET_RIGHT, tr!("検査結果を開く", "Show check results"))
             } else {
@@ -1298,7 +1299,8 @@ impl Work {
                 self.folded = !self.folded;
             }
             ui.label(icon(code).color(color));
-            ui.label(trf!("全ページ：エラー {errors}件、警告 {warnings}件", "All pages - Errors: {errors}, Warnings: {warnings}"));
+            let counts = trf!("全ページ：エラー {errors}件、警告 {warnings}件", "All pages - Errors: {errors}, Warnings: {warnings}");
+            ui.add(egui::Label::new(counts).extend());
             let about = tr!("印刷・製本時の問題もチェックします（のど側の断ち切り、余白へのセリフはみ出し、\
                          ページ数、モノクロ画像の解像度）", "Check for print issues too: spine-side bleed, text in margins, page count, and black-and-white image resolution");
             if ui.checkbox(&mut self.printing, tr!("印刷用チェックを含める", "Include print checks")).on_hover_text(about).changed() {
@@ -4538,6 +4540,37 @@ text = "うう"
             }
             s.push(icons::GEAR);
             assert!(s.work().settings.is_some());
+        }
+    }
+
+    #[test]
+    fn nothing_hides_behind_the_right_column_in_a_narrow_window() {
+        for language in [Language::Ja, Language::En] {
+            let _here = komagumi_core::locale::Here::speak(language);
+            let work = testing::Work::new(&format!("column-{}", language.code()));
+            let mut s = Screen::new(&work);
+            let (names, column) = match language {
+                Language::Ja => (
+                    ["フキダシ", "タイトル", "コマ", "画像…", "分割", "見開き", "ガイド", "印刷用チェックを含める"],
+                    "段の間隔",
+                ),
+                Language::En => (
+                    ["Balloon", "Title", "Panel", "Image...", "Split", "Spread", "Guides", "Include print checks"],
+                    "Gutter (rows)",
+                ),
+            };
+            for wide in (760..=1100_u16).step_by(20) {
+                s.wide = f32::from(wide);
+                for _ in 0..4 {
+                    s.send(vec![]);
+                }
+                // 右の欄と、その左の余白
+                let edge = s.find(column).unwrap().min.x - 8.0;
+                for name in names {
+                    let place = s.find(name).unwrap_or_else(|| panic!("{wide} {name}: {:?}", s.texts));
+                    assert!(place.max.x + 4.0 <= edge, "{wide} {name}: {place:?} {edge}");
+                }
+            }
         }
     }
 

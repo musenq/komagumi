@@ -216,23 +216,24 @@ impl Work {
             } else {
                 ui.weak(tr!("追加", "Add"));
             }
-            ui.add_enabled_ui(ready, |ui| {
-                let place = match &panel {
-                    Some(id) => trf!("コマ {id} にフキダシを追加します", "Add a balloon to panel {id}"),
-                    None => tr!("先頭のコマにフキダシを追加します（コマを選択するとそのコマに追加されます）", "Add a balloon to the first panel (select a panel to add it there instead)").into(),
-                };
-                if button(ui, icons::CHAT_CIRCLE, tr!("フキダシ", "Balloon")).on_hover_text(place).clicked() {
-                    let first = || self.written().and_then(|p| Some(p.panels.first()?.id.clone()));
-                    act = panel.clone().or_else(first).map(Act::AddBalloon);
-                }
-                let about = tr!("コマの上部余白に配置する横書きのタイトルを追加します", "Add a horizontal title in the header space above the panels");
-                if button(ui, icons::TEXT_T, tr!("タイトル", "Title")).on_hover_text(about).clicked() {
-                    act = Some(Act::AddTitle);
-                }
-            });
+            // 何個かをまとめて `add_enabled_ui` に入れると、狭いときに折り返さず、右の欄に隠れる
+            let add = |ui: &mut egui::Ui, code, name: &str| ui.add_enabled(ready, named(code, name, true));
+            let place = match &panel {
+                Some(id) => trf!("コマ {id} にフキダシを追加します", "Add a balloon to panel {id}"),
+                None => tr!("先頭のコマにフキダシを追加します（コマを選択するとそのコマに追加されます）", "Add a balloon to the first panel (select a panel to add it there instead)").into(),
+            };
+            if add(ui, icons::CHAT_CIRCLE, tr!("フキダシ", "Balloon")).on_hover_text(place).clicked() {
+                let first = || self.written().and_then(|p| Some(p.panels.first()?.id.clone()));
+                act = panel.clone().or_else(first).map(Act::AddBalloon);
+            }
+            let about = tr!("コマの上部余白に配置する横書きのタイトルを追加します", "Add a horizontal title in the header space above the panels");
+            if add(ui, icons::TEXT_T, tr!("タイトル", "Title")).on_hover_text(about).clicked() {
+                act = Some(Act::AddTitle);
+            }
             // 絵とコマ割りは、日本語版で変える
-            ui.add_enabled_ui(known && !locked && !english, |ui| {
-                let menu = ui.menu_button((icon(icons::LAYOUT), tr!("コマ", "Panel")), |ui| {
+            let layout = named(icons::LAYOUT, tr!("コマ", "Panel"), true);
+            let menu = if known && !locked && !english {
+                let (menu, _) = MenuButton::from_button(layout).ui(ui, |ui| {
                     if panel.is_some() {
                         ui.weak(tr!("選択中のコマに隣接して追加", "Add next to the selected panel"));
                         if let Some(edge) = look::edges(ui, "tool-add-panel", &[], &parts::ALL_EDGES) {
@@ -254,9 +255,12 @@ impl Work {
                         ui.close();
                     }
                 });
-                let about = tr!("コマの追加やコマ割りテンプレートの適用を行います", "Add panels or apply a layout template");
-                menu.response.on_hover_text(about).on_disabled_hover_text(shared_note());
-            });
+                menu
+            } else {
+                ui.add_enabled(false, layout)
+            };
+            let about = tr!("コマの追加やコマ割りテンプレートの適用を行います", "Add panels or apply a layout template");
+            menu.on_hover_text(about).on_disabled_hover_text(shared_note());
             let about = tr!("画像ファイルを assets フォルダに追加します（コマ選択中ならそのコマに配置します）", "Import image files into assets/ (and place into the selected panel, if one is selected)");
             let picture = ui.add_enabled(!english, egui::Button::new((icon(icons::IMAGE), tr!("画像…", "Image..."))));
             images = picture.on_hover_text(about).on_disabled_hover_text(shared_note()).clicked();
