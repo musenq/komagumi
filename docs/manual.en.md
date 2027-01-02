@@ -77,7 +77,7 @@ komagumi --version
 
 The GUI editor (`komagumi-editor`) requires Ubuntu 22.04, Debian 12, or later (the `komagumi` CLI works on older distributions as well).
 
-On any OS, installation is complete once you see output like `komagumi 0.5.2`. Keep the extracted folder handy; it contains sample images used in the next chapter.
+On any OS, installation is complete once you see output like `komagumi 0.6.0`. Keep the extracted folder handy; it contains sample images used in the next chapter.
 
 ### Installing with npm
 
@@ -481,7 +481,7 @@ Japanese scripts are supported as well (using headings like `1ページ` and `1�
 
 ### More about the editor
 
-- **Current version**: shown in the window title bar, such as `komagumi 0.5.2`. It also appears on the start screen and at the bottom of "Settings", where you can click to copy it. Builds you compile yourself also show a commit ID. The command your AI uses (MCP) is a separate program; check it in a terminal with `komagumi --version` (or `npx -y komagumi@latest --version` if you installed it with npx)
+- **Current version**: shown in the window title bar, such as `komagumi 0.6.0`. It also appears on the start screen and at the bottom of "Settings", where you can click to copy it. Builds you compile yourself also show a commit ID. The command your AI uses (MCP) is a separate program; check it in a terminal with `komagumi --version` (or `npx -y komagumi@latest --version` if you installed it with npx)
 - **Display language**: defaults to Japanese if your OS language is Japanese, and English otherwise. Switch it using "表示言語 / Display language" on the start screen or the globe icon at the top right of "Settings". The CLI and MCP server on the same machine follow this setting (project languages are unaffected)
 - **Toolbar in narrow windows**: when space is short, "Settings", "Dialogue", "Follow AI", and "Export..." shrink to icons. Hover over an icon to see its name
 - **Auto-save**: dialogue saves automatically whenever you click outside the text field or switch applications
